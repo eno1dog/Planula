@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# uv
+# (uv.lock IS committed — reproducible installs)
+
+# Planula working data
+.planula/
+*.fastresume
+
+# Models / test fixtures (large binaries never committed)
+*.gguf
+*.safetensors
+downloads/
+models/
+*.planula/
+
+# OS
+.DS_Store
