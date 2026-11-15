@@ -98,6 +98,51 @@ the signed manifests, and can auto-import into Ollama (checkbox) — same
 trust model, friendlier door. `--token` protects the action endpoints
 (get/publish) when you share beyond localhost.
 
+## Verification & community trust
+
+A valid signature only proves *who* published — not that the payload is
+what it claims to be. So every model runs through a check suite at every
+stage where bytes exist:
+
+```bash
+planula verify org/model --catalog ./catalog   # human-readable report
+planula verify ./downloaded-dir --manifest manifest.json
+```
+
+| Check | Catches |
+|---|---|
+| signature + TOFU pin | forged/tampered manifests, key swaps |
+| license allowlist | non-open-source models (protocol-level gate) |
+| exec-risk | pickle-family files (`.bin/.pt/.pkl` — code execution on load) |
+| payload paths | traversal (`../`), absolute paths, symlink smuggling |
+| GGUF format | mislabeled/corrupt files (magic, version, tensor counts) |
+| safetensors format | hostile headers (out-of-bounds/overlapping regions) |
+| file sizes | manifest/reality drift |
+| torrent btih | catalog torrent swap |
+| webseed floor | dead zero-peer swarms, wrong-root mirrors (size cross-check) |
+
+Checks that couldn't run are reported as **skip**, never a silent pass.
+The report is a portable artifact (`verification.json` ships with every
+pack; `planula verify --json` for CI).
+
+**Community endorsements** — the "is this actually good" layer beyond
+"was it signed". Anyone who downloads and verifies a model can vouch for
+it with their own key:
+
+```bash
+planula endorse org/model --catalog ./catalog --content ./downloads/org__model \
+    --org reef-guild --note "ran it, outputs sane"
+planula get org/model --catalog ./catalog --min-endorsements 1
+```
+
+Endorsements are ed25519 signatures binding {modelId, revision,
+checksDigest} — they can't be replayed onto a different release or a
+different check outcome. Publisher self-endorsements don't count;
+revoked endorsers stop counting; one vouch per key per model.
+Contributing endorsements to a shared catalog is a git PR — community
+moderation for free. The web UI shows endorsement counts on cards, the
+verifier list in the model detail, and an Endorse button.
+
 ## How it works
 
 - **BitTorrent v2 hybrid torrents** — per-file SHA-256 Merkle trees verify

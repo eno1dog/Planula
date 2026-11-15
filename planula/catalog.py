@@ -216,6 +216,13 @@ def add(catalog_dir: Path, packed_dir: Path) -> dict:
         )
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(packed_dir / "manifest.json", dest)
+    # the pack-time verification report rides along (deep checks ran on the
+    # real bytes when the publisher packed; this gate re-runs what it can)
+    if (packed_dir / "verification.json").is_file():
+        entry["verificationPath"] = f"verifications/{safe_name}.json"
+        vdest = catalog_dir / entry["verificationPath"]
+        vdest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(packed_dir / "verification.json", vdest)
     # the .torrent rides along: magnet metadata can only come from peers/DHT,
     # never from a webseed (BEP 19 serves pieces), so the catalog also serves
     # the metainfo for zero-peer webseed-only swarms
@@ -276,9 +283,13 @@ def _probe_webseed(webseed_root: str, first_file_path: str) -> tuple[bool, str]:
 
 
 def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
-    """Verify every catalog entry. Returns a report list; failures have
-    ok=False + error. Raises nothing — the caller decides (CI: any not-ok
-    -> exit 1)."""
+    """Verify every catalog entry with the full checks suite (signature,
+    license, payload safety, webseed floor, torrent btih, endorsements).
+    Returns a report list; failures have ok=False + error. Raises nothing —
+    the caller decides (CI: any not-ok -> exit 1)."""
+    from . import checks as ck
+    from . import endorse as en
+
     index = load_index(catalog_source)
     revoked = load_revoked(catalog_source)
     report = []
@@ -289,9 +300,7 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
             if not manifest_path:
                 raise CatalogError("entry has no manifestPath")
             m = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
-            # 1. signature (the trust root)
-            mf.verify_manifest(m, tofu=False)
-            # 2. consistency with the index
+            # consistency with the index
             if m.get("modelId") != model_id:
                 raise CatalogError(
                     f"modelId mismatch: index says {model_id}, manifest says {m.get('modelId')}")
@@ -299,27 +308,41 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
                 raise CatalogError("revision mismatch between index and manifest")
             if entry.get("keyId") and entry.get("keyId") != (m.get("publisher") or {}).get("keyId"):
                 raise CatalogError("publisher keyId mismatch between index and manifest")
-            # 3. license gate (re-check: pack enforced it, verify re-enforces)
-            spdx = (m.get("license") or {}).get("spdx")
-            if spdx not in mf.SPDX_ALLOWLIST:
-                raise CatalogError(f"license {spdx!r} not on the allowlist")
-            # 4. revocation
             check_not_revoked(m, revoked)
-            # 5. swarm pointer
-            if not m.get("magnet"):
-                raise CatalogError("manifest has no magnet")
-            # 6. webseed floor
-            webseed_notes = []
-            if check_webseeds:
-                for ws in m.get("webseeds") or []:
-                    first = sorted(m["files"], key=lambda f: f["path"])[0]["path"]
-                    ok, note = _probe_webseed(ws, first)
-                    webseed_notes.append({"url": ws, "ok": ok, "note": note})
+
+            # the checks suite (signature, license, payload paths, exec-risk,
+            # webseed floor with size match, torrent btih)
+            torrent_file = resolve_torrent_file(catalog_source, entry)
+            r = ck.run_checks(
+                m, torrent_file=torrent_file, check_webseeds=check_webseeds,
+                tofu=False,
+            )
+            failed = [c for c in r.checks if c.status == ck.FAIL]
+            if failed:
+                raise CatalogError(
+                    "checks failed: " + "; ".join(
+                        f"[{c.id}] {c.detail}" for c in failed))
+
+            # community endorsements (revocation-aware, revision-bound)
+            try:
+                count, _valid, problems = en.count_endorsements(
+                    m, catalog_source, revoked=revoked)
+            except Exception as e:  # noqa: BLE001
+                count, problems = 0, [str(e)]
+
             report.append({
                 "modelId": model_id, "revision": m["revision"], "ok": True,
                 "files": len(m["files"]),
                 "totalSize": sum(f["size"] for f in m["files"]),
-                "webseeds": webseed_notes,
+                "checks": r.summary,
+                "endorsements": count,
+                "endorsementProblems": problems,
+                "webseeds": [
+                    {"url": ws, "ok": True,
+                     "note": next((c.detail for c in r.checks
+                                   if c.id == "webseed-floor"), "")}
+                    for ws in m.get("webseeds") or []
+                ] if check_webseeds else [],
             })
         except Exception as e:  # noqa: BLE001
             report.append({"modelId": model_id, "ok": False, "error": str(e)})

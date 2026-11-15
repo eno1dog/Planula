@@ -6,6 +6,7 @@ in an output dir, ready for `catalog add` or direct sharing.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,8 @@ class PackResult:
     manifest: dict = field(default_factory=dict)
     files: list = field(default_factory=list)
     elapsed: float = 0.0
+    verification_path: Path | None = None
+    report: object = None
 
     @property
     def exec_risk_files(self) -> list[dict]:
@@ -105,6 +108,18 @@ def pack_model(
     manifest_path = mf.save_manifest(m, out / "manifest.json")
     (out / "SHA256SUMS").write_text(mf.sums_text(files))
 
+    # verification report ships with the pack: deep checks ran on the real
+    # bytes at pack time (webseeds aren't probed here — they may not be
+    # uploaded yet; the catalog gate probes them). Manifest paths are
+    # torrent-relative (<name>/<file>), so the content root for path
+    # resolution is the content's parent.
+    from . import checks as ck
+    report = ck.run_checks(
+        m, content_dir=content.parent, torrent_file=torrent_path,
+        check_webseeds=False, tofu=False,
+    )
+    (out / "verification.json").write_text(json.dumps(report.as_dict(), indent=2) + "\n")
+
     return PackResult(
         out_dir=out,
         torrent_path=torrent_path,
@@ -113,4 +128,6 @@ def pack_model(
         manifest=m,
         files=files,
         elapsed=time.time() - start,
+        verification_path=out / "verification.json",
+        report=report,
     )

@@ -31,7 +31,9 @@ import libtorrent as lt
 
 from . import __version__
 from . import catalog as cat
+from . import checks
 from . import daemon as dm
+from . import endorse as en
 from . import manifest as mf
 from . import ollama_runner, publish
 
@@ -85,6 +87,7 @@ class WebUI:
             "dest": r["dest"],
             "verified": r["verified"],
             "verifyError": r["verifyError"],
+            "checks": r.get("checks"),
             "runnerNote": r.get("runnerNote"),
         } for tid, r in self.downloads.items()}
 
@@ -93,7 +96,9 @@ class WebUI:
         now = time.monotonic()
         if now - self._catalog_cache[0] < 5:
             return self._catalog_cache[1]
+        from . import endorse as en
         index = cat.load_index(str(self.catalog_dir))
+        revoked = cat.load_revoked(str(self.catalog_dir))
         out = []
         for entry in index.get("models", []):
             item = dict(entry)
@@ -107,17 +112,34 @@ class WebUI:
                 item["formats"] = sorted({f.get("format") for f in m.get("files", [])})
             except Exception:  # noqa: BLE001 — listing must survive bad entries
                 item["fileCount"] = None
-            # webseed health, cached 60s per URL
+            # pack-time verification report (deep checks on the real bytes)
+            vpath = entry.get("verificationPath")
+            if vpath and (self.catalog_dir / vpath).is_file():
+                try:
+                    v = json.loads((self.catalog_dir / vpath).read_text())
+                    item["checks"] = v.get("summary")
+                    failed = [c for c in v.get("checks", [])
+                              if c.get("status") == "fail"]
+                    item["checksOk"] = not failed
+                except ValueError:
+                    pass
+            # community endorsements (revocation-aware, revision-bound)
+            try:
+                count, _valid, _p = en.count_endorsements(
+                    m, str(self.catalog_dir), revoked=revoked)
+                item["endorsements"] = count
+            except Exception:  # noqa: BLE001
+                item["endorsements"] = 0
+            # webseed health, cached 60s per URL (with size cross-check)
             health = []
             for ws in entry.get("webseeds") or []:
                 ts, ok, note = self._ws_health.get(ws, (0.0, False, ""))
                 if now - ts > 60:
                     try:
-                        mpath = cat._resolve_path(
-                            str(self.catalog_dir), entry.get("manifestPath") or "")
-                        m = json.loads(Path(mpath).read_text())
-                        first = sorted(m["files"], key=lambda f: f["path"])[0]["path"]
-                        ok, note = cat._probe_webseed(ws, first)
+                        first = sorted(m["files"], key=lambda f: f["path"])[0]
+                        status, note = checks.probe_webseed(
+                            ws, first["path"], first["size"])
+                        ok = status == "pass"
                     except Exception as e:  # noqa: BLE001
                         ok, note = False, str(e)
                     self._ws_health[ws] = (now, ok, note)
@@ -184,13 +206,26 @@ class WebUI:
 
     def _verify_thread(self, tid: str, rec: dict) -> None:
         """Verify a settled download against its signed manifest (trust root),
-        then optionally run the requested landing zone."""
+        run the deep checks on the real bytes, then optionally run the
+        requested landing zone."""
         try:
             res = mf.verify_manifest(rec["manifest"], accept_new_key=True)  # TOFU
             bad = mf.verify_directory(Path(rec["dest"]), rec["manifest"])
             if bad:
                 rec["verified"] = False
                 rec["verifyError"] = "; ".join(bad[:3])
+                return
+            # deep checks: formats, payload safety, sizes on the real bytes
+            report = checks.run_checks(
+                rec["manifest"], content_dir=Path(rec["dest"]),
+                check_webseeds=False, tofu=False,
+            )
+            rec["checks"] = report.summary
+            failed = [c for c in report.checks if c.status == checks.FAIL]
+            if failed:
+                rec["verified"] = False
+                rec["verifyError"] = "; ".join(f"[{c.id}] {c.detail}"
+                                               for c in failed[:3])
                 return
             rec["verified"] = True
             rec["signer"] = res.get("publisher")
@@ -248,6 +283,8 @@ class WebUI:
                 "torrentPath": str(result.torrent_path),
                 "magnet": result.creation.magnet,
                 "elapsed": round(result.elapsed, 1),
+                "checks": (result.report.as_dict()["summary"]
+                           if result.report else None),
             }
         except publish.PublishError as e:
             job["state"] = "error"
@@ -348,8 +385,29 @@ class WebUI:
                         cat.check_not_revoked(m, revoked)
                     except cat.CatalogError as e:
                         raise WebError(str(e), status=404)
+                    # pack-time verification report + community endorsements
+                    vreport = None
+                    vpath = entry.get("verificationPath")
+                    if vpath and (webui.catalog_dir / vpath).is_file():
+                        try:
+                            vreport = json.loads(
+                                (webui.catalog_dir / vpath).read_text())
+                        except ValueError:
+                            pass
+                    try:
+                        ecount, evalid, eproblems = en.count_endorsements(
+                            m, str(webui.catalog_dir))
+                    except Exception:  # noqa: BLE001
+                        ecount, evalid, eproblems = 0, [], []
                     self._json(200, {"ok": True, "entry": entry, "manifest":
-                                    _public_manifest(m)})
+                                    _public_manifest(m),
+                                    "verification": vreport,
+                                    "endorsements": ecount,
+                                    "endorsers": [
+                                        {"org": e.get("org"), "keyId": e.get("keyId"),
+                                         "note": e.get("note", ""),
+                                         "signedAt": e.get("signedAt")}
+                                        for e in evalid]})
                 elif path == "/api/status":
                     st = webui.daemon.status()
                     recs = webui._model_records()
@@ -372,6 +430,29 @@ class WebUI:
                     self._json(200, {"ok": True, **webui._start_get(body)})
                 elif path == "/api/publish":
                     self._json(200, {"ok": True, **webui._start_publish(body)})
+                elif path == "/api/endorse":
+                    mid = body.get("modelId")
+                    if not mid:
+                        raise WebError("body needs modelId")
+                    # deep checks against our own verified download if present
+                    content = webui.download_root / mid.replace("/", "__")
+                    content = content if content.is_dir() else None
+                    try:
+                        endorsement, report = en.endorse(
+                            mid, str(webui.catalog_dir), content_dir=content,
+                            org=body.get("org") or "community",
+                            note=body.get("note") or "",
+                            check_webseeds=False,
+                        )
+                    except en.EndorsementError as e:
+                        raise WebError(str(e))
+                    except cat.CatalogError as e:
+                        raise WebError(str(e), status=404)
+                    webui._catalog_cache = (0.0, [])
+                    self._json(200, {"ok": True, "endorsement": {
+                        "modelId": endorsement["modelId"],
+                        "keyId": endorsement["keyId"],
+                        "checks": report.summary}})
                 elif path == "/api/verify":
                     tid = body.get("id")
                     rec = webui.downloads.get(tid)

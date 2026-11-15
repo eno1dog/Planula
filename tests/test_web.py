@@ -21,7 +21,10 @@ def content(tmp_path):
     d = tmp_path / "sharemodel"
     d.mkdir()
     (d / "config.json").write_text("{}")
-    (d / "model.gguf").write_bytes(b"\x77" * 1_200_000)
+    import struct
+    head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 3, 2)
+    payload = head + b"\x77" * (1_200_000 - len(head))
+    (d / "model.gguf").write_bytes(payload)
     return d
 
 
@@ -145,8 +148,9 @@ def test_publish_browse_get_verify(ui, content, webseed):
 
     assert t["verified"] is True, t.get("verifyError")
     assert t["modelId"] == "acme/sharemodel"
+    assert t["checks"]["fail"] == 0, t.get("verifyError")
     got = Path(t["savePath"]) / content.name / "model.gguf"
-    assert got.is_file() and got.read_bytes() == b"\x77" * 1_200_000
+    assert got.is_file() and got.read_bytes().startswith(b"GGUF")
 
     # 3. re-get is a dedupe, not a second transfer
     code, res = _post(base, "/api/get", {"modelId": "acme/sharemodel"})
@@ -157,6 +161,29 @@ def test_publish_browse_get_verify(ui, content, webseed):
         "content": str(content), "name": "acme/bad-license",
         "license": "CC-BY-NC-4.0", "webseeds": webseed})
     assert code == 400 and "allowlisted" in res["error"]
+
+    # 5. community endorsement: vouching with the publisher's own key is a
+    #    self-endorsement — stored but not counted (that's the point)
+    code, res = _post(base, "/api/endorse", {"modelId": "acme/sharemodel",
+                                             "org": "publisher-self"})
+    assert code == 200 and res["endorsement"]["checks"]["fail"] == 0, res
+    code, listing = _get(base, "/api/catalog")
+    m = next(m for m in listing["models"] if m["modelId"] == "acme/sharemodel")
+    assert m["endorsements"] == 0 and m["checksOk"] is True
+
+    # 6. an endorsement from a *different* key counts
+    import nacl.signing
+    from planula import checks as ck, endorse as en2
+    verifier = nacl.signing.SigningKey.generate()
+    manifest = _ui.downloads[tid]["manifest"]
+    report = ck.run_checks(manifest, check_webseeds=False)
+    e = en2.build_endorsement(manifest, report, verifier, org="reef-guild")
+    en2.add_endorsement(_ui.catalog_dir, e)
+    _ui._catalog_cache = (0.0, [])
+    code, detail = _get(base, "/api/catalog/acme%2Fsharemodel")
+    assert detail["endorsements"] == 1
+    assert detail["endorsers"][0]["org"] == "reef-guild"
+    assert detail["verification"]["summary"]["fail"] == 0
 
 
 def test_publish_rejects_missing_webseed(ui, content):

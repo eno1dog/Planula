@@ -14,6 +14,13 @@ from planula import catalog as cat
 from planula import manifest as mf
 
 
+def _gguf_bytes(n: int = 200_000) -> bytes:
+    """Minimal structurally-valid GGUF (magic, version, counts)."""
+    import struct
+    head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 3, 2)
+    return head + b"\x11" * (n - len(head))
+
+
 @pytest.fixture()
 def signing_key():
     return nacl.signing.SigningKey.generate()
@@ -26,7 +33,7 @@ def packed(tmp_path, signing_key):
     content = tmp_path / "catmodel"
     content.mkdir()
     (content / "config.json").write_text("{}")
-    (content / "model.gguf").write_bytes(b"\x11" * 200_000)
+    (content / "model.gguf").write_bytes(_gguf_bytes())
 
     from planula import torrent as tr
     creation = tr.create_torrent(content, model_id="acme/catmodel", trackers=[])
@@ -38,6 +45,7 @@ def packed(tmp_path, signing_key):
     m = mf.build_manifest(
         model_id="acme/catmodel", files=files, license_spdx="Apache-2.0",
         magnet=creation.magnet,
+        webseeds=["http://127.0.0.1:1/"],  # floor present; not probed here
         publisher_pubkey_b64=base64.b64encode(bytes(signing_key.verify_key)).decode(),
         org="acme",
     )
@@ -59,8 +67,8 @@ def test_init_add_verify(packed, tmp_path):
     index = cat.load_index(str(cdir))
     assert len(index["models"]) == 1
 
-    # verify passes (no webseeds to probe)
-    report = cat.verify(str(cdir))
+    # verify passes (webseed present but not probed)
+    report = cat.verify(str(cdir), check_webseeds=False)
     assert len(report) == 1 and report[0]["ok"], report
 
     # resolve works and returns the manifest with the right revision
@@ -82,7 +90,7 @@ def test_verify_catches_tampered_manifest(packed, tmp_path):
     m = json.loads(mfile.read_text())
     m["files"][0]["sha256"] = "f" * 64
     mfile.write_text(json.dumps(m))
-    report = cat.verify(str(cdir))
+    report = cat.verify(str(cdir), check_webseeds=False)
     assert report[0]["ok"] is False
     assert "verification failed" in report[0]["error"] or "signature" in report[0]["error"]
 
@@ -95,7 +103,7 @@ def test_revocation_blocks(packed, tmp_path, signing_key):
     kid = m["publisher"]["keyId"]
 
     # verify ok before revocation
-    assert cat.verify(str(cdir))[0]["ok"]
+    assert cat.verify(str(cdir), check_webseeds=False)[0]["ok"]
 
     entry = cat.revoke(cdir, kid, reason="key compromise test")
     assert entry["keyId"] == kid
@@ -106,7 +114,7 @@ def test_revocation_blocks(packed, tmp_path, signing_key):
         cat.check_not_revoked(m2, revoked)
 
     # verify fails with the revocation reason
-    report = cat.verify(str(cdir))
+    report = cat.verify(str(cdir), check_webseeds=False)
     assert report[0]["ok"] is False
     assert "REVOKED" in report[0]["error"]
     assert "key compromise test" in report[0]["error"]
@@ -123,7 +131,7 @@ def test_verify_catches_license_violation(packed, tmp_path, signing_key):
     # re-sign so only the license gate can catch it
     mf.sign_manifest(m, signing_key)
     mfile.write_text(json.dumps(m))
-    report = cat.verify(str(cdir))
+    report = cat.verify(str(cdir), check_webseeds=False)
     assert report[0]["ok"] is False
     assert "allowlist" in report[0]["error"]
 
@@ -147,7 +155,7 @@ def test_webseed_probe(packed, tmp_path, signing_key):
     mfile.write_text(json.dumps(m))
 
     try:
-        report = cat.verify(str(cdir))
+        report = cat.verify(str(cdir), check_webseeds=True)
         assert report[0]["ok"], report
         assert report[0]["webseeds"][0]["ok"], report[0]["webseeds"]
     finally:

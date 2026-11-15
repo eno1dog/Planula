@@ -79,6 +79,8 @@
   .badge.gguf { color: var(--coral); border-color: #8a3d30; }
   .badge.ok { color: var(--green); border-color: #2b6b41; }
   .badge.bad { color: var(--red); border-color: #7a3030; }
+  .badge.endorsed { color: var(--amber); border-color: #8a6d2b; }
+  .badge.checks { color: var(--green); border-color: #2b6b41; }
   .card .size { color: var(--dim); font-size: 12px; font-family: var(--mono); }
   .card .foot { display: flex; justify-content: space-between; align-items: center;
     font-size: 12px; color: var(--dim); }
@@ -327,6 +329,9 @@ function renderCatalog(filter) {
       <div class="meta">
         <span class="badge license">${esc(m.license || "?")}</span>
         ${formats.includes("gguf") ? '<span class="badge gguf">GGUF</span>' : ""}
+        ${m.checksOk === true ? '<span class="badge checks">checks ✓</span>' : ""}
+        ${m.checksOk === false ? '<span class="badge bad">checks ✗</span>' : ""}
+        ${m.endorsements > 0 ? `<span class="badge endorsed">◈ ${m.endorsements}</span>` : ""}
         ${wsOk ? '<span class="badge ok">webseed ✓</span>'
                : wsAny ? '<span class="badge bad">webseed ✗</span>' : ""}
       </div>
@@ -350,13 +355,32 @@ async function openDetail(modelId) {
     `${esc(f.path)}  <span style="float:right">${fmtSize(f.size)}</span>`).join("<br>");
   const gguf = (m.files || []).find(f => (f.format || "").toLowerCase() === "gguf");
   const wsList = (m.webseeds || []).map(w =>
-    `<dd>${esc(w)} ${((e.webseeds || []).includes(w) ? "" : "")}</dd>`).join("") || "<dd>none</dd>";
+    `<dd>${esc(w)}</dd>`).join("") || "<dd>none</dd>";
+  const v = data.verification;
+  const vHtml = v ? `
+    <dt>verification</dt>
+    <dd>${(v.checks || []).map(c => {
+      const icon = c.status === "pass" ? "✓" : c.status === "warn" ? "⚠"
+                 : c.status === "fail" ? "✗" : "–";
+      const cls = c.status === "pass" ? "var(--green)" : c.status === "fail"
+                ? "var(--red)" : c.status === "warn" ? "var(--amber)" : "var(--dim)";
+      return `<div style="color:${cls}">${icon} ${esc(c.title)}`
+        + (c.detail ? ` <span class="mono" style="font-size:11px">${esc(c.detail)}</span>` : "")
+        + "</div>";
+    }).join("")}</dd>` : "";
+  const endorsers = data.endorsers || [];
+  const endHtml = endorsers.length ? `
+    <dt>endorsed by</dt>
+    <dd>${endorsers.map(x =>
+      `<div><b>${esc(x.org || "?")}</b> <span class="mono">${esc((x.keyId || "").slice(-12))}</span>`
+      + (x.note ? ` — ${esc(x.note)}` : "") + "</div>").join("")}</dd>` : "";
   $("#modal").innerHTML = `
     <h2>${esc(m.modelId)}</h2>
     <div class="desc">${esc(m.description || "no description")}</div>
     <div class="meta">
       <span class="badge license">${esc(m.license?.spdx || "?")}</span>
       ${(m.files || []).some(f => f.format === "gguf") ? '<span class="badge gguf">GGUF</span>' : ""}
+      ${data.endorsements > 0 ? `<span class="badge endorsed">◈ ${data.endorsements} endorsement${data.endorsements > 1 ? "s" : ""}</span>` : ""}
     </div>
     <dl>
       <dt>revision</dt><dd class="mono">${esc(m.revision)}</dd>
@@ -364,6 +388,8 @@ async function openDetail(modelId) {
       <dt>publisher</dt><dd>${esc(m.publisher?.org || "?")}
         <span class="mono">(${esc(m.publisher?.keyId || "?")})</span></dd>
       ${m.attribution?.baseModel ? `<dt>base model</dt><dd>${esc(m.attribution.baseModel)}</dd>` : ""}
+      ${vHtml}
+      ${endHtml}
       <dt>webseeds</dt>${wsList}
       <dt>magnet</dt><dd class="mono" style="font-size:11px">${esc((m.magnet || "").slice(0, 90))}…</dd>
     </dl>
@@ -374,6 +400,9 @@ async function openDetail(modelId) {
         <input type="checkbox" id="getRunner" ${gguf ? "checked" : ""}
           style="width:auto"> import to Ollama${gguf ? "" : " (no GGUF in pack)"}
       </label>
+      <button class="ghost" id="btnEndorse" title="Vouch for this model with your key —
+        runs the verification checks on your verified download first">
+        ◈ Endorse</button>
     </div>
     <div class="actions" style="margin-top:8px">
       <span class="hint">CLI on another machine:
@@ -388,7 +417,15 @@ async function openDetail(modelId) {
       toast(r.alreadyActive ? "already downloading" : "download started — see Downloads");
       $("#overlay").classList.remove("open");
       document.querySelector('[data-tab="downloads"]').click();
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e2) { toast(e2.message, "error"); }
+  };
+  $("#btnEndorse").onclick = async () => {
+    try {
+      const r = await api("/api/endorse", {method: "POST",
+        body: JSON.stringify({modelId: m.modelId})});
+      toast("endorsed ✓ — " + (r.endorsement.checks?.pass || "?") + " checks passed");
+      openDetail(modelId); // refresh with the new endorsement
+    } catch (e2) { toast("endorse failed: " + e2.message, "error"); }
   };
 }
 $("#overlay").onclick = (e) => { if (e.target === e.currentTarget) $("#overlay").classList.remove("open"); };
@@ -413,9 +450,11 @@ async function pollStatus() {
         ? `<span class="badge bad" title="${esc(t.verifyError || "")}">FAILED</span>`
         : done ? '<span class="badge">verifying…</span>' : "";
     const note = t.runnerNote ? `<div class="hint mono" style="margin-top:4px">${esc(t.runnerNote)}</div>` : "";
+    const cks = t.checks
+      ? `<div class="hint mono" style="margin-top:2px">checks: ${t.checks.pass || 0}✓ ${t.checks.warn || 0}⚠ ${t.checks.fail || 0}✗</div>` : "";
     return `<tr>
       <td><div><b>${esc(t.name)}</b></div>
-          ${t.modelId ? `<div class="mono">${esc(t.modelId)}</div>` : ""}${note}</td>
+          ${t.modelId ? `<div class="mono">${esc(t.modelId)}</div>` : ""}${cks}${note}</td>
       <td><div class="bar ${done ? "done" : ""}"><div style="width:${pct}%"></div></div>
           <span class="mono">${pct}%</span></td>
       <td class="mono">${done ? "—" : fmtRate(t.downloadRate)}</td>

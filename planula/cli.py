@@ -217,6 +217,172 @@ def web(
         console.print("\n[bold]stopped.[/bold]")
 
 
+# --- verification & community -------------------------------------------------
+
+
+@app.command()
+def verify(
+    target: str = typer.Argument(
+        ..., help="org/model from a catalog, or a packed/downloaded dir"),
+    catalog_opt: str = typer.Option(
+        None, "--catalog",
+        help="Catalog dir or index.json URL (default: $PLANULA_CATALOG or ~/.planula/catalog)",
+    ),
+    manifest_path: Path = typer.Option(
+        None, "--manifest", help="manifest.json (when target is a content dir)"),
+    content_dir: Path = typer.Option(
+        None, "--content", help="Content dir for deep checks (default: infer)"),
+    json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
+    no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+    accept_new_key: bool = typer.Option(
+        False, "--accept-new-key", help="TOFU-pin the publisher key on first sight"),
+) -> None:
+    """Run the verification suite on a model: signature, license, payload
+    safety, file formats (GGUF/safetensors), torrent btih, webseed floor.
+    Deep checks run wherever the bytes are (pack dir, download dir)."""
+    import os
+
+    from planula import checks as ck
+
+    m = None
+    torrent_file = None
+    inferred_content = None
+
+    tpath = Path(target).expanduser()
+    if tpath.exists() and tpath.is_dir():
+        # packed dir (torrent + manifest) or a download dir
+        if (tpath / "manifest.json").is_file():
+            m = mf.load_manifest(tpath / "manifest.json")
+            torrents = sorted(tpath.glob("*.torrent"))
+            torrent_file = str(torrents[0]) if torrents else None
+            inferred_content = tpath  # packed dirs verify structurally (no content)
+        elif manifest_path:
+            m = mf.load_manifest(manifest_path)
+            inferred_content = tpath
+        else:
+            err.print(f"[red]{tpath} has no manifest.json — pass --manifest[/red]")
+            raise typer.Exit(2)
+    elif "/" in target and not target.startswith((".", "/")):
+        cat_source = catalog_opt or os.environ.get("PLANULA_CATALOG") or str(
+            keys.DEFAULT_DIR / "catalog")
+        try:
+            m, entry, revoked = cat.resolve_manifest(cat_source, target)
+            cat.check_not_revoked(m, revoked)
+            torrent_file = cat.resolve_torrent_file(cat_source, entry)
+            # deep checks if this model was downloaded here
+            guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
+            if guess.is_dir():
+                inferred_content = guess / (m["files"][0]["path"].split("/")[0]
+                                             if "/" in m["files"][0]["path"] else "")
+        except cat.CatalogError as e:
+            err.print(f"[red]{e}[/red]")
+            raise typer.Exit(2)
+    else:
+        err.print(f"[red]no such target: {target}[/red]")
+        raise typer.Exit(2)
+
+    if manifest_path and m is None:
+        m = mf.load_manifest(manifest_path)
+
+    content = content_dir or inferred_content
+    if content is not None and not Path(content).is_dir():
+        content = None
+
+    report = ck.run_checks(
+        m, content_dir=content, torrent_file=torrent_file,
+        check_webseeds=not no_webseed_check, tofu=accept_new_key,
+    )
+
+    if json_out:
+        console.print_json(json.dumps(report.as_dict()))
+    else:
+        t = Table(title=f"verification — {m['modelId']} rev {m['revision'][:8]}",
+                  title_style="bold")
+        t.add_column("check")
+        t.add_column("status")
+        t.add_column("detail", overflow="fold")
+        icon = {ck.PASS: "[green]✓ pass[/green]", ck.WARN: "[yellow]⚠ warn[/yellow]",
+                ck.FAIL: "[red]✗ fail[/red]", ck.SKIP: "[dim]– skip[/dim]"}
+        for c in report.checks:
+            t.add_row(c.title, icon[c.status], c.detail)
+        console.print(t)
+        s = report.summary
+        console.print(
+            f"[bold]{s.get('pass', 0)} passed[/bold], "
+            f"[yellow]{s.get('warn', 0)} warned[/yellow], "
+            f"[red]{s.get('fail', 0)} failed[/red], "
+            f"[dim]{s.get('skip', 0)} skipped[/dim]"
+        )
+
+    # endorsements (when resolvable via a catalog)
+    if "/" in target:
+        try:
+            cat_source = catalog_opt or os.environ.get("PLANULA_CATALOG") or str(
+                keys.DEFAULT_DIR / "catalog")
+            from planula import endorse as en
+            count, valid, problems = en.count_endorsements(m, cat_source)
+            if count:
+                orgs = ", ".join(sorted({e.get("org", "?") for e in valid}))
+                console.print(f"[green]◈[/green] endorsed by {count} community "
+                              f"verifier(s): {orgs}")
+            for p in problems[:3]:
+                console.print(f"  [dim]· {p}[/dim]")
+        except Exception:  # noqa: BLE001 — endorsements are advisory
+            pass
+
+    if not report.ok():
+        raise typer.Exit(1)
+
+
+@app.command()
+def endorse(
+    target: str = typer.Argument(..., help="org/model from a catalog"),
+    catalog_opt: str = typer.Option(
+        None, "--catalog",
+        help="Catalog dir to vouch into (default: $PLANULA_CATALOG or ~/.planula/catalog)",
+    ),
+    content_dir: Path = typer.Option(
+        None, "--content",
+        help="Your verified download dir — enables deep checks (you vouch "
+             "for bytes you actually ran)"),
+    org: str = typer.Option("community", "--org", help="Your org/community name"),
+    note: str = typer.Option("", "--note", help="e.g. 'ran on M3 Max, outputs sane'"),
+    no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+) -> None:
+    """Vouch for a model with your key: runs the checks (deep if --content
+    is your verified download), signs the verdict, adds it to the catalog's
+    endorsement store. Contributing to a shared catalog = open a PR with the
+    updated endorsements/ file."""
+    import os
+
+    from planula import endorse as en
+
+    cat_source = catalog_opt or os.environ.get("PLANULA_CATALOG") or str(
+        keys.DEFAULT_DIR / "catalog")
+    content = content_dir
+    if content is None:
+        guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
+        if guess.is_dir():
+            content = guess
+            console.print(f"[dim]using local download {guess} for deep checks[/dim]")
+    try:
+        endorsement, report = en.endorse(
+            target, cat_source, content_dir=content, org=org, note=note,
+            check_webseeds=not no_webseed_check,
+        )
+    except en.EndorsementError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    s = report.summary
+    console.print(f"[green]✓[/green] endorsed [bold]{endorsement['modelId']}[/bold] "
+                  f"rev {endorsement['revision'][:8]} "
+                  f"({s.get('pass', 0)} checks passed) as [bold]{org}[/bold]")
+    if not cat._is_url(cat_source):
+        console.print(f"  stored: {Path(cat_source) / 'endorsements'} "
+                      f"(PR it to a shared catalog to count for others)")
+    console.print(f"  key: {endorsement['keyId']}")
+
+
 # --- catalog ------------------------------------------------------------------
 
 @catalog_app.command("init")
@@ -251,14 +417,18 @@ def catalog_verify(
     failures = 0
     for r in report:
         if r["ok"]:
+            c = r.get("checks") or {}
             ws = ""
             if r.get("webseeds"):
                 bad_ws = [w for w in r["webseeds"] if not w["ok"]]
                 ws = f", {len(r['webseeds']) - len(bad_ws)}/{len(r['webseeds'])} webseeds ok"
-                if bad_ws:
-                    ws += f" [red]({bad_ws[0]['url']}: {bad_ws[0]['note']})[/red]"
+            endorsers = r.get("endorsements") or 0
+            endorse_s = f", [cyan]◈{endorsers}[/cyan] endorsement" + \
+                ("s" if endorsers != 1 else "") if endorsers else ""
             console.print(f"[green]✓[/green] {r['modelId']} rev {r['revision'][:8]} "
-                          f"({r['files']} files, {r['totalSize'] / 1e9:.2f} GB{ws})")
+                          f"({r['files']} files, {r['totalSize'] / 1e9:.2f} GB{ws})"
+                          f" [dim]checks: {c.get('pass', 0)}✓/"
+                          f"{c.get('warn', 0)}⚠/{c.get('fail', 0)}✗[/dim]{endorse_s}")
         else:
             failures += 1
             err.print(f"[red]✗ {r['modelId']}: {r['error']}[/red]")
@@ -422,11 +592,20 @@ def get(
         False, "--no-daemon", help="Run inline even if a daemon is up"
     ),
     daemon_url_opt: str = typer.Option(None, "--daemon-url", help="Daemon URL"),
+    min_endorsements: int = typer.Option(
+        0, "--min-endorsements",
+        help="Require N community endorsements (valid signatures, matching "
+             "revision, non-revoked endorsers) before installing",
+    ),
 ) -> None:
     """Download a model, verify it against its signed manifest, land it, and
     keep seeding (in the daemon if one is running, so it survives this
     command exiting)."""
     m = None
+    m_was_from_catalog = False
+    cat_source = catalog or os.environ.get("PLANULA_CATALOG") or str(
+        keys.DEFAULT_DIR / "catalog"
+    )
     src_path = Path(source) if not source.startswith("magnet:") else None
 
     # --- resolve source -----------------------------------------------------
@@ -434,11 +613,9 @@ def get(
         pass  # a .torrent file
     elif src_path is not None and "/" in source:
         # looks like org/model -> catalog lookup
-        cat_source = catalog or os.environ.get("PLANULA_CATALOG") or str(
-            keys.DEFAULT_DIR / "catalog"
-        )
         try:
             m, entry, revoked = cat.resolve_manifest(cat_source, source)
+            m_was_from_catalog = True
             cat.check_not_revoked(m, revoked)  # early exit before any bytes move
             torrent_file = cat.resolve_torrent_file(cat_source, entry)
             if torrent_file:
@@ -548,6 +725,28 @@ def get(
             err.print("[red]verification FAILED — files will not be installed[/red]")
             raise typer.Exit(1)
         console.print(f"[green]✓[/green] All {len(m['files'])} files verified")
+
+        # community layer: endorsements by keys other than the publisher
+        if min_endorsements > 0 or m_was_from_catalog:
+            from planula import endorse as en
+            try:
+                count, valid, problems = en.count_endorsements(m, cat_source)
+            except Exception as eo:  # noqa: BLE001 — advisory, never blocks silently
+                count, valid, problems = 0, [], [str(eo)]
+            if count:
+                orgs = ", ".join(sorted({e.get("org", "?") for e in valid}))
+                console.print(f"[green]◈[/green] Endorsed by {count} community "
+                              f"verifier(s): {orgs}")
+            for p in problems[:3]:
+                console.print(f"  [dim]· {p}[/dim]")
+            if count < min_endorsements:
+                err.print(
+                    f"[red]only {count} valid endorsement(s), "
+                    f"--min-endorsements {min_endorsements} required — aborting[/red]\n"
+                    "[cyan]hint:[/cyan] endorsements accumulate as community "
+                    "members run `planula endorse` on verified downloads"
+                )
+                raise typer.Exit(1)
     else:
         console.print("[yellow]⚠ no manifest found — downloaded without publisher verification[/yellow]")
 
@@ -608,24 +807,6 @@ def get(
         engine.seed_forever(ses, handle, progress=_progress_line)
     except KeyboardInterrupt:
         console.print("\n[bold]stopped.[/bold]")
-
-
-@app.command()
-def verify(
-    content_dir: Path = typer.Argument(..., help="Directory containing the downloaded files"),
-    manifest_path: Path = typer.Option(..., "--manifest", help="manifest.json"),
-    accept_new_key: bool = typer.Option(False, "--accept-new-key"),
-) -> None:
-    """Verify a download against a signed manifest (signatures + hashes)."""
-    m = mf.load_manifest(manifest_path)
-    res = mf.verify_manifest(m, accept_new_key=accept_new_key)
-    console.print(f"[green]✓[/green] Signed by {res['publisher']} ({res['keyId']})")
-    bad = mf.verify_directory(content_dir, m)
-    if bad:
-        for b in bad:
-            err.print(f"[red]✗ {b}[/red]")
-        raise typer.Exit(1)
-    console.print(f"[green]✓[/green] All {len(m['files'])} files verified")
 
 
 @app.command()
