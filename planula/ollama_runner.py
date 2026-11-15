@@ -1,0 +1,140 @@
+"""Ollama landing zone: auto-populate torrented models into Ollama, zero-copy.
+
+Ollama content-addresses model blobs by sha256 — the same digest our signed
+manifests already carry per file. So an import is:
+
+1. hardlink the downloaded GGUF into ~/.ollama/models/blobs/sha256-<hash>
+   (copy fallback cross-device),
+2. `ollama create <name>` with a Modelfile pointing at the original file —
+   Ollama sees the blob already exists and skips copying
+   (probed on ollama 0.40.15: the pre-placed hardlink survives create,
+   nlink stays 2 — one download, zero duplicate bytes),
+3. seeding keeps serving the original, and `ollama run <name>` just works.
+
+Safetensors-only packs can't go to Ollama (it speaks GGUF); the caller
+should say so.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+
+class OllamaError(Exception):
+    pass
+
+
+class OllamaNotInstalled(OllamaError):
+    pass
+
+
+def ollama_installed() -> bool:
+    return shutil.which("ollama") is not None
+
+
+def ollama_dir() -> Path:
+    """Ollama's model store ($OLLAMA_MODELS overrides, default ~/.ollama/models)."""
+    if v := os.environ.get("OLLAMA_MODELS"):
+        return Path(v)
+    return Path.home() / ".ollama" / "models"
+
+
+def sanitize_name(name: str) -> str:
+    """Ollama model names: lowercase, [a-z0-9._/-]."""
+    name = name.lower()
+    name = re.sub(r"[^a-z0-9._/-]+", "-", name)
+    name = name.strip("-/.")
+    return name or "planula-model"
+
+
+def gguf_files(manifest: dict) -> list[dict]:
+    return [f for f in manifest["files"] if f.get("format") == "gguf"]
+
+
+def prelink_blob(src: Path, sha256_hex: str, base_dir: Path | None = None) -> Path:
+    """Place (hardlink, copy fallback) the file as an Ollama blob. If Ollama
+    already has this digest, its blob is left untouched."""
+    blob = (base_dir or ollama_dir()) / "blobs" / f"sha256-{sha256_hex}"
+    if blob.exists():
+        return blob
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, blob)
+    except OSError:  # cross-device / unsupported → copy
+        shutil.copy2(src, blob)
+    return blob
+
+
+def write_modelfile(gguf_path: Path, dest: Path) -> Path:
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(f"FROM {Path(gguf_path).resolve()}\n")
+    return dest
+
+
+def create_model(gguf_path: Path, name: str, timeout: float = 600.0) -> None:
+    """`ollama create` for a local GGUF (requires the ollama binary; the
+    server is started on demand by the CLI)."""
+    if not ollama_installed():
+        raise OllamaNotInstalled("ollama binary not found on PATH")
+    modelfile = write_modelfile(gguf_path, Path(gguf_path).parent / "Modelfile.planula")
+    try:
+        proc = subprocess.run(
+            ["ollama", "create", name, "-f", str(modelfile)],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    finally:
+        try:
+            modelfile.unlink()
+        except OSError:
+            pass
+    if proc.returncode != 0:
+        raise OllamaError(
+            f"ollama create failed (exit {proc.returncode}): "
+            f"{proc.stderr.strip() or proc.stdout.strip()}"
+        )
+
+
+def model_names(manifest: dict) -> list[tuple[dict, str]]:
+    """Ollama model name for each GGUF in a pack: the model id for a single
+    GGUF; <modelId>-<file-stem> when a pack carries several (e.g. quants)."""
+    base = sanitize_name(manifest["modelId"])
+    ggufs = gguf_files(manifest)
+    if len(ggufs) <= 1:
+        return [(f, base) for f in ggufs]
+    out = []
+    for f in ggufs:
+        stem = sanitize_name(Path(f["path"]).stem)
+        out.append((f, f"{base}-{stem}"))
+    return out
+
+
+def install_to_ollama(
+    manifest: dict,
+    content_dir: Path,
+    *,
+    base_dir: Path | None = None,
+) -> list[dict]:
+    """Import every GGUF of a verified pack into Ollama, zero-copy.
+
+    content_dir is the download's save path (manifest paths are relative to
+    it). Returns [{"name", "blob", "path"}] per created model; raises
+    OllamaNotInstalled / OllamaError. No GGUFs -> [] (caller informs).
+    """
+    if not gguf_files(manifest):
+        return []
+    if not ollama_installed():
+        raise OllamaNotInstalled("ollama binary not found on PATH")
+    created = []
+    for f, name in model_names(manifest):
+        src = Path(content_dir) / f["path"]
+        if not src.is_file():
+            raise OllamaError(f"expected file missing: {src}")
+        blob = prelink_blob(src, f["sha256"], base_dir)
+        create_model(src, name)
+        created.append({"name": name, "blob": str(blob), "path": str(src)})
+    return created

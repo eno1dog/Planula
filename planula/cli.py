@@ -15,7 +15,7 @@ from rich.table import Table
 from . import __version__
 from . import catalog as cat
 from . import daemon as dm
-from . import engine, hf_cache, keys, webseed_server
+from . import engine, hf_cache, keys, ollama_runner, webseed_server
 from . import manifest as mf
 from . import torrent as tr
 
@@ -357,7 +357,10 @@ def get(
     manifest_path: Path = typer.Option(None, "--manifest", help="manifest.json to verify against"),
     peer: list[str] = typer.Option(None, "--peer", help="Direct peer host:port (repeatable)"),
     no_seed: bool = typer.Option(False, "--no-seed", help="Exit after download instead of seeding"),
-    runner: str = typer.Option("hf", "--runner", help="Landing zone: hf | none"),
+    runner: str = typer.Option(
+        "hf", "--runner",
+        help="Landing zone(s), comma-separated: hf | ollama | hf,ollama | none",
+    ),
     accept_new_key: bool = typer.Option(False, "--accept-new-key"),
     allow_pickle: bool = typer.Option(False, "--allow-pickle"),
     timeout: float = typer.Option(1800, "--timeout", help="Seconds before giving up"),
@@ -502,8 +505,13 @@ def get(
     else:
         console.print("[yellow]⚠ no manifest found — downloaded without publisher verification[/yellow]")
 
-    # landing zone
-    if m and runner == "hf":
+    # landing zones
+    runners = [r.strip() for r in runner.split(",") if r.strip()]
+    bad = [r for r in runners if r not in ("hf", "ollama", "none")]
+    if bad:
+        err.print(f"[red]unknown --runner value(s): {', '.join(bad)}[/red]")
+        raise typer.Exit(2)
+    if m and "hf" in runners:
         snapshot = hf_cache.install_to_hf_cache(
             m["modelId"], m, dest, torrent_name
         )
@@ -512,9 +520,32 @@ def get(
         if ggufs:
             g = ggufs[0]
             console.print(f"  llama.cpp: {hf_cache.llamacpp_hint(g)}")
-            console.print(f"  ollama:   create a Modelfile with FROM {g}, then `ollama create`")
             console.print(f"  lmstudio: {hf_cache.lmstudio_import_hint(g, m['modelId'])}")
         console.print(f"  load with transformers: from_pretrained({m['modelId']!r}, local_files_only=True)")
+        if "ollama" not in runners and ollama_runner.ollama_installed():
+            console.print("  [dim]ollama:   re-run with --runner ollama to auto-import (zero-copy)[/dim]")
+    if m and "ollama" in runners:
+        try:
+            created = ollama_runner.install_to_ollama(m, dest)
+            if not created:
+                console.print(
+                    "[yellow]⚠ no GGUF in this pack — Ollama only imports GGUF "
+                    "(safetensors packs: use --runner hf)[/yellow]"
+                )
+            for c in created:
+                console.print(
+                    f"[green]✓[/green] Ollama: [bold]{c['name']}[/bold] "
+                    f"(zero-copy blob {Path(c['blob']).name[:19]}…)"
+                )
+                console.print(f"  try it: [cyan]ollama run {c['name']}[/cyan]")
+        except ollama_runner.OllamaNotInstalled:
+            console.print(
+                "[yellow]⚠ ollama not found on PATH — skipping Ollama import "
+                "(the download still verified and is seeding)[/yellow]"
+            )
+        except ollama_runner.OllamaError as e:
+            err.print(f"[red]ollama import failed: {e}[/red]")
+            raise typer.Exit(1)
 
     if alive is not None:
         if no_seed:

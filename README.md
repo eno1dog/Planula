@@ -29,6 +29,19 @@ Downloads verify against `manifest.json` (JCS-canonical JSON + sha256sum
 text, both ed25519-signed), land in the Hugging Face cache layout
 (zero-copy hardlinks), and keep seeding by default.
 
+**Ollama auto-import** — `--runner ollama` populates straight into Ollama,
+zero-copy: Ollama content-addresses blobs by the same sha256 our manifests
+carry, so import = hardlink + `ollama create` (no second copy of the
+weights; the download keeps seeding):
+
+```bash
+planula get huggingfacetb/smollm2-135m-instruct-q8_0 --catalog ./catalog --runner ollama
+ollama run huggingfacetb/smollm2-135m-instruct-q8_0
+```
+
+`--runner hf,ollama` lands in both. Safetensors-only packs can't go to
+Ollama (it speaks GGUF) — those land in the HF cache for transformers.
+
 ## The full system
 
 **Daemon** — a persistent session so transfers survive the CLI exiting,
