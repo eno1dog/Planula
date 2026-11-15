@@ -18,7 +18,7 @@ uv tool install planula   # or: pip install planula
 
 ```bash
 planula keygen                       # one-time publisher identity (ed25519)
-planula pack ./model-dir --name acme/mymodel --license Apache-2.0
+planula pack ./model-dir --name acme/mymodel --license Apache-2.0 --webseed https://cdn.example.com/models/
 planula seed acme__mymodel.planula/mymodel.torrent --save-path .
 
 # second machine (or second terminal):
@@ -29,19 +29,63 @@ Downloads verify against `manifest.json` (JCS-canonical JSON + sha256sum
 text, both ed25519-signed), land in the Hugging Face cache layout
 (zero-copy hardlinks), and keep seeding by default.
 
+## The full system
+
+**Daemon** — a persistent session so transfers survive the CLI exiting,
+DHT stays warm, and interrupted downloads resume instead of restarting:
+
+```bash
+planula daemon            # start (downloads + seeding continue in background)
+planula status            # watch
+planula get <torrent-or-org/model>   # auto-delegates to the daemon
+planula stop <id>         # pause one torrent (fastresume saved)
+```
+
+Every completed torrent writes fastresume; re-adding it checks existing
+pieces and resumes — a re-`get` after restart is seconds, not a re-download.
+
+**Webseed floor** — zero peers never means unavailable:
+
+```bash
+planula webseed ./models-dir --port 7338    # self-host (range-capable)
+```
+
+Real deployments should point `--webseed` at any range-supporting static
+host (R2/S3/nginx/CDN). Note: magnets can't bootstrap from a webseed
+alone (BEP 19 serves pieces, not metadata) — that's why the catalog also
+serves each `.torrent`.
+
+**Catalog** — `planula get org/model`, discovery without trust (manifests
+carry their own signatures; the catalog is just an index):
+
+```bash
+planula catalog init ./catalog
+planula catalog add acme__mymodel.planula --catalog ./catalog
+planula catalog verify ./catalog   # the CI gate for catalog PRs:
+                                   # signatures, licenses, revocations,
+                                   # webseed range-probes
+planula get acme/mymodel --catalog ./catalog
+planula catalog revoke <keyId> --reason "key compromise" --catalog ./catalog
+```
+
+Revoked publisher keys fail `get` and `verify` loudly.
+
 ## How it works
 
 - **BitTorrent v2 hybrid torrents** — per-file SHA-256 Merkle trees verify
   every 16 KiB block as it arrives; hybrid v1+v2 keeps every client in the
   swarm (Transmission/aria2 still can't do pure v2).
 - **Signed manifests are the trust root** — not the host, not the swarm.
-  Publisher keys are pinned on first use (TOFU); a key change aborts loudly.
+  Publisher keys are pinned on first use (TOFU); a key change aborts loudly,
+  and the catalog can revoke keys outright.
 - **Webseeds are the floor, never the trust root** — R2/any static host
   keeps torrents alive at zero peers; per-file SHA-256 detects tampering.
+  (Webseed hosts must support HTTP Range requests.)
 - **Universal landing zone** — one download, zero duplicate bytes: HF cache
   (transformers), Ollama (generated Modelfile), LM Studio (`lms import`),
   llama.cpp (raw path).
-- **Seeding on by default** — `--no-seed` if you must.
+- **Seeding on by default** — `--no-seed` if you must; the daemon keeps
+  transfers alive between CLI invocations and resumes from fastresume.
 
 ## Reference documentation
 

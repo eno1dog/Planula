@@ -1,0 +1,154 @@
+"""Catalog tests: init → add → verify (the CI gate) → resolve → revoke."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+
+import http.server
+import nacl.signing
+import pytest
+
+from planula import catalog as cat
+from planula import manifest as mf
+
+
+@pytest.fixture()
+def signing_key():
+    return nacl.signing.SigningKey.generate()
+
+
+@pytest.fixture()
+def packed(tmp_path, signing_key):
+    """A `planula pack`-style output dir (torrent + signed manifest)."""
+    import base64
+    content = tmp_path / "catmodel"
+    content.mkdir()
+    (content / "config.json").write_text("{}")
+    (content / "model.gguf").write_bytes(b"\x11" * 200_000)
+
+    from planula import torrent as tr
+    creation = tr.create_torrent(content, model_id="acme/catmodel", trackers=[])
+    out = tmp_path / "catmodel.planula"
+    out.mkdir()
+    (out / "catmodel.torrent").write_bytes(creation.torrent_bytes)
+
+    files = mf.build_file_entries(content, torrent_name="catmodel")
+    m = mf.build_manifest(
+        model_id="acme/catmodel", files=files, license_spdx="Apache-2.0",
+        magnet=creation.magnet,
+        publisher_pubkey_b64=base64.b64encode(bytes(signing_key.verify_key)).decode(),
+        org="acme",
+    )
+    mf.sign_manifest(m, signing_key)
+    mf.save_manifest(m, out / "manifest.json")
+    return out
+
+
+def test_init_add_verify(packed, tmp_path):
+    cdir = tmp_path / "catalog"
+    cat.init(cdir)
+    assert (cdir / "manifests").is_dir()
+
+    entry = cat.add(cdir, packed)
+    assert entry["modelId"] == "acme/catmodel"
+    assert entry["license"] == "Apache-2.0"
+
+    # index reflects it
+    index = cat.load_index(str(cdir))
+    assert len(index["models"]) == 1
+
+    # verify passes (no webseeds to probe)
+    report = cat.verify(str(cdir))
+    assert len(report) == 1 and report[0]["ok"], report
+
+    # resolve works and returns the manifest with the right revision
+    m, entry, revoked = cat.resolve_manifest(str(cdir), "acme/catmodel")
+    assert m["modelId"] == "acme/catmodel"
+    assert m["revision"] == entry["revision"]
+    assert revoked == []
+
+    # unknown model
+    with pytest.raises(cat.CatalogError):
+        cat.resolve_manifest(str(cdir), "acme/nope")
+
+
+def test_verify_catches_tampered_manifest(packed, tmp_path):
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    # tamper: swap a file hash after signing
+    mfile = cdir / "manifests" / "acme__catmodel.json"
+    m = json.loads(mfile.read_text())
+    m["files"][0]["sha256"] = "f" * 64
+    mfile.write_text(json.dumps(m))
+    report = cat.verify(str(cdir))
+    assert report[0]["ok"] is False
+    assert "verification failed" in report[0]["error"] or "signature" in report[0]["error"]
+
+
+def test_revocation_blocks(packed, tmp_path, signing_key):
+    import base64
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    m = json.loads((packed / "manifest.json").read_text())
+    kid = m["publisher"]["keyId"]
+
+    # verify ok before revocation
+    assert cat.verify(str(cdir))[0]["ok"]
+
+    entry = cat.revoke(cdir, kid, reason="key compromise test")
+    assert entry["keyId"] == kid
+
+    # resolve now refuses
+    with pytest.raises(cat.RevokedKeyError):
+        m2, e2, revoked = cat.resolve_manifest(str(cdir), "acme/catmodel")
+        cat.check_not_revoked(m2, revoked)
+
+    # verify fails with the revocation reason
+    report = cat.verify(str(cdir))
+    assert report[0]["ok"] is False
+    assert "REVOKED" in report[0]["error"]
+    assert "key compromise test" in report[0]["error"]
+
+
+def test_verify_catches_license_violation(packed, tmp_path, signing_key):
+    """An index/manifest claiming a non-allowlist license fails the gate."""
+    import base64
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    mfile = cdir / "manifests" / "acme__catmodel.json"
+    m = json.loads(mfile.read_text())
+    m["license"]["spdx"] = "Proprietary"
+    # re-sign so only the license gate can catch it
+    mf.sign_manifest(m, signing_key)
+    mfile.write_text(json.dumps(m))
+    report = cat.verify(str(cdir))
+    assert report[0]["ok"] is False
+    assert "allowlist" in report[0]["error"]
+
+
+def test_webseed_probe(packed, tmp_path, signing_key):
+    """The catalog webseed check requires real Range support (M0 finding)."""
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+
+    # serve the content parent with the shipped webseed server
+    from planula import webseed_server
+    srv = webseed_server.make_server(tmp_path)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    # wire the webseed into the manifest (re-signed to stay consistent)
+    mfile = cdir / "manifests" / "acme__catmodel.json"
+    m = json.loads(mfile.read_text())
+    m["webseeds"] = [f"http://127.0.0.1:{port}/"]
+    mf.sign_manifest(m, signing_key)
+    mfile.write_text(json.dumps(m))
+
+    try:
+        report = cat.verify(str(cdir))
+        assert report[0]["ok"], report
+        assert report[0]["webseeds"][0]["ok"], report[0]["webseeds"]
+    finally:
+        srv.shutdown()

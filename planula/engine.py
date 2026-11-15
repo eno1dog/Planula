@@ -22,6 +22,82 @@ DHT_BOOTSTRAP_NODES = [
     ("router.utorrent.com", 6881),
 ]
 
+DEFAULT_RESUME_DIR = None  # resolved lazily from keys.DEFAULT_DIR
+
+
+def resume_dir(base: Path | None = None) -> Path:
+    """Where fastresume blobs live (~/.planula/resume by default).
+
+    Resolved per call (env-aware) so tests and embedded use can isolate."""
+    if base is not None:
+        return Path(base)
+    import os
+    home = Path(os.environ.get("PLANULA_HOME", Path.home() / ".planula"))
+    return home / "resume"
+
+
+def _source_infohash(source: str) -> str:
+    """Best infohash for a .torrent path / magnet URI (v1 preferred: stable
+    across hybrid and v1-only clients)."""
+    if source.startswith("magnet:"):
+        atp = lt.parse_magnet_uri(source)
+        ih = atp.info_hashes
+        if getattr(ih, "has_v1", lambda: False)():
+            return str(ih.v1)
+        return str(ih.v2)
+    ti = lt.torrent_info(source)
+    ih = ti.info_hashes()
+    return str(ih.v1) if ih.has_v1() else str(ih.v2)
+
+
+def find_resume(source: str | Path, base: Path | None = None) -> bytes | None:
+    """Fastresume bytes for a source, or None."""
+    try:
+        p = resume_dir(base) / f"{_source_infohash(str(source))}.fastresume"
+        if p.is_file():
+            return p.read_bytes()
+    except Exception:  # noqa: BLE001 — unparseable source, no resume
+        return None
+    return None
+
+
+def save_resume(ses: lt.session, handle, base: Path | None = None, timeout: float = 10.0) -> Path | None:
+    """Request resume data for a handle and block until it is written.
+
+    Returns the fastresume path, or None on failure/timeout. Resume data
+    includes the info dict (self-contained: no .torrent file needed to re-add).
+    """
+    try:
+        handle.save_resume_data(lt.save_flags_t.save_info_dict)
+    except Exception:  # noqa: BLE001 — flags enum name varies by version
+        try:
+            handle.save_resume_data()
+        except Exception:  # noqa: BLE001
+            return None
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        ses.wait_for_alert(500)
+        for a in ses.pop_alerts():
+            if isinstance(a, lt.save_resume_data_alert):
+                data = lt.bencode(lt.write_resume_data(a.params))
+                path = resume_dir(base) / f"{_source_infohash_from_params(a.params)}.fastresume"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                return path
+            if isinstance(a, lt.save_resume_data_failed_alert):
+                return None
+    return None
+
+
+def _source_infohash_from_params(atp) -> str:
+    ih = atp.info_hashes
+    try:
+        if ih.has_v1():
+            return str(ih.v1)
+        return str(ih.v2)
+    except Exception:  # noqa: BLE001
+        return str(ih.v1)
+
 
 class EngineError(Exception):
     pass
@@ -81,10 +157,23 @@ def add_torrent(
     *,
     seed_mode: bool = False,
     peers: list[tuple[str, int]] | None = None,
+    resume_data: bytes | None = None,
+    resume_base: Path | None = None,
 ):
-    """Add a torrent from a .torrent file or magnet URI; returns a handle."""
+    """Add a torrent from a .torrent file or magnet URI; returns a handle.
+
+    Resume: pass resume_data (fastresume bytes) to restore state (pieces,
+    trackers, peers); when omitted, any fastresume blob found on disk for the
+    source's infohash is used automatically.
+    """
     source = str(source)
-    if source.startswith("magnet:"):
+    if resume_data is None:
+        resume_data = find_resume(source, resume_base)
+    if resume_data is not None:
+        atp = lt.read_resume_data(resume_data)
+        if not source.startswith("magnet:"):
+            atp.ti = lt.torrent_info(source)  # fresh metadata + resume state
+    elif source.startswith("magnet:"):
         atp = lt.parse_magnet_uri(source)
     else:
         atp = lt.add_torrent_params()
@@ -150,6 +239,7 @@ def run_until_complete(
     *,
     progress=None,
     timeout: float = 1800.0,
+    resume_base: Path | None = None,
 ) -> None:
     """Drive the alert loop until the torrent is complete (seeding-capable)."""
     deadline = time.monotonic() + timeout
@@ -166,6 +256,7 @@ def run_until_complete(
             except Exception:  # noqa: BLE001 — best effort
                 pass
             _wait_for_files_on_disk(ses, handle)
+            save_resume(ses, handle, resume_base)  # instant restarts later
             return
         if time.monotonic() > deadline:
             raise TimeoutError(
