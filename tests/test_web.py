@@ -1,0 +1,200 @@
+"""Web UI tests: the whole sharing story in-process — publish via the API,
+browse the catalog, download through the embedded daemon from a webseed
+floor, verify against the signed manifest, all over HTTP."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from planula import catalog as cat, webseed_server
+from planula.web import WebUI
+
+
+@pytest.fixture()
+def content(tmp_path):
+    d = tmp_path / "sharemodel"
+    d.mkdir()
+    (d / "config.json").write_text("{}")
+    (d / "model.gguf").write_bytes(b"\x77" * 1_200_000)
+    return d
+
+
+@pytest.fixture()
+def webseed(tmp_path):
+    srv = webseed_server.make_server(tmp_path)  # serves the content parent
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{port}/"
+    srv.shutdown()
+
+
+@pytest.fixture()
+def ui(tmp_path, webseed):
+    cat_dir = tmp_path / "catalog"
+    cat.init(cat_dir)
+    ui = WebUI(
+        cat_dir,
+        download_root=tmp_path / "downloads",
+        allow_private_webseeds=True,
+        listen="127.0.0.1:21890",
+    )
+    t = threading.Thread(target=ui.run, kwargs={"host": "127.0.0.1", "port": 0},
+                         daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not hasattr(ui, "http_port") and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert hasattr(ui, "http_port")
+    yield ui, f"http://127.0.0.1:{ui.http_port}"
+    ui.stopping.set()
+
+
+def _get(base, path):
+    with urllib.request.urlopen(base + path, timeout=15) as r:
+        return r.status, json.loads(r.read())
+
+
+def _post(base, path, body, headers=None):
+    req = urllib.request.Request(
+        base + path, data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_html_and_catalog_mount(ui):
+    _ui, base = ui
+    with urllib.request.urlopen(base + "/", timeout=10) as r:
+        html = r.read().decode()
+        assert r.status == 200 and "planula" in html
+    code, index = _get(base, "/catalog/index.json")
+    assert code == 200 and index["models"] == []
+    code, ver = _get(base, "/api/version")
+    assert code == 200 and ver["ok"]
+
+
+def test_publish_browse_get_verify(ui, content, webseed):
+    """The full sharing loop, browser's side of the wire."""
+    _ui, base = ui
+
+    # 1. publish via the API (isolated PLANULA_HOME keygens a publisher key)
+    code, res = _post(base, "/api/publish", {
+        "content": str(content),
+        "name": "acme/sharemodel",
+        "license": "Apache-2.0",
+        "webseeds": webseed,
+        "description": "web ui test model",
+    })
+    assert code == 200, res
+    jid = res["id"]
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        code, st = _get(base, "/api/status")
+        job = next((j for j in st["jobs"] if j["id"] == jid), None)
+        if job and job["state"] == "done":
+            break
+        if job and job["state"] == "error":
+            pytest.fail(f"publish job failed: {job['error']}")
+        time.sleep(0.25)
+    else:
+        pytest.fail("publish job did not finish")
+
+    # packed artifacts exist and the catalog indexes the model
+    code, listing = _get(base, "/api/catalog")
+    assert code == 200
+    models = listing["models"]
+    assert [m["modelId"] for m in models] == ["acme/sharemodel"]
+    assert models[0]["license"] == "Apache-2.0"
+    assert models[0]["webseedHealth"][0]["ok"] is True
+
+    # detail endpoint serves the manifest
+    code, detail = _get(base, "/api/catalog/acme%2Fsharemodel")
+    assert code == 200
+    assert detail["manifest"]["modelId"] == "acme/sharemodel"
+
+    # catalog mount serves the .torrent for remote CLI users
+    with urllib.request.urlopen(
+            base + "/catalog/torrents/acme__sharemodel.torrent", timeout=10) as r:
+        assert r.status == 200
+        assert r.headers["Content-Type"] == "application/x-bittorrent"
+
+    # 2. get it: embedded daemon downloads from the webseed floor
+    code, res = _post(base, "/api/get", {"modelId": "acme/sharemodel"})
+    assert code == 200, res
+    tid = res["id"]
+
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        code, st = _get(base, "/api/status")
+        t = next(t for t in st["torrents"] if t["id"] == tid)
+        if t["settled"] and t["verified"] is not None:
+            break
+        time.sleep(0.5)
+    else:
+        pytest.fail("download did not settle+verify")
+
+    assert t["verified"] is True, t.get("verifyError")
+    assert t["modelId"] == "acme/sharemodel"
+    got = Path(t["savePath"]) / content.name / "model.gguf"
+    assert got.is_file() and got.read_bytes() == b"\x77" * 1_200_000
+
+    # 3. re-get is a dedupe, not a second transfer
+    code, res = _post(base, "/api/get", {"modelId": "acme/sharemodel"})
+    assert res["alreadyActive"] is True
+
+    # 4. exec-risk / license gates still apply over the wire
+    code, res = _post(base, "/api/publish", {
+        "content": str(content), "name": "acme/bad-license",
+        "license": "CC-BY-NC-4.0", "webseeds": webseed})
+    assert code == 400 and "allowlisted" in res["error"]
+
+
+def test_publish_rejects_missing_webseed(ui, content):
+    """No webseed floor = rejected: zero-peer swarms would be dead on arrival."""
+    _ui, base = ui
+    code, res = _post(base, "/api/publish", {
+        "content": str(content), "name": "acme/nofloor",
+        "license": "Apache-2.0", "webseeds": ""})
+    assert code == 400 and "webseed" in res["error"].lower()
+
+
+def test_token_gate(tmp_path, webseed):
+    """--token protects POSTs; GETs stay open for browsing."""
+    cat_dir = tmp_path / "catalog"
+    cat.init(cat_dir)
+    ui = WebUI(cat_dir, download_root=tmp_path / "dl", token="sekrit",
+               allow_private_webseeds=True, listen="127.0.0.1:21891")
+    t = threading.Thread(target=ui.run, kwargs={"host": "127.0.0.1", "port": 0},
+                         daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not hasattr(ui, "http_port") and time.monotonic() < deadline:
+        time.sleep(0.05)
+    base = f"http://127.0.0.1:{ui.http_port}"
+    try:
+        # GETs open
+        code, _ = _get(base, "/api/catalog")
+        assert code == 200
+        # POST without token -> 401
+        code, res = _post(base, "/api/get", {"modelId": "acme/x"})
+        assert code == 401 and "token" in res["error"]
+        # POST with wrong token -> 401
+        code, res = _post(base, "/api/get", {"modelId": "acme/x"},
+                          headers={"X-Planula-Token": "wrong"})
+        assert code == 401
+        # POST with the right token passes auth (fails on unknown model: 404)
+        code, res = _post(base, "/api/get", {"modelId": "acme/x"},
+                          headers={"X-Planula-Token": "sekrit"})
+        assert code == 404 and "not in catalog" in res["error"]
+    finally:
+        ui.stopping.set()

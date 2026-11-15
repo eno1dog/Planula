@@ -15,9 +15,10 @@ from rich.table import Table
 from . import __version__
 from . import catalog as cat
 from . import daemon as dm
-from . import engine, hf_cache, keys, ollama_runner, webseed_server
+from . import engine, hf_cache, keys, ollama_runner, publish, webseed_server
 from . import manifest as mf
 from . import torrent as tr
+from .web import WebUI
 
 app = typer.Typer(
     help="Open-weight AI models, distributed by swarm. Every download founds a reef.",
@@ -157,8 +158,66 @@ def webseed(
         console.print("\n[bold]stopped.[/bold]")
 
 
-# --- catalog ------------------------------------------------------------------
+@app.command()
+def web(
+    catalog_dir: Path = typer.Option(
+        None, "--catalog",
+        help="Catalog dir to serve (default: $PLANULA_CATALOG or ~/.planula/catalog)",
+    ),
+    port: int = typer.Option(8080, "--port"),
+    bind: str = typer.Option("127.0.0.1", "--bind", help="0.0.0.0 to share on your LAN"),
+    token: str = typer.Option(
+        None, "--token",
+        help="Require this token on POSTs (get/publish) — set it before sharing on a LAN",
+    ),
+    allow_private_webseeds: bool = typer.Option(
+        False, "--allow-private-webseeds", help="Testing only: allow loopback webseeds"
+    ),
+    downloads: Path = typer.Option(
+        None, "--downloads", help="Where downloads land (default: ~/.planula/downloads)"
+    ),
+    listen: str = typer.Option("0.0.0.0:0", "--listen", help="BitTorrent listen interface:port"),
+) -> None:
+    """Serve the web UI + an embedded daemon + the catalog itself.
 
+    Others can use your node directly:
+        planula get org/model --catalog http://<you>:<port>/catalog/
+    """
+    import os
+
+    cat_dir = catalog_dir or os.environ.get("PLANULA_CATALOG") or (
+        keys.DEFAULT_DIR / "catalog"
+    )
+    cat_dir = Path(cat_dir).expanduser()
+    if not (cat_dir / "index.json").is_file():
+        err.print(
+            f"[red]no catalog at {cat_dir}[/red]\n"
+            f"[cyan]hint:[/cyan] `planula catalog init {cat_dir}` then "
+            f"`planula catalog add <packed-dir> --catalog {cat_dir}`"
+        )
+        raise typer.Exit(2)
+    dl_root = downloads or DEFAULT_DOWNLOADS
+    try:
+        ui = WebUI(
+            cat_dir,
+            download_root=dl_root,
+            allow_private_webseeds=allow_private_webseeds,
+            token=token,
+            listen=listen,
+        )
+    except FileNotFoundError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    if token:
+        console.print("[yellow]⚠ POST actions require X-Planula-Token: "
+                      "<your token>[/yellow]")
+    try:
+        ui.run(host=bind, port=port)
+    except KeyboardInterrupt:
+        console.print("\n[bold]stopped.[/bold]")
+
+
+# --- catalog ------------------------------------------------------------------
 
 @catalog_app.command("init")
 def catalog_init(
@@ -247,7 +306,6 @@ def pack(
     if "/" not in name:
         err.print("[red]--name must look like org/name[/red]")
         raise typer.Exit(2)
-    org, _ = name.split("/", 1)
     if license in mf.RESTRICTED_LICENSES and not allow_restricted:
         err.print(
             f"[red]{license} requires --allow-restricted and LICENSE/NOTICE files "
@@ -256,49 +314,37 @@ def pack(
         raise typer.Exit(2)
 
     content = Path(content).resolve()
-    publisher = _ensure_publisher()
-    sk = keys.load_signing_key()
-
+    _ensure_publisher()  # keygen on first run; keys are loaded inside pack_model
     if out is None:
         out = Path.cwd() / f"{name.replace('/', '__')}.planula"
-    out.mkdir(parents=True, exist_ok=True)
 
-    # 1. torrent (hybrid v1+v2 by default)
     spinner = console.status(f"Hashing {content.name} ...")
     spinner.start()
-    start = time.time()
 
     def prog(i: int) -> None:
         spinner.update(f"Hashing {content.name} ... piece {i}")
 
-    creation = tr.create_torrent(
-        content,
-        model_id=name,
-        webseeds=webseed,
-        v2_only=v2_only,
-        progress=prog,
-    )
+    try:
+        result = publish.pack_model(
+            content,
+            name=name,
+            license_spdx=license,
+            webseeds=webseed,
+            base_model=base_model,
+            description=description,
+            v2_only=v2_only,
+            allow_restricted=allow_restricted,
+            out=out,
+            progress=prog,
+        )
+    except publish.PublishError as e:
+        spinner.stop()
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
     spinner.stop()
-    torrent_path = out / f"{creation.name}.torrent"
-    torrent_path.write_bytes(creation.torrent_bytes)
 
-    # 2. manifest (file paths mirror the torrent layout)
-    files = mf.build_file_entries(content, torrent_name=creation.name)
-    m = mf.build_manifest(
-        model_id=name,
-        files=files,
-        license_spdx=license,
-        magnet=creation.magnet,
-        webseeds=webseed,
-        description=description,
-        base_model=base_model,
-        org=org,
-        publisher_pubkey_b64=publisher["public"],
-    )
-    mf.sign_manifest(m, sk)
-    manifest_path = mf.save_manifest(m, out / "manifest.json")
-    (out / "SHA256SUMS").write_text(mf.sums_text(files))
-    for f in files:
+    creation = result.creation
+    for f in result.files:
         if f["execRisk"]:
             console.print(
                 f"[yellow]⚠ exec-risk file in payload: {f['path']} "
@@ -308,10 +354,10 @@ def pack(
     console.print(f"[green]✓[/green] Packed [bold]{name}[/bold] "
                   f"({creation.total_size / 1e9:.2f} GB, "
                   f"{creation.piece_size >> 20} MiB pieces, "
-                  f"{time.time() - start:.0f}s)")
+                  f"{result.elapsed:.0f}s)")
     t = Table(show_header=False, box=None)
-    t.add_row("torrent", str(torrent_path))
-    t.add_row("manifest", str(manifest_path))
+    t.add_row("torrent", str(result.torrent_path))
+    t.add_row("manifest", str(result.manifest_path))
     t.add_row("v1 infohash", creation.info_hash_v1 or "—")
     t.add_row("v2 infohash", creation.info_hash_v2 or "—")
     t.add_row("hybrid", "yes" if (creation.info_hash_v1 and creation.info_hash_v2) else "no")

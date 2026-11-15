@@ -1,0 +1,116 @@
+"""The publish pipeline (pack), shared by the CLI and the web UI.
+
+pack_model(content, name, license, ...) → torrent + signed manifest + SHA256SUMS
+in an output dir, ready for `catalog add` or direct sharing.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import keys, manifest as mf, torrent as tr
+
+
+class PublishError(Exception):
+    pass
+
+
+@dataclass
+class PackResult:
+    out_dir: Path
+    torrent_path: Path
+    manifest_path: Path
+    creation: object = None
+    manifest: dict = field(default_factory=dict)
+    files: list = field(default_factory=list)
+    elapsed: float = 0.0
+
+    @property
+    def exec_risk_files(self) -> list[dict]:
+        return [f for f in self.files if f.get("execRisk")]
+
+
+def pack_model(
+    content: Path,
+    *,
+    name: str,
+    license_spdx: str,
+    webseeds: list[str] | None = None,
+    base_model: str | None = None,
+    description: str = "",
+    v2_only: bool = False,
+    allow_restricted: bool = False,
+    out: Path | None = None,
+    publisher: dict | None = None,
+    signing_key=None,
+    auto_keygen: bool = True,
+    progress=None,
+) -> PackResult:
+    """Pack a content dir/file into a torrent + signed manifest.
+
+    progress(piece_index) is called during hashing, if given. Raises
+    PublishError on any gate failure (license, model id, content).
+    """
+    if "/" not in name:
+        raise PublishError(f"--name must look like org/name, got {name!r}")
+    org, _ = name.split("/", 1)
+    if license_spdx in mf.RESTRICTED_LICENSES and not allow_restricted:
+        raise PublishError(
+            f"{license_spdx} requires --allow-restricted and LICENSE/NOTICE "
+            "files in the payload"
+        )
+
+    content = Path(content).expanduser().resolve()
+    if not content.exists():
+        raise PublishError(f"content path does not exist: {content}")
+
+    if signing_key is None or publisher is None:
+        try:
+            publisher = publisher or keys.load_publisher()
+            signing_key = signing_key or keys.load_signing_key()
+        except FileNotFoundError:
+            if not auto_keygen:
+                raise
+            publisher = keys.keygen()
+            signing_key = keys.load_signing_key()
+
+    if out is None:
+        out = Path.cwd() / f"{name.replace('/', '__')}.planula"
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    start = time.time()
+    creation = tr.create_torrent(
+        content, model_id=name, webseeds=webseeds, v2_only=v2_only,
+        progress=progress,
+    )
+    torrent_path = out / f"{creation.name}.torrent"
+    torrent_path.write_bytes(creation.torrent_bytes)
+
+    files = mf.build_file_entries(content, torrent_name=creation.name)
+    m = mf.build_manifest(
+        model_id=name,
+        files=files,
+        license_spdx=license_spdx,
+        magnet=creation.magnet,
+        webseeds=webseeds,
+        description=description,
+        base_model=base_model,
+        org=org,
+        publisher_pubkey_b64=publisher["public"],
+    )
+    mf.sign_manifest(m, signing_key)
+    manifest_path = mf.save_manifest(m, out / "manifest.json")
+    (out / "SHA256SUMS").write_text(mf.sums_text(files))
+
+    return PackResult(
+        out_dir=out,
+        torrent_path=torrent_path,
+        manifest_path=manifest_path,
+        creation=creation,
+        manifest=m,
+        files=files,
+        elapsed=time.time() - start,
+    )

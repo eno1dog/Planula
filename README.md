@@ -83,6 +83,21 @@ planula catalog revoke <keyId> --reason "key compromise" --catalog ./catalog
 
 Revoked publisher keys fail `get` and `verify` loudly.
 
+**Web UI** — `planula web` is the whole system behind a browser: browse the
+catalog, watch live downloads, publish new models — and it *serves* the
+catalog so other people's CLIs can use your node as their index:
+
+```bash
+planula web --catalog ./catalog --port 8080 [--token sekrit]
+# you:      open http://localhost:8080
+# anyone:   planula get acme/mymodel --catalog http://you:8080/catalog/
+```
+
+Downloads through the web UI go through the embedded daemon, verify against
+the signed manifests, and can auto-import into Ollama (checkbox) — same
+trust model, friendlier door. `--token` protects the action endpoints
+(get/publish) when you share beyond localhost.
+
 ## How it works
 
 - **BitTorrent v2 hybrid torrents** — per-file SHA-256 Merkle trees verify
