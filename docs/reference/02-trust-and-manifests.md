@@ -23,9 +23,9 @@ Verified from primary sources (unmuzzle SPEC.md/AGENTS.md, mt PROTOCOL.md, Pirat
 ## 3. TOFU key pinning (unmuzzle's design — the best working pattern)
 
 ```
-~/.qmodel/known_publishers.json     # client-side pin store
+~/.planula/known_publishers.json     # client-side pin store
 index/publishers.json               # server-side key continuity (in git index)
-qmodel.trust.OFFICIAL_KEYS          # root key(s) baked into the pip package
+planula.trust.OFFICIAL_KEYS          # root key(s) baked into the pip package
 index/operators.json                 # root-signed operator set
 ```
 

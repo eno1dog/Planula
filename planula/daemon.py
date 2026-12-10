@@ -271,7 +271,7 @@ class Daemon:
                 if here != save_path.resolve():
                     raise DaemonError(
                         f"this node already has {st.name or prior_id} at {st.save_path}; "
-                        "stop it first (`planula stop`) or pick another --dest"
+                        f"stop it first (`planula stop {prior_id[:12]}`) or pick another --dest"
                     )
                 if bool(getattr(st, "paused", False)):
                     # `get` after `stop` is how you resume: same files, same

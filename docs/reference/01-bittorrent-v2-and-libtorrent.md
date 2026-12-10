@@ -97,7 +97,7 @@ def make_torrent(
         t.add_url_seed(ws)  # BEP 19 url-list
     t.set_creator(creator)
 
-    # t.add_collection("qmodel/<repo>")               # BEP 38, optional
+    # t.add_collection("planula/<repo>")               # BEP 38, optional
     def progress(i):
         sys.stderr.write(f"\r{i}/{t.num_pieces()}")
 
@@ -132,7 +132,7 @@ ses = lt.session(
             "listen_interfaces": "0.0.0.0:6881",
             "alert_mask": lt.alert.category_t.status_notification
             | lt.alert.category_t.error_notification,
-            "user_agent": "qmodel/0.1",
+            "user_agent": "planula/0.1",
         }
     )
 )

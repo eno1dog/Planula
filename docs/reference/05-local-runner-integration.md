@@ -44,7 +44,7 @@ Goal: **one download, four tools, zero duplicate bytes.**
 3. **LM Studio**: `lms import <gguf> --symbolic-link --user-repo org/name`, or write the `~/.lmstudio/models/<publisher>/<model>/` tree directly with symlinks.
 4. **llama.cpp**: snapshot path just works with `-m`.
 5. **Seeding stays on by default from the landing zone** — link, never move (the lesson of both `pf seed` and `mt seed`).
-6. Expose `qmodel where <model>` printing all four consumer paths.
+6. Expose all four consumer paths from one command.
 
 Coverage today: Pirate Face lands HF-cache only (Python); unmuzzle 2/4 (HF cache + ships a Modelfile); mt writes a plain folder; **nobody touches LM Studio**.
 
