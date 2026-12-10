@@ -330,6 +330,7 @@ Prints the parsed metadata as JSON.
 | `PLANULA_HOME` | `~/.planula` | State root: keys, downloads, daemon, default catalog. |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for `get`, `verify`, `catalog`, and `web`. |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon URL for `status`, `stop`, and `get`. |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon` and `web`; a `--dest` outside it is refused. |
 | `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: generated into `$PLANULA_HOME/web.token` on every bind. |
 | `PLANULA_ALLOWED_HOSTS` | the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
 | `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`. |

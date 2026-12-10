@@ -681,6 +681,7 @@ Flags that decide behaviour:
 | `PLANULA_HOME` | `~/.planula` | Keys, catalog, downloads, TOFU pins, fastresume |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for every command that takes `--catalog` |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon control URL |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon` and `web`; `--dest` outside it is refused |
 | `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: generated into `$PLANULA_HOME/web.token` (0600) on every bind; `--no-token` opts out |
 | `PLANULA_ALLOWED_HOSTS` | bind address | Extra `Host` values the node answers, for a proxy in front |
 | `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Where the HF landing zone writes |
