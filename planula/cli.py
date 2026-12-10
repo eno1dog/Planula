@@ -167,6 +167,11 @@ def daemon(
     )
     try:
         d.run(host=bind, port=port)
+    except dm.DaemonError as e:
+        # --no-token off loopback, or an unwritable download root: a refusal,
+        # not a crash. A traceback here reads like a bug in the user's command.
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
     except KeyboardInterrupt:
         console.print("\n[bold]daemon stopped.[/bold]")
 
