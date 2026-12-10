@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <title>Planula</title>
-  <circle cx="32" cy="32" r="28" stroke="currentColor" stroke-width="4" opacity=".35"/>
-  <path d="M32 12c8 8 8 12 0 20-8-8-8-12 0-20Z" fill="currentColor"/>
-  <path d="M52 32c-8 8-12 8-20 0 8-8 12-8 20 0Z" fill="currentColor" opacity=".8"/>
-  <path d="M32 52c-8-8-8-12 0-20 8 8 8 12 0 20Z" fill="currentColor" opacity=".6"/>
-  <path d="M12 32c8-8 12-8 20 0-8 8-12 8-20 0Z" fill="currentColor" opacity=".4"/>
-  <circle cx="32" cy="32" r="4" fill="currentColor"/>
+  <circle cx="32" cy="32" r="28" stroke="#ff6f59" stroke-width="4" opacity=".35"/>
+  <path d="M32 12c8 8 8 12 0 20-8-8-8-12 0-20Z" fill="#ff6f59"/>
+  <path d="M52 32c-8 8-12 8-20 0 8-8 12-8 20 0Z" fill="#ff6f59" opacity=".8"/>
+  <path d="M32 52c-8-8-8-12 0-20 8 8 8 12 0 20Z" fill="#ff6f59" opacity=".6"/>
+  <path d="M12 32c8-8 12-8 20 0-8 8-12 8-20 0Z" fill="#ff6f59" opacity=".4"/>
+  <circle cx="32" cy="32" r="4" fill="#ff6f59"/>
 </svg>
