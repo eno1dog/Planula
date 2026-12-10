@@ -156,7 +156,7 @@ planula stop TORRENT_ID [--remove] [--url ...]
 
 The control API binds to loopback by default. `--listen` is the peer interface
 and port. `stop` pauses and saves resume data; `--remove` drops it from the
-session. State lives under `$PLANULA_HOME/daemon/`.
+session. Fastresume data lives under `$PLANULA_HOME/resume/`.
 
 ## `web`
 

@@ -83,7 +83,7 @@
   .badge.checks { color: var(--green); border-color: #2b6b41; }
   .card .size { color: var(--dim); font-size: 12px; font-family: var(--mono); }
   .card .foot { display: flex; justify-content: space-between; align-items: center;
-    font-size: 12px; color: var(--dim); }
+    font-size: 12px; color: var(--dim); margin-top: auto; padding-top: 4px; }
 
   .empty { color: var(--dim); text-align: center; padding: 60px 0; }
   .empty .big { font-size: 42px; margin-bottom: 8px; }
@@ -249,7 +249,8 @@ const fmtSize = (b) => {
   if (b == null) return "—";
   if (b >= 1e9) return (b / 1e9).toFixed(2) + " GB";
   if (b >= 1e6) return (b / 1e6).toFixed(1) + " MB";
-  return (b / 1e3).toFixed(0) + " kB";
+  if (b >= 1e3) return (b / 1e3).toFixed(0) + " kB";
+  return b + " B";
 };
 const fmtRate = (b) => b > 0 ? (b / 1e6).toFixed(1) + " MB/s" : "—";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,

@@ -136,7 +136,7 @@ daemon or no catalog is normal on a fresh install.
 | `~/.planula/catalog/` | a local catalog, if you keep one | `PLANULA_CATALOG` |
 | `~/.planula/downloads/` | default `planula get` destination | `--dest` |
 | `~/.cache/huggingface/hub/` | HF cache landing zone | `HF_HOME` |
-| `~/.planula/daemon/` | fastresume data | — |
+| `~/.planula/resume/` | fastresume data | — |
 
 Put `PLANULA_HOME` and the HF cache on the same filesystem if you want the
 zero-copy hardlink landing; otherwise Planula copies and `doctor` warns.

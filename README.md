@@ -12,223 +12,732 @@
 
 A planula is the tiny free-swimming coral larva that lands somewhere new and
 founds an entire reef. Planula the tool does the same for open-weight AI
-models: download them over BitTorrent v2 swarms, verify them against signed
-publisher manifests, land them in the tools you already use, and keep
-seeding so the swarm grows with every download.
+models: publish them as signed torrents, download them from a swarm, verify
+them against the publisher's signature, land them in the tools you already
+use, and keep seeding so the next person has someone to download from.
 
-New here? Start with **[the quickstart](docs/quickstart.md)** or run
-`planula doctor` after installing.
+![The Planula web UI: a catalog of verified models, served by your own node](docs/assets/screenshots/web-catalog.png)
+
+No hub decides who may publish. No single URL decides whether a model is
+reachable. The trust decision lives in an Ed25519 signature you can check
+offline, not in the TLS certificate of whoever happens to be hosting today.
+
+---
+
+## Contents
+
+- [Why this exists](#why-this-exists)
+- [What one command does](#what-one-command-does)
+- [Screenshots](#screenshots)
+- [Install](#install)
+- [Quickstart](#quickstart)
+- [Publishing a model](#publishing-a-model)
+- [Getting a model](#getting-a-model)
+- [Catalogs: discovery without trust](#catalogs-discovery-without-trust)
+- [Verification: signature is not enough](#verification-signature-is-not-enough)
+- [Community endorsements](#community-endorsements)
+- [The web UI](#the-web-ui)
+- [Running your own node](#running-your-own-node)
+- [Command reference](#command-reference)
+- [Configuration](#configuration)
+- [Security model and non-goals](#security-model-and-non-goals)
+- [Troubleshooting](#troubleshooting)
+- [Repository layout](#repository-layout)
+- [Documentation, contributing, license](#documentation-contributing-license)
+
+---
+
+## Why this exists
+
+Model distribution has quietly re-centralised.
+
+- **One company decides who publishes.** A repo can be made private, gated
+  behind an account, or removed, and every downstream mirror breaks at once.
+- **URLs are the unit of blocking.** Blocking a model is a DNS or CDN policy
+  change. The weights themselves are 1–70 GB — small enough to move, too large
+  to re-host casually.
+- **Torrents solve the transfer but not the trust.** A `.torrent` tells you
+  nothing about what is inside, who made it, or whether the file labelled
+  `model.safetensors` is really safetensors.
+- **The local tooling is already there.** `llama.cpp`, Ollama, LM Studio and
+  `transformers` all read files off disk. What is missing is a safe way to get
+  those bytes.
+
+Planula is that missing layer, in one CLI:
+
+| Layer | What Planula adds |
+|---|---|
+| Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
+| Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
+| Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
+| Safety | 11 checks: license allowlist, path traversal, pickle exec-risk, GGUF/safetensors structure, sizes, btih, webseed range |
+| Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
+| Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
+
+It is not a new protocol. It is BitTorrent plus a signed manifest plus honest
+verification, packaged so that a person with a laptop can use it.
+
+## What one command does
+
+```
+   model dir ──pack──▶  .torrent  +  manifest.json (signed)  +  SHA256SUMS
+                              │
+                     catalog  │  index only — no trust in the index
+                              ▼
+     you ──get──▶  BitTorrent swarm  ◀──seed──  everyone who downloaded
+                        │
+                        └── webseed (HTTP Range) — keeps zero-peer swarms alive
+                              ▼
+        verify: signature → license → paths → format → sizes → btih → webseed
+                              ▼
+   HF cache (hardlink) + Ollama (Modelfile) + raw path — and you keep seeding
+```
+
+Three properties fall out of that shape:
+
+1. **The signature is the trust root.** A webseed can serve you corrupted
+   bytes; the per-file SHA-256 in the signed manifest catches it. A catalog can
+   point at a swapped torrent; the btih check catches it. A host can disappear;
+   the swarm does not care.
+2. **Every download makes the next one cheaper.** Seeding is on by default, so
+   popularity adds capacity instead of exhausting it.
+3. **Nothing is installed until it verifies.** A mismatch exits non-zero and
+   leaves the bytes in the download directory, unlanded.
+
+## Screenshots
+
+The web UI is the whole system behind a browser: catalog, transfers, and
+publishing. It also *serves* the catalog, so other people's CLIs can use your
+node as their index.
+
+![Model detail with checks, endorsements, and webseed health](docs/assets/screenshots/web-model-detail.png)
+
+| Publish from the browser | Watch transfers |
+|---|---|
+| [![Publish tab](docs/assets/screenshots/web-publish.png)](docs/assets/screenshots/web-publish.png) | [![Downloads tab](docs/assets/screenshots/web-downloads.png)](docs/assets/screenshots/web-downloads.png) |
+
+*(Screenshots are a local demo catalog — `acme/*` and `reef-guild/*` are
+invented model ids used for the docs.)*
 
 ## Install
 
+| Channel | Command | Notes |
+|---|---|---|
+| **uv** (recommended) | `uv tool install planula` | Isolated, upgradeable, no venv to manage |
+| **pipx** | `pipx install planula` | Same idea, if you already use pipx |
+| **pip** | `pip install planula` | Any venv; requires Python 3.11–3.13 |
+| **Homebrew** | `brew tap planula-ai/tap && brew install planula` | macOS only |
+| **Container** | `docker run --rm -it ghcr.io/planula-ai/planula:latest --help` | Multi-arch (amd64/arm64) |
+| **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed |
+| **From source** | `git clone … && uv sync && uv run planula --help` | For hacking |
+
+Requires Python 3.11–3.13. `libtorrent` ships binary wheels for Linux, macOS and
+Windows on those versions — there is no compiler step and no system
+`libtorrent` to install.
+
+**After installing, run the doctor.** It checks the things that actually break:
+libtorrent import and v2 support, disk space, HF cache writability, publisher
+keys, catalog validity, a running daemon, Ollama's model store, and whether
+ports 6881/7337/7338/8080 are free.
+
 ```bash
-uv tool install planula   # or: pipx install planula   # or: pip install planula
-planula doctor            # checks libtorrent, disk, HF cache, ports — 2 seconds
+planula --version
+planula doctor          # or: planula doctor --json for CI
 ```
 
-Requires Python 3.11–3.13. `libtorrent` ships binary wheels for Linux, macOS,
-and Windows on those versions; there is no compiler step.
+```
+planula 0.1.0 — install check
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ check                     ┃ status    ┃ detail                            ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Python                    │ ✓ ok      │ 3.13.7                            │
+│ libtorrent                │ ✓ ok      │ 2.1.3, v2 support                 │
+│ publisher key             │ ⚠ warn    │ none yet — `planula keygen`       │
+└───────────────────────────┴───────────┴───────────────────────────────────┘
+11 ok, 4 warnings, 0 failures
+```
+
+Warnings are fine — a fresh install has no key, no catalog and no daemon yet.
 
 <details>
-<summary>Other ways to install</summary>
-
-**Docker (CLI in a container):**
+<summary><b>Docker details</b></summary>
 
 ```bash
-docker run --rm -it -v planula-data:/data -v "$PWD:/models" \
-  ghcr.io/planula-ai/planula:latest --help
+# CLI in a container, sharing a data volume and the current directory
+docker run --rm -it \
+  -v planula-data:/data \
+  -v "$PWD:/models" \
+  ghcr.io/planula-ai/planula:latest \
+  get acme/qwen3-1.7b-gguf --catalog http://host:8080/catalog/
 ```
 
-**Homebrew (macOS):**
-
-```bash
-brew tap planula-ai/tap && brew install planula
-```
-
-**From a release binary** — each GitHub Release carries
-`planula-v<version>-<os>-<arch>.zip` for Linux, macOS, and Windows, plus
-`SHA256SUMS.txt` and build provenance; no Python needed. See
-[install](docs/install.md#release-binary).
-
-**From source:**
-
-```bash
-git clone https://github.com/planula-ai/planula && cd planula
-uv sync && uv run planula --help
-```
+The image installs the locked dependency set, then the wheel with `--no-deps`,
+runs under `init`, carries no compiler, and has a healthcheck defined. See
+[install](docs/install.md#container).
 
 </details>
 
-## Quick start
+<details>
+<summary><b>Release binary details</b></summary>
 
-```bash
-planula keygen                       # one-time publisher identity (ed25519)
-planula pack ./model-dir --name acme/mymodel --license Apache-2.0 --webseed https://cdn.example.com/models/
-planula seed acme__mymodel.planula/mymodel.torrent --save-path .
+Each GitHub Release carries one zip per platform, plus `SHA256SUMS.txt` and a
+build-provenance attestation:
 
-# second machine (or second terminal):
-planula get acme__mymodel.planula/mymodel.torrent --peer 192.168.1.10:6881
+```
+planula-v0.1.0-linux-x86_64.zip     glibc 2.35+ (Ubuntu 22.04 or newer)
+planula-v0.1.0-linux-arm64.zip
+planula-v0.1.0-macos-arm64.zip      macOS 15+, arm64
+planula-v0.1.0-macos-x86_64.zip     macOS 15+, Intel
+planula-v0.1.0-windows-x86_64.zip   Windows 10/11 x64
 ```
 
-Downloads verify against `manifest.json` (JCS-canonical JSON + sha256sum
-text, both ed25519-signed), land in the Hugging Face cache layout
-(zero-copy hardlinks), and keep seeding by default.
-
-**Ollama auto-import** — `--runner ollama` populates straight into Ollama,
-zero-copy: Ollama content-addresses blobs by the same sha256 our manifests
-carry, so import = hardlink + `ollama create` (no second copy of the
-weights; the download keeps seeding):
-
 ```bash
-planula get huggingfacetb/smollm2-135m-instruct-q8_0 --catalog ./catalog --runner ollama
-ollama run huggingfacetb/smollm2-135m-instruct-q8_0
+# verify just the asset you downloaded (works with sha256sum or shasum)
+grep "planula-v0.1.0-linux-x86_64.zip" SHA256SUMS.txt | sha256sum -c -
+gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo planula-ai/planula
 ```
 
-`--runner hf,ollama` lands in both. Safetensors-only packs can't go to
-Ollama (it speaks GGUF) — those land in the HF cache for transformers.
+The Linux binaries inherit the glibc of the oldest runner they are built on,
+which is why the matrix pins Ubuntu 22.04 rather than `ubuntu-latest`. The
+macOS binaries are ad-hoc signed but not notarised; Gatekeeper may require
+`xattr -d com.apple.quarantine planula`. See
+[install](docs/install.md#release-binary).
 
-## The full system
+</details>
 
-**Daemon** — a persistent session so transfers survive the CLI exiting,
-DHT stays warm, and interrupted downloads resume instead of restarting:
+## Quickstart
 
-```bash
-planula daemon            # start (downloads + seeding continue in background)
-planula status            # watch
-planula get <torrent-or-org/model>   # auto-delegates to the daemon
-planula stop <id>         # pause one torrent (fastresume saved)
-```
-
-Every completed torrent writes fastresume; re-adding it checks existing
-pieces and resumes — a re-`get` after restart is seconds, not a re-download.
-
-**Webseed floor** — zero peers never means unavailable:
+Five minutes from nothing to a verified model on disk.
 
 ```bash
-planula webseed ./models-dir --port 7338    # self-host (range-capable)
+# 1. Identity. One key per publisher; refuses to overwrite.
+planula keygen
+# ✓ Publisher key: ed25519:sha256:06e0c00279a9ecbd
+#   private: ~/.planula/keys/publisher.json (keep secret)
+
+# 2. Pack a model directory (or a single .gguf) into a torrent + signed manifest.
+planula pack ./qwen3-1.7b-gguf \
+  --name acme/qwen3-1.7b-gguf \
+  --license Apache-2.0 \
+  --description "Qwen3 1.7B, Q4_K_M, chat template included." \
+  --webseed https://cdn.example.com/models/
+# ✓ Packed acme/qwen3-1.7b-gguf (1.07 GB, 4 MiB pieces, 12s)
+# v1 infohash  148e325539d323afa09ed6d0ebb989acea63da3b
+# v2 infohash  ee3e3028c5a69915acb62a6fb03dae99ba544459…
+# magnet: magnet:?xt=urn:btih:148e…&xt=urn:btmh:1220ee3e…&dn=…
+
+# 3. Make a catalog and index it.
+planula catalog init ./catalog
+planula catalog add ./acme__qwen3-1.7b-gguf.planula --catalog ./catalog
+# ✓ indexed acme/qwen3-1.7b-gguf (revision 54077716d1f82aed, 1.07 GB)
+
+# 4. Seed the payload and serve the catalog (two terminals, or use the daemon).
+planula seed ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent --save-path .
+planula web --catalog ./catalog --port 8080
+
+# 5. On another machine: download, verify, land, keep seeding.
+planula get acme/qwen3-1.7b-gguf \
+  --catalog http://seedbox:8080/catalog/ --peer seedbox:6881
+
+# 6. Check it whenever you like.
+planula verify acme/qwen3-1.7b-gguf --catalog ./catalog
 ```
 
-Real deployments should point `--webseed` at any range-supporting static
-host (R2/S3/nginx/CDN). Note: magnets can't bootstrap from a webseed
-alone (BEP 19 serves pieces, not metadata) — that's why the catalog also
-serves each `.torrent`.
+`--peer` is just a shortcut for a LAN test: the publisher's seeder is reachable
+directly, so there is no wait for DHT or a tracker. Drop it once the swarm
+knows about the torrent. If you would rather not keep a seeder running, put the
+payload on any static host that supports HTTP Range and pass it to `pack
+--webseed` — the payload stays downloadable at zero peers.
 
-**Catalog** — `planula get org/model`, discovery without trust (manifests
-carry their own signatures; the catalog is just an index):
+What step 5 actually did:
+
+1. resolved `acme/qwen3-1.7b-gguf` through the catalog and fetched its
+   `.torrent` and `manifest.json`;
+2. checked the signature against the publisher key pinned on first use;
+3. downloaded over the swarm, cross-checking every 16 KiB block against the v2
+   Merkle tree;
+4. re-hashed every file and compared it to the signed manifest;
+5. hardlinked the files into `~/.cache/huggingface/hub/models--acme--qwen3-1.7b-gguf/`
+   (no second copy of the weights);
+6. kept seeding.
+
+## Publishing a model
+
+### 1. Prepare the payload
+
+A model directory of files, or a single `.gguf`. Planula does not transform
+weights — it hashes and describes exactly what you give it. Include the
+license text: `LICENSE` and, for restricted licenses, `NOTICE` must be in the
+payload.
+
+Prefer `.gguf` (Ollama, llama.cpp) or `.safetensors` (`transformers`). The
+packer will *warn* about pickle-family files (`.bin`, `.pt`, `.pkl`) and the
+verifier will *fail* them, because loading one executes code.
+
+### 2. Pack
+
+```bash
+planula keygen                       # once per publisher identity
+planula pack ./qwen3-1.7b-gguf \
+  --name acme/qwen3-1.7b-gguf \
+  --license Apache-2.0 \
+  --description "one line shown in the catalog and web UI" \
+  --base-model Qwen/Qwen3-1.7B \
+  --webseed https://cdn.example.com/models/
+```
+
+`pack` writes a `.planula` directory:
+
+| File | What it is |
+|---|---|
+| `manifest.json` | The signed description: model id, license, every file's path/size/sha256/format, webseeds, publisher, `revision` |
+| `<name>.torrent` | Hybrid v1+v2 torrent over the payload |
+| `SHA256SUMS` | Sorted `sha256  path` lines — this exact byte string is what the signature covers |
+| `verification.json` | The check report produced at pack time, portable and re-checkable |
+
+`revision` is `sha256(SHA256SUMS)[:16]`, so it changes iff the bytes change.
+The v1 infohash keeps Transmission/aria2 clients in the swarm; the v2 infohash
+gives per-file Merkle verification.
+
+Options worth knowing:
+
+| Flag | Use |
+|---|---|
+| `--v2-only` | Pure v2 torrent. Smaller metadata, but older clients cannot join. |
+| `--allow-restricted` | Permit a non-allowlisted license — only with `LICENSE` + `NOTICE` in the payload. |
+| `--webseed` | Repeatable. Point at R2/S3/nginx/CDN, not at your laptop. |
+| `--out` | Where to write the `.planula` dir (default `./<org>__<name>.planula`). |
+
+### 3. Publish the catalog entry
+
+A catalog is just a directory: `index.json`, `manifests/`, `torrents/`,
+`revoked.json`, `endorsements/`. Publish it anywhere static — GitHub Pages,
+R2, S3, a `planula web` node.
 
 ```bash
 planula catalog init ./catalog
-planula catalog add acme__mymodel.planula --catalog ./catalog
-planula catalog verify ./catalog   # the CI gate for catalog PRs:
-                                   # signatures, licenses, revocations,
-                                   # webseed range-probes
-planula get acme/mymodel --catalog ./catalog
-planula catalog revoke <keyId> --reason "key compromise" --catalog ./catalog
+planula catalog add ./acme__qwen3-1.7b-gguf.planula --catalog ./catalog
+planula catalog verify ./catalog     # the gate: exits 1 on any failure
 ```
 
-Revoked publisher keys fail `get` and `verify` loudly.
+For a shared community catalog, the workflow is a pull request against the
+catalog repo: add the manifest, torrent, and your endorsement file. CI runs
+`planula catalog verify`. No server, no account, moderation by review.
 
-**Web UI** — `planula web` is the whole system behind a browser: browse the
-catalog, watch live downloads, publish new models — and it *serves* the
-catalog so other people's CLIs can use your node as their index:
+### 4. Keep it alive
+
+Three independent availability layers, in order of cost:
+
+1. **Your own seeding** — `planula seed ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent --save-path .`
+   or leave the daemon running.
+2. **A webseed** — any static host that supports HTTP Range requests.
+   `planula webseed . --port 7338` serves the directory that *contains* the
+   payload (BEP 19 resolves `<root>/<torrent-name>/<file>`); for production,
+   use R2/S3/CDN.
+3. **Everyone who downloads** — seeding is on by default, so the swarm grows.
+
+And if the license or a key is compromised:
 
 ```bash
-planula web --catalog ./catalog --port 8080 [--token sekrit]
-# you:      open http://localhost:8080
-# anyone:   planula get acme/mymodel --catalog http://you:8080/catalog/
+planula catalog revoke ed25519:sha256:06e0c00279a9ecbd \
+  --reason "key compromise" --catalog ./catalog
 ```
 
-Downloads through the web UI go through the embedded daemon, verify against
-the signed manifests, and can auto-import into Ollama (checkbox) — same
-trust model, friendlier door. `--token` protects the action endpoints
-(get/publish) when you share beyond localhost.
+Revoked keys fail `get`, `verify`, and endorsement counting until the catalog
+is updated. That is the whole emergency lever, and it is a plain JSON file you
+can diff.
 
-## Verification & community trust
-
-A valid signature only proves *who* published — not that the payload is
-what it claims to be. So every model runs through a check suite at every
-stage where bytes exist:
+## Getting a model
 
 ```bash
-planula verify org/model --catalog ./catalog   # human-readable report
-planula verify ./downloaded-dir --manifest manifest.json
+# From a catalog (local dir or index.json URL)
+planula get acme/qwen3-1.7b-gguf --catalog ./catalog
+
+# From a torrent file and a direct peer (no DHT, no catalog, no internet)
+planula get ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent \
+  --peer 192.168.1.10:6881
+
+# From a magnet URI
+planula get 'magnet:?xt=urn:btih:148e…&dn=qwen3-1.7b-gguf'
+
+# Into Ollama, zero-copy, still seeding
+planula get acme/qwen3-1.7b-gguf --catalog ./catalog --runner ollama
+ollama run acme/qwen3-1.7b-gguf
+
+# Both landing zones
+planula get acme/qwen3-1.7b-gguf --runner hf,ollama
+
+# Refuse anything the community has not vouched for
+planula get acme/qwen3-1.7b-gguf --min-endorsements 2
 ```
+
+### Landing zones
+
+| `--runner` | What happens |
+|---|---|
+| `hf` (default) | Hardlink into `$HF_HUB_CACHE/models--org--name/{blobs,snapshots,refs}`. `transformers`, LM Studio and llama.cpp can point at the snapshot dir. |
+| `ollama` | Generate a Modelfile and `ollama create` against the same hardlinked blob. GGUF only. |
+| `hf,ollama` | Both, still zero extra bytes on disk. |
+| `none` | Leave the bytes in `--dest` and seed. |
+
+Hardlinking means a 4 GB model costs 4 GB, not 8 GB, when both the download
+directory and the HF cache are on one filesystem. Cross-device falls back to a
+copy and says so.
+
+### The daemon
+
+The CLI is a thin client when a daemon is running: transfers survive the
+command exiting, DHT stays warm, and interrupted downloads resume from
+fastresume instead of re-hashing from zero.
+
+```bash
+planula daemon                    # foreground; or run it under systemd
+planula status                    # torrents, rates, peers, states
+planula get acme/qwen3-1.7b-gguf  # auto-delegates to the daemon
+planula stop <torrent-id>         # pause + save fastresume
+planula stop <torrent-id> --remove
+```
+
+`--no-daemon` forces an inline transfer. The daemon's control API is loopback
+JSON on `127.0.0.1:7337`; `$PLANULA_DAEMON` overrides the URL.
+
+### What can go wrong, and what it means
+
+| Symptom | Meaning |
+|---|---|
+| `unknown publisher key …` | First time you see this key. Re-run with `--accept-new-key` **after** checking the fingerprint out of band. |
+| `publisher key changed` | The key you pinned before is not the key signing now. Hard stop — treat as hostile until proven otherwise. |
+| `revoked` | The catalog revoked that key. No override. |
+| `sha256 mismatch` | Bytes on the wire do not match the signed manifest. Refused, not installed. |
+| `not enough endorsements` | `--min-endorsements` is set and the community count is lower. |
+
+See [troubleshooting](docs/troubleshooting.md) for the long tail (Python 3.14,
+libtorrent wheels, HF hardlinks, Ollama store mismatch, Windows long paths).
+
+## Catalogs: discovery without trust
+
+A catalog answers "what exists" and "where is its torrent". It cannot answer
+"is this safe" — that is the signature, and the signature travels with the
+model.
+
+```
+catalog/
+  index.json                          # modelId → revision, sizes, paths
+  manifests/<org>__<name>.json        # signed manifest
+  torrents/<org>__<name>.torrent      # the torrent that manifest describes
+  verifications/<org>__<name>.json    # check reports, served to clients
+  revoked.json                        # compromised keys, with reasons
+  endorsements/<org>__<name>.json     # community verdicts
+```
+
+```bash
+planula catalog init ./catalog
+planula catalog add ./packed-dir --catalog ./catalog
+planula catalog verify ./catalog          # CI gate: signatures, licenses,
+                                          # revocations, webseed range probes
+planula catalog revoke <keyId> --reason "key compromise"
+```
+
+Point any command at a remote catalog by passing its URL; the CLI fetches
+`index.json`, then the manifest and torrent it names, and still verifies them
+locally:
+
+```bash
+planula get acme/qwen3-1.7b-gguf --catalog https://catalog.example.org/
+```
+
+`planula web` serves `/catalog/` from the same node, so one process is UI,
+catalog host, and downloader.
+
+## Verification: signature is not enough
+
+A valid signature proves *who published*, not *what they published*. A
+compromised or lazy publisher can sign a pickle, a traversal path, or a
+mislabelled file. So every model runs an 11-check suite at every stage where
+bytes exist.
 
 | Check | Catches |
 |---|---|
-| signature + TOFU pin | forged/tampered manifests, key swaps |
-| license allowlist | non-open-source models (protocol-level gate) |
-| exec-risk | pickle-family files (`.bin/.pt/.pkl` — code execution on load) |
-| payload paths | traversal (`../`), absolute paths, symlink smuggling |
-| GGUF format | mislabeled/corrupt files (magic, version, tensor counts) |
-| safetensors format | hostile headers (out-of-bounds/overlapping regions) |
-| file sizes | manifest/reality drift |
-| torrent btih | catalog torrent swap |
-| webseed floor | dead zero-peer swarms, wrong-root mirrors (size cross-check) |
+| `signature` | Forged or tampered manifests, key swaps (TOFU pin) |
+| `license` | Non-open-source licenses (protocol-level allowlist) |
+| `exec-risk` | Pickle-family files — `.bin/.pt/.pkl` execute code on load |
+| `payload-paths` | `../`, absolute paths, NUL bytes, symlinks escaping the root |
+| `gguf-format` | Bad magic, unsupported version, pathological tensor/key counts |
+| `safetensors-format` | Hostile headers: absurd lengths, out-of-bounds or overlapping regions |
+| `json-format` | Unparseable `config.json` and friends |
+| `file-sizes` | Manifest/reality drift |
+| `torrent-match` | A swapped `.torrent` (btih vs. signed manifest) |
+| `webseed-floor` | Dead zero-peer swarms, wrong-root mirrors (size cross-check via Range) |
+| `chat-template` | Advisory: a GGUF with no chat template is awkward to run |
 
-Checks that couldn't run are reported as **skip**, never a silent pass.
-The report is a portable artifact (`verification.json` ships with every
-pack; `planula verify --json` for CI).
-
-**Community endorsements** — the "is this actually good" layer beyond
-"was it signed". Anyone who downloads and verifies a model can vouch for
-it with their own key:
+When a check cannot run it reports **skip**, never a silent pass. The report is
+a portable artifact: `verification.json` ships inside every pack, and
+endorsements are signatures over its digest.
 
 ```bash
-planula endorse org/model --catalog ./catalog --content ./downloads/org__model \
-    --org reef-guild --note "ran it, outputs sane"
-planula get org/model --catalog ./catalog --min-endorsements 1
+planula verify acme/qwen3-1.7b-gguf --catalog ./catalog
+planula verify ./downloads/acme__qwen3-1.7b-gguf \
+  --manifest ./acme__qwen3-1.7b-gguf.planula/manifest.json
+planula verify acme/qwen3-1.7b-gguf --json     # for CI
 ```
 
-Endorsements are ed25519 signatures binding {modelId, revision,
-checksDigest} — they can't be replayed onto a different release or a
-different check outcome. Publisher self-endorsements don't count;
-revoked endorsers stop counting; one vouch per key per model.
-Contributing endorsements to a shared catalog is a git PR — community
-moderation for free. The web UI shows endorsement counts on cards, the
-verifier list in the model detail, and an Endorse button.
+Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation.
 
-## How it works
+## Community endorsements
 
-- **BitTorrent v2 hybrid torrents** — per-file SHA-256 Merkle trees verify
-  every 16 KiB block as it arrives; hybrid v1+v2 keeps every client in the
-  swarm (Transmission/aria2 still can't do pure v2).
-- **Signed manifests are the trust root** — not the host, not the swarm.
-  Publisher keys are pinned on first use (TOFU); a key change aborts loudly,
-  and the catalog can revoke keys outright.
-- **Webseeds are the floor, never the trust root** — R2/any static host
-  keeps torrents alive at zero peers; per-file SHA-256 detects tampering.
-  (Webseed hosts must support HTTP Range requests.)
-- **Universal landing zone** — one download, zero duplicate bytes: HF cache
-  (transformers), Ollama (generated Modelfile), LM Studio (`lms import`),
-  llama.cpp (raw path).
-- **Seeding on by default** — `--no-seed` if you must; the daemon keeps
-  transfers alive between CLI invocations and resumes from fastresume.
+Verification answers "are these the bytes the publisher meant". It does not
+answer "does this model actually work". Endorsements are the second layer: a
+signature binding `{modelId, revision, checksDigest}` from someone who
+downloaded and checked the model themselves.
 
-## Reference documentation
+```bash
+planula endorse acme/qwen3-1.7b-gguf \
+  --catalog ./catalog \
+  --content ./downloads/acme__qwen3-1.7b-gguf \
+  --org reef-guild \
+  --note "ran on M3, outputs sane"
+# ✓ endorsed acme/qwen3-1.7b-gguf rev 54077716 (7 checks passed) as reef-guild
+```
 
-User docs live in [`docs/`](docs/) and build with `mkdocs serve`:
-install, quickstart, publishing models, self-hosting a node, the trust model,
-CLI reference, and troubleshooting.
+Properties that matter:
 
-The design record lives in [`docs/reference/`](docs/reference/) — protocol
-internals, trust design, competitive landscape, legal analysis, seeding
-economics, and the build plan.
+- Endorsements are bound to a **revision** and a **checks digest**, so they
+  cannot be replayed onto a different release or a different check outcome.
+- Publisher self-endorsements do not count.
+- Revoked endorsers stop counting; one vouch per key per model.
+- Contributing to a shared catalog is a git PR, which means moderation is
+  review, not a moderator.
 
-## Contributing
+```bash
+planula get acme/qwen3-1.7b-gguf --min-endorsements 2
+```
 
-Planula uses the DCO, not a CLA. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
-dev setup, the catalog-PR flow, and what gets merged. Security reports go to
-[SECURITY.md](SECURITY.md), never a public issue.
+## The web UI
 
-## License
+```bash
+planula web --catalog ./catalog --downloads ./downloads --port 8080
+# open http://localhost:8080
+```
+
+One process serves the UI, an embedded daemon, and `/catalog/`. Three tabs:
+
+| Tab | What it does |
+|---|---|
+| **Catalog** | Cards for every model: license, size, description, check status, webseed health, endorsement count. Click for the full detail modal (files, hashes, publisher, endorsers). |
+| **Downloads** | Live progress, rate, peers, state, and the check result once a transfer lands. Import into Ollama with a checkbox. |
+| **Publish** | Point at a local directory, fill in model id / license / description / webseeds, and the node packs, signs, indexes, and starts seeding. |
+
+Sharing beyond localhost:
+
+```bash
+PLANULA_TOKEN=$(openssl rand -hex 16) planula web --bind 0.0.0.0 --port 8080
+```
+
+`--token` (or `$PLANULA_TOKEN`) requires `X-Planula-Token` on the two write
+actions — `get` and `publish`. Reads stay public, so anyone can use your node
+as their catalog:
+
+```bash
+planula get acme/qwen3-1.7b-gguf --catalog http://your-host:8080/catalog/
+```
+
+Put TLS in front before exposing it. `packaging/Caddyfile` is a ready
+reverse-proxy config.
+
+## Running your own node
+
+### Docker Compose (fastest)
+
+```bash
+export PLANULA_TOKEN="$(openssl rand -hex 16)"
+docker compose up -d                  # web node on :8080 (UI + embedded daemon + catalog)
+docker compose --profile seed up -d   # + range-capable webseed on :7338
+
+# no browser? swap the UI for a headless daemon (both want port 6881):
+docker compose rm -sf web && docker compose --profile daemon up -d
+```
+
+The compose file drops all capabilities, sets `no-new-privileges`, raises
+`nofile` to 65536, gives the daemon 45 seconds to flush fastresume on SIGTERM,
+and healthchecks every service. Only one process may own peer port 6881 — run
+`web` **or** `daemon`, not both.
+
+### systemd (bare metal or VPS)
+
+```bash
+sudo install -m 0644 packaging/systemd/*.service /etc/systemd/system/
+sudo useradd --system --home /var/lib/planula --shell /usr/sbin/nologin planula
+sudo install -d -o planula -g planula -m 0700 /var/lib/planula
+sudo systemctl enable --now planula-daemon planula-web
+```
+
+Four units ship: `planula-daemon`, `planula-web`, `planula-webseed`, and a
+per-torrent `planula-seed@.service` template. They are hardened
+(`ProtectSystem=strict`, `ProtectHome=true`, `NoNewPrivileges`, restricted
+address families) and keep control APIs on loopback.
+
+### What to run where
+
+| Setup | Good for | Watch out for |
+|---|---|---|
+| VPS with a disk | Always-on seeder, catalog host | Egress billing — a popular 20 GB model can cost real money per month |
+| Home box behind Caddy | Personal catalog, LAN sharing | Residential upload; no inbound port without a tunnel |
+| Object storage (R2/S3) | Webseed only — the cheapest floor | Egress fees on S3; R2 has none |
+| Fly.io / PaaS | Web UI demo | Egress pricing and ephemeral disks make it a poor seeder |
+
+Sizing: catalog and keys are megabytes; downloads are the models you keep.
+Seeding costs upload bandwidth, not disk — a 100 GB model at 20 Mbit/s moves
+roughly 9 GB/hour at full tilt.
+
+Back up `$PLANULA_HOME/keys/publisher.json` (unrecoverable identity),
+`$PLANULA_HOME/catalog/` (your index), and
+`$PLANULA_HOME/known_publishers.json` (your TOFU pins). Model payloads are
+reproducible from the swarm; do not back those up unless you are the only
+seeder.
+
+## Command reference
+
+Every command accepts `--help`; `planula doctor` is the first thing to run when
+something is wrong. Full detail in [docs/cli.md](docs/cli.md).
+
+| Command | What it does |
+|---|---|
+| `planula keygen` | Create a publisher Ed25519 key at `~/.planula/keys/publisher.json` (mode 600). Refuses to overwrite. |
+| `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
+| `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
+| `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
+| `planula verify TARGET` | Run the 11-check suite on a catalog id, packed dir, or downloaded dir. |
+| `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
+| `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
+| `planula status [--url URL]` | Torrents, rates, peers, states. |
+| `planula stop ID [--remove]` | Pause a torrent and save fastresume. |
+| `planula web [--catalog DIR] [--token T]` | Web UI + embedded daemon + catalog server on :8080. |
+| `planula webseed DIR [--port 7338]` | Range-capable BEP 19 webseed for self-hosting. |
+| `planula info PATH` | Torrent or manifest metadata as JSON. |
+| `planula doctor [--json]` | 15 installation checks. |
+| `planula catalog <init\|add\|verify\|revoke>` | Build, gate, and revoke in a catalog. |
+
+Flags that decide behaviour:
+
+| Flag | Commands | Meaning |
+|---|---|---|
+| `--runner hf\|ollama\|hf,ollama\|none` | `get` | Landing zone(s); default `hf` |
+| `--accept-new-key` | `get`, `verify` | TOFU-pin an unseen publisher key |
+| `--min-endorsements N` | `get` | Refuse below N valid community endorsements |
+| `--allow-pickle` | `get` | Permit exec-risk files (refused by default) |
+| `--no-seed` | `get` | Exit after download |
+| `--allow-private-webseeds` | `get`, `seed`, `daemon`, `web` | Testing only: permit loopback/private webseeds |
+| `--v2-only` | `pack` | Pure v2 torrent |
+| `--allow-restricted` | `pack` | Non-allowlisted license, with LICENSE + NOTICE in payload |
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PLANULA_HOME` | `~/.planula` | Keys, catalog, downloads, TOFU pins, fastresume |
+| `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for every command that takes `--catalog` |
+| `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon control URL |
+| `PLANULA_TOKEN` | none | Require `X-Planula-Token` on web write actions |
+| `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Where the HF landing zone writes |
+| `OLLAMA_MODELS` | probed | Ollama's model store (`/usr/share/ollama/.ollama/models`, then `~/.ollama/models`) |
+
+| Path under `$PLANULA_HOME` | Contents |
+|---|---|
+| `keys/publisher.json` | Your Ed25519 private key. Back this up. |
+| `known_publishers.json` | TOFU pins: key id → first seen, per publisher |
+| `catalog/` | Index, manifests, torrents, verification reports, revocations, endorsements |
+| `downloads/` | Torrent payloads (still seeding) |
+| `resume/` | libtorrent fastresume data — safe to delete, costs a re-check |
+
+| Port | Process |
+|---|---|
+| 6881 tcp/udp | Peer traffic (BitTorrent + uTP) |
+| 7337 | Daemon control API (loopback JSON) |
+| 7338 | `planula webseed` HTTP |
+| 8080 | `planula web` HTTP (UI + `/catalog/`) |
+
+## Security model and non-goals
+
+**What the design protects against**
+
+| Threat | Defence |
+|---|---|
+| Tampered payload on a webseed or in the swarm | Per-file SHA-256 in the signed manifest; v2 per-block Merkle trees |
+| Forged or edited manifest | Ed25519 signature over JCS-canonical JSON and sorted `SHA256SUMS` |
+| Silent key swap | TOFU pin; a changed key aborts and requires explicit action |
+| Compromised publisher | Catalog revocation, checked on every `get`/`verify`/endorse count |
+| Malicious payload content | Path traversal rejection, pickle refusal, GGUF/safetensors structural checks, size cross-check |
+| Swapped torrent in a catalog | btih compared against the signed manifest |
+| "It is signed so it must be good" | Endorsements are separate, per-revision, and exclude the publisher |
+
+**What it does not do**
+
+- **Not anonymity.** BitTorrent exposes your IP to peers. Use a VPN if that
+  matters; Planula does not pretend otherwise.
+- **Not censorship-proof against a network that blocks BitTorrent.** It removes
+  the single-host dependency, not the ability of an ISP to drop the protocol.
+- **Not an availability guarantee.** A model with no seeders and no webseed is
+  gone. The catalog keeps the metadata; the bytes need someone.
+- **Not a license launderer.** The allowlist gates what may be packed, and the
+  manifest records the model's own license. It never relicenses weights.
+- **Not a moderation system.** Endorsements and catalog PRs are community
+  signals, not a court.
+- **TOFU has a first-use problem.** The first key you see for a publisher is
+  trusted. Compare fingerprints out of band if the stakes are high.
+
+The full threat model, including what each check does and does not prove, is in
+[docs/trust-model.md](docs/trust-model.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `ModuleNotFoundError: libtorrent` | Python 3.14 has no wheel yet. Use 3.11–3.13 (`uv python install 3.13`). |
+| `planula doctor` says no v2 support | You have a v1-only libtorrent build (common on distro packages). Install from PyPI in a venv. |
+| HF landing made a copy, not a hardlink | Download dir and HF cache are on different filesystems. Set `HF_HOME` next to `PLANULA_HOME`. |
+| Ollama import says "model store not found" | Set `OLLAMA_MODELS` or run Ollama once so it creates its store. |
+| `unknown publisher key` | Expected on first use. Check the fingerprint, then `--accept-new-key`. |
+| Webseed probe fails | The host must support HTTP Range (206). Many "download" endpoints do not. |
+| Windows: paths too long / firewall prompt | Enable long paths; allow `planula.exe` on private networks. |
+| Web UI refuses `get`/`publish` | `PLANULA_TOKEN` is set; send `X-Planula-Token`. |
+
+More: [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## Repository layout
+
+```
+planula/            the package — manifest, keys, checks, torrent, engine,
+                    daemon, web, webseed, hf_cache, ollama_runner, catalog
+tests/              unit + loopback integration tests (`-m "not network"`)
+docs/               MkDocs Material site (strict build); reference/ = design record
+scripts/            check_release.py — the release gate
+packaging/          Homebrew formula, systemd units, Caddyfile, PyInstaller spec
+.github/workflows/  ci, release, codeql, scorecard, docs, container, testpypi
+```
+
+Build the docs locally with `uv sync --group docs && uv run mkdocs serve`.
+
+## Documentation, contributing, license
+
+- **User docs** — [docs/](docs/): install, quickstart, publishing,
+  self-hosting, trust model, CLI reference, FAQ, troubleshooting.
+- **Design record** — [docs/reference/](docs/reference/): protocol internals,
+  trust design, competitive landscape, legal analysis, seeding economics.
+- **Contributing** — [CONTRIBUTING.md](CONTRIBUTING.md). DCO, not a CLA;
+  `git commit -s`. Run `uv run ruff check . && uv run pytest` before a PR.
+- **Security reports** — [SECURITY.md](SECURITY.md), never a public issue.
+- **Releasing** — [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md).
+
+License:
 
 - **Code** — [Apache-2.0](LICENSE), with [NOTICE](NOTICE).
 - **Catalog metadata** (manifests, index, revocations, endorsements) —
   [CC0-1.0](LICENSE-CATALOG).
-- **Docs** — [Apache-2.0](LICENSE), same as the code.
+- **Docs** — Apache-2.0, same as the code.
 - **Model weights** — the model's own license, recorded as `license.spdx` in
-  its manifest. Planula never relicenses weights; the packer refuses anything
-  off the allowlist without `--allow-restricted` plus the license files in the
-  payload.
+  its manifest. The packer refuses anything off the allowlist without
+  `--allow-restricted` plus the license files in the payload.
 
+---
+
+*Every download founds a reef.*

@@ -107,7 +107,7 @@ loopback. If you change a flag, change the unit in the same commit.
 | `$PLANULA_HOME/keys/publisher.json` | Your signing identity. Not recoverable. |
 | `$PLANULA_HOME/catalog/` | Index, manifests, torrents, revocations, endorsements. |
 | `$PLANULA_HOME/known_publishers.json` | Your TOFU pins. Losing this weakens trust on next use. |
-| `$PLANULA_HOME/daemon/` | Fastresume data. Nice to keep, safe to lose. |
+| `$PLANULA_HOME/resume/` | Fastresume data. Nice to keep, safe to lose. |
 
 Model payloads are reproducible from the swarm and the webseed; do not back
 them up unless you are the only seeder.
