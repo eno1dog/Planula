@@ -5,7 +5,7 @@ these are the convenience paths.
 
 | Directory | What | Used by |
 |---|---|---|
-| `homebrew/planula.rb` | Formula for a `planula-ai/tap` tap | `brew install planula-ai/tap/planula` |
+| `homebrew/planula.rb` | Formula for a `eno1dog/tap` tap | `brew install eno1dog/tap/planula` |
 | `systemd/` | Unit files for daemon, web node, webseed, and a per-torrent seeder template | Self-hosted Linux boxes |
 | `Caddyfile` | Reverse proxy with TLS for `planula web` | Public nodes |
 | `pyinstaller/` | One-file binary spec + build notes | GitHub Release assets |

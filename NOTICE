@@ -2,7 +2,7 @@ Planula
 Copyright 2026 Planula contributors
 
 This product includes software developed at the Planula project
-(https://github.com/planula-ai/planula).
+(https://github.com/eno1dog/Planula).
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -12,9 +12,16 @@ Third-party components are used under their own licenses. Planula depends on:
 
   libtorrent (BSD-3-Clause)        https://github.com/arvidn/libtorrent
   PyNaCl (Apache-2.0)              https://github.com/pyca/pynacl
+  libsodium (ISC)                  https://github.com/jedisct1/libsodium
   rfc8785 (Apache-2.0)             https://github.com/trailofbits/rfc8785
   Typer (MIT)                      https://github.com/fastapi/typer
   Rich (MIT)                       https://github.com/Textualize/rich
+
+libsodium is not installed separately: PyNaCl's published wheels statically
+link it, so every Planula install of PyNaCl carries libsodium code (Copyright
+(c) 2013-2025 Frank Denis and contributors) under the ISC license. Building
+PyNaCl from its sdist compiles libsodium too, unless the packager points it at
+a system copy — the Homebrew formula uses Homebrew's `libsodium`.
 
 Planula's own code is Apache-2.0. Catalog *metadata* (the JSON manifests and
 index files produced by the tool) is dedicated to the public domain under

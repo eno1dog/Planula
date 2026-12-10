@@ -22,8 +22,10 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
 
+  # Same ruff as uv.lock / CI (ruff 0.17.7). A different formatter version
+  # reformats the same code differently, so a local pass would fail CI.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
+    rev: v0.17.7
     hooks:
       - id: ruff
         args: [--fix]

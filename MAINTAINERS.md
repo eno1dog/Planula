@@ -18,7 +18,7 @@ Roles:
 
 - General and conduct: `conduct@planula.dev`
 - Security: `security@planula.dev`, or
-  [private vulnerability reporting](https://github.com/planula-ai/planula/security/advisories/new)
+  [private vulnerability reporting](https://github.com/eno1dog/Planula/security/advisories/new)
 - Catalog corrections: an issue with the `catalog:` template, or a PR
 
 ## Becoming a maintainer

@@ -1,6 +1,6 @@
-# Homebrew formula for a tap: https://github.com/planula-ai/homebrew-tap
+# Homebrew formula for a tap: https://github.com/eno1dog/homebrew-tap
 #
-#   brew tap planula-ai/tap
+#   brew tap eno1dog/tap
 #   brew install planula
 #
 # `url`/`sha256` point at the sdist attached to the GitHub Release. Fill the
@@ -18,11 +18,12 @@ class Planula < Formula
 
   desc "Open-weight AI models, distributed by BitTorrent v2 swarm"
   homepage "https://planula.dev"
-  url "https://github.com/planula-ai/planula/releases/download/v0.1.0/planula-0.1.0.tar.gz"
+  url "https://github.com/eno1dog/Planula/releases/download/v0.1.0/planula-0.1.0.tar.gz"
+  # PLACEHOLDER sha256: fill from the published sdist's SHA256SUMS before `brew` works.
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "Apache-2.0"
 
-  head "https://github.com/planula-ai/planula.git", branch: "main"
+  head "https://github.com/eno1dog/Planula.git", branch: "main"
 
   # libtorrent ships macOS wheels only for CPython 3.13 today, and Planula's
   # metadata caps requires-python at <3.14 for that reason.

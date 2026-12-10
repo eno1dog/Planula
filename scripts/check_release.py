@@ -96,8 +96,19 @@ def check(*, tag: str | None = None) -> list[str]:
         problems.append(f"CITATION.cff does not say version: {version}")
 
     readme = (ROOT / "README.md").read_text()
-    if version not in readme and "badge" not in readme:
-        problems.append("README.md does not show the current version or a badge")
+    if "docs/assets/badges/" not in readme:
+        problems.append("README.md does not use the local badges in docs/assets/badges/")
+
+    # The version badge is generated from __init__.py; a bump that forgets to
+    # re-render ships a README that lies about the release.
+    import sys as _sys
+
+    _sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import make_badges  # noqa: PLC0415 — sibling script, same directory
+
+    for path, svg in make_badges.build().items():
+        if not path.is_file() or path.read_text() != svg:
+            problems.append(f"stale badge: {path.relative_to(ROOT)} (run scripts/make_badges.py)")
 
     return problems
 

@@ -5,6 +5,14 @@
 # Replace the hostname and email. Caddy gets and renews TLS automatically.
 # The web UI sets its own security headers where it can; these cover the
 # static catalog responses too.
+#
+# Scope of this file: exactly one upstream, 127.0.0.1:8080. Do not add a
+# reverse_proxy to 127.0.0.1:7337 — that is the daemon control API; it is
+# token-gated off loopback, but it is meant to be reachable only by local
+# clients, and putting it on the internet adds surface for no benefit.
+#
+# Set PLANULA_ALLOWED_HOSTS=<public name> in the unit's env file, or the web
+# node refuses the forwarded Host header with 421.
 
 {
 	email admin@example.com
@@ -45,7 +53,10 @@ planula.example.com {
 # Optional: serve the payloads yourself instead of an object store.
 # models.example.com {
 # 	root * /srv/planula/models
-# 	file_server browse
+# 	# Plain file_server, never `file_server browse`: a directory listing
+# 	# advertises every model and version you host (and lets anyone walk the
+# 	# tree), which is more than the signed manifests disclose.
+# 	file_server
 # 	header Cache-Control "public, max-age=31536000, immutable"
 # 	# Range requests are required for v2 webseeds; Caddy supports them.
 # }

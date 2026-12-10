@@ -17,8 +17,8 @@ These are account and repository settings, not files. They only need doing once.
 |---|---|---|
 | PyPI | project `planula` | Nothing is reserved until the first upload. Publish a `0.0.1` placeholder if you want the name held. |
 | TestPyPI | project `planula` | Separate account, separate publisher record. |
-| GitHub | `planula-ai/planula` | Change every URL in the repo if you use a different owner. |
-| GHCR | `ghcr.io/planula-ai/planula` | Created automatically on first push. |
+| GitHub | `eno1dog/Planula` | Change every URL in the repo if you use a different owner. |
+| GHCR | `ghcr.io/eno1dog/planula` | Created automatically on first push. |
 | Domain | `planula.dev`, `planula.org` | Point `docs` at GitHub Pages; `planula.dev` is referenced in the README, SECURITY.md, and CITATION.cff. |
 | Email | `security@`, `conduct@` | Must actually deliver before SECURITY.md and CODE_OF_CONDUCT.md go public. A dead address is worse than none. |
 
@@ -33,7 +33,7 @@ publisher*:
 | Field | Value |
 |---|---|
 | PyPI project name | `planula` |
-| Owner | `planula-ai` |
+| Owner | `eno1dog` |
 | Repository name | `planula` |
 | Workflow name | `release.yml` |
 | Environment name | `pypi` |
@@ -213,7 +213,7 @@ curl -s https://pypi.org/pypi/planula/json \
 curl -s "https://pypi.org/integrity/planula/0.2.0/planula-0.2.0-py3-none-any.whl/provenance" | jq .
 
 # GitHub attestation (for the release asset)
-gh attestation verify dist/planula-0.2.0-py3-none-any.whl --repo planula-ai/planula
+gh attestation verify dist/planula-0.2.0-py3-none-any.whl --repo eno1dog/Planula
 
 # the real test
 uv tool install --force planula && planula --version && planula doctor
@@ -224,7 +224,7 @@ Then:
 - [ ] PyPI page renders the README, license, and classifiers correctly
 - [ ] `pip install planula` works on a machine that has never seen the project
 - [ ] Container image published for `linux/amd64` and `linux/arm64`
-      (`docker run --rm ghcr.io/planula-ai/planula:0.2.0 --version`)
+      (`docker run --rm ghcr.io/eno1dog/planula:0.2.0 --version`)
 - [ ] Docs deployed and the version in the docs matches the release
 - [ ] GitHub Release has the sdist, wheel, five `planula-v*` archives, and
       `SHA256SUMS.txt`
@@ -237,15 +237,15 @@ Then:
 ### 4.1 Homebrew
 
 ```bash
-brew tap-new planula-ai/tap
-cp packaging/homebrew/planula.rb "$(brew --repository planula-ai/tap)/Formula/"
+brew tap-new eno1dog/tap
+cp packaging/homebrew/planula.rb "$(brew --repository eno1dog/tap)/Formula/"
 # url is already the GitHub Release sdist; fill its digest:
 shasum -a 256 dist/planula-0.2.0.tar.gz
 # also bump the libtorrent/pydantic-core/cffi wheel URLs and the pure-Python
 # resources (brew update-python-resources planula --ignore-errors in the tap).
-brew install --build-from-source planula-ai/tap/planula
-brew test planula-ai/tap/planula
-brew audit --strict planula-ai/tap/planula
+brew install --build-from-source eno1dog/tap/planula
+brew test eno1dog/tap/planula
+brew audit --strict eno1dog/tap/planula
 ```
 
 The tap's generated `brew test-bot` workflow is the real gate: it runs on the

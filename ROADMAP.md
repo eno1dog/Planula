@@ -1,6 +1,6 @@
 # Roadmap
 
-Direction, not a promise. Ordering changes; the [issue tracker](https://github.com/planula-ai/planula/issues)
+Direction, not a promise. Ordering changes; the [issue tracker](https://github.com/eno1dog/Planula/issues)
 is the live version of this page. `good first issue` items are pulled from here.
 
 ## Now — distribution readiness

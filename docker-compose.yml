@@ -6,8 +6,9 @@
 #   docker compose --profile seed up -d  # add a BEP 19 webseed on :7338
 #   docker compose up -d daemon          # headless daemon instead of web
 #
-# Anyone can then use your node as their catalog:
-#   planula get org/model --catalog http://your-host:8080/catalog/
+# Anyone can then use your node as their catalog, through the TLS proxy in
+# front of it (the web port below is bound to loopback, not to the world):
+#   planula get org/model --catalog https://your-host/catalog/
 #
 # Put TLS in front (see packaging/Caddyfile) before exposing this to the
 # internet. The token only protects write actions; reads are public.
@@ -17,12 +18,21 @@
 name: planula
 
 x-common: &common
-  image: ghcr.io/planula-ai/planula:${PLANULA_TAG:-latest}
+  image: ghcr.io/eno1dog/planula:${PLANULA_TAG:-latest}
   build: .
   init: true                      # reap libtorrent's threads/children
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
   cap_drop: ["ALL"]
+  # Read-only root filesystem: nothing the process needs to change lives
+  # outside $PLANULA_HOME (a volume) and /tmp (a tmpfs). That blocks the
+  # classic container escape step of dropping a payload onto the image layer,
+  # and makes the running filesystem obviously different from the published
+  # one. The image sets HOME=/data and PYTHONDONTWRITEBYTECODE=1 so this does
+  # not trip over a stray cache write at startup.
+  read_only: true
+  tmpfs:
+    - /tmp                          # scratch space; the rootfs itself is read-only
   ulimits:
     nofile: { soft: 65536, hard: 65536 }
   stop_grace_period: 45s          # let fastresume flush on SIGTERM
@@ -49,11 +59,18 @@ services:
     environment:
       <<: *env
       PLANULA_TOKEN: ${PLANULA_TOKEN:?set PLANULA_TOKEN (e.g. openssl rand -hex 16)}
-      PLANULA_HEALTH_URL: http://127.0.0.1:8080/
+      PLANULA_HEALTH_URL: http://127.0.0.1:8080/api/version
     ports:
-      - "8080:8080"          # web UI + catalog
-      - "6881:6881/tcp"      # peer port
-      - "6881:6881/udp"      # uTP
+      # Loopback only, on purpose: this is the write API plus the catalog.
+      # Put Caddy (packaging/Caddyfile) or nginx in front for TLS. Binding
+      # 8080:8080 would also publish it on every interface, where the token
+      # is the only thing between the internet and the publish endpoint.
+      - "127.0.0.1:8080:8080"
+      # Peer port stays published on all interfaces: a swarm node that cannot
+      # accept inbound connections is a leech, not a seed. This port speaks
+      # BitTorrent, not Planula's API, so there is nothing to authenticate.
+      - "6881:6881/tcp"
+      - "6881:6881/udp"
     volumes:
       - planula-data:/data
       - planula-models:/models:ro
@@ -70,12 +87,21 @@ services:
     <<: *common
     profiles: ["seed"]
     command: ["webseed", "/models", "--bind", "0.0.0.0", "--port", "7338"]
+    # This container only reads /models; give it a throwaway writable /data so
+    # the read-only rootfs rule holds for the one service with no state volume.
+    tmpfs:
+      - /tmp
+      - /data
     ports:
+      # Public by design: this is the BEP 19 webseed the swarm fetches from.
       - "7338:7338"
     volumes:
       - planula-models:/models:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7338/', timeout=4)"]
+      # A GET is the wrong probe here: every URL maps to a file, "/" is a
+      # directory, and the server refuses that with 404 on purpose. Probing the
+      # listening socket is what "the webseed is up" actually means.
+      test: ["CMD", "python", "-c", "import socket;s=socket.create_connection(('127.0.0.1',7338),4);s.close()"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -90,6 +116,8 @@ services:
     environment:
       <<: *env
     ports:
+      # Peer port published; the control API (7337) is not, and it binds
+      # 127.0.0.1 inside the container so nothing can reach it from outside.
       - "6881:6881/tcp"
       - "6881:6881/udp"
     volumes:

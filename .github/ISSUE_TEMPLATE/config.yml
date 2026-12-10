@@ -1,14 +1,14 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability (private)
-    url: https://github.com/planula-ai/planula/security/advisories/new
+    url: https://github.com/eno1dog/Planula/security/advisories/new
     about: Never open a public issue for a vulnerability. This opens a private advisory.
   - name: Question or usage help
-    url: https://github.com/planula-ai/planula/discussions
+    url: https://github.com/eno1dog/Planula/discussions
     about: Ask here — Discussions is the support channel; issues are for bugs and features.
   - name: Documentation
     url: https://planula.dev/docs/
     about: Install, quickstart, self-hosting, and the trust model.
   - name: Report a catalog entry
-    url: https://github.com/planula-ai/planula/issues/new?template=catalog_report.yml
+    url: https://github.com/eno1dog/Planula/issues/new?template=catalog_report.yml
     about: Wrong license, dead webseed, or misrepresented model — use the catalog form.

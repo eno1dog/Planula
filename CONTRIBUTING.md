@@ -22,7 +22,7 @@ By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 Requirements: Python 3.13 (pinned in `.python-version`) and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/planula-ai/planula
+git clone https://github.com/eno1dog/Planula
 cd planula
 uv sync                       # creates .venv, installs dev + runtime deps
 uv run planula --help

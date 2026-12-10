@@ -10,7 +10,7 @@ type: software
 version: 0.1.0
 date-released: "2026-11-15"
 license: Apache-2.0
-repository-code: https://github.com/planula-ai/planula
+repository-code: https://github.com/eno1dog/Planula
 url: https://planula.dev
 documentation: https://planula.dev/docs/
 keywords:

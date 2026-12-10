@@ -2,9 +2,9 @@
 
 | I want to… | Go here |
 |---|---|
-| Ask a usage question | [Discussions → Q&A](https://github.com/planula-ai/planula/discussions/categories/q-a) |
-| Report a bug | [Bug report](https://github.com/planula-ai/planula/issues/new?template=bug_report.yml) |
-| Request a feature | [Feature request](https://github.com/planula-ai/planula/issues/new?template=feature_request.yml) |
+| Ask a usage question | [Discussions → Q&A](https://github.com/eno1dog/Planula/discussions/categories/q-a) |
+| Report a bug | [Bug report](https://github.com/eno1dog/Planula/issues/new?template=bug_report.yml) |
+| Request a feature | [Feature request](https://github.com/eno1dog/Planula/issues/new?template=feature_request.yml) |
 | Report a security issue | **Privately** — see [SECURITY.md](SECURITY.md). Never a public issue. |
 | Fix a catalog entry | PR against `catalog/`, or the catalog report form |
 | Read the docs | <https://planula.dev/docs/> |

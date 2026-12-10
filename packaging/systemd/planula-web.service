@@ -1,8 +1,14 @@
 [Unit]
 Description=Planula web UI + catalog node
 Documentation=https://planula.dev/docs/self-hosting/
-After=network-online.target planula-daemon.service
+After=network-online.target
 Wants=network-online.target
+# Both this unit and planula-daemon.service bind the peer port 6881 and write
+# the same state directory, so enabling both silently breaks one of them (the
+# second process fails or steals the port). Conflicts= makes that explicit:
+# starting either stops the other instead of leaving a half-working node.
+# (Conflicts is symmetric, so the daemon unit needs no matching line.)
+Conflicts=planula-daemon.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -12,8 +18,18 @@ Group=planula
 Environment=PLANULA_HOME=/var/lib/planula
 Environment=HF_HOME=/var/lib/planula/hf
 Environment=PLANULA_CATALOG=/var/lib/planula/catalog
-# The token lives in a root-owned env file, not in the unit:
-#   /etc/planula/web.env  ->  PLANULA_TOKEN=<openssl rand -hex 16>
+# Two things a proxied deployment must get right:
+#
+#   1. PLANULA_ALLOWED_HOSTS must contain the public name, or the node answers
+#      421 to every request Caddy forwards (the Host header no longer matches
+#      the 127.0.0.1 bind).
+#   2. A write token is required on every bind. Put it in a root-owned env file
+#      rather than in the unit:
+#        /etc/planula/web.env
+#          PLANULA_TOKEN=<openssl rand -hex 16>
+#          PLANULA_ALLOWED_HOSTS=planula.example.com
+#      Without PLANULA_TOKEN the node generates /var/lib/planula/web.token
+#      (0600) on first start; read it once to paste into the UI.
 EnvironmentFile=-/etc/planula/web.env
 # Bind to loopback and put Caddy/nginx in front (see packaging/Caddyfile).
 # If you must expose it directly, keep PLANULA_TOKEN set and serve TLS yourself.
@@ -23,7 +39,9 @@ ExecStart=/usr/local/bin/planula web \
     --catalog /var/lib/planula/catalog \
     --downloads /var/lib/planula/downloads \
     --listen 0.0.0.0:6881
-# The token comes from PLANULA_TOKEN in /etc/planula/web.env (mode 600).
+# The token comes from PLANULA_TOKEN in /etc/planula/web.env (mode 600), or
+# from the generated /var/lib/planula/web.token. --no-token is for a throwaway
+# local instance and must never be used behind a proxy.
 Restart=always
 RestartSec=10
 TimeoutStopSec=45
