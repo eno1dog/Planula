@@ -64,8 +64,8 @@
     color: var(--dim); font-weight: 600; font-size: 13.5px; cursor: pointer;
   }
   .nav button:hover { background: var(--panel); color: var(--ink); }
-  .nav button[aria-selected="true"] { background: var(--raise); color: var(--ink); }
-  .nav button[aria-selected="true"] .ic { color: var(--coral); }
+  .nav button[aria-current="page"] { background: var(--raise); color: var(--ink); }
+  .nav button[aria-current="page"] .ic { color: var(--coral); }
   .nav .ic { width: 16px; text-align: center; color: var(--mute); font-size: 13px; }
   .nav .tally {
     margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--mute);
@@ -205,7 +205,16 @@
   .formrow .hint { flex: 1 1 260px; font-size: 11.5px; color: var(--mute); }
   .field .err { font-size: 11.5px; color: var(--red); min-height: 0; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) {
+    .pair { grid-template-columns: 1fr; }
+    /* One column per row: search takes the full width, then sort, refresh and
+       the count share the next row. Flex-wrap produced a lone, ambiguous
+       "Refresh" line under the filters. */
+    .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+    .bar .search { grid-column: 1 / -1; min-width: 0; }
+    .bar select { width: 100%; }
+    .bar .count { align-self: center; }
+  }
 
   .job { border-left: 2px solid var(--line); padding: 4px 0 4px 14px; margin-bottom: 18px; }
   .job.done { border-left-color: var(--green); }
@@ -247,6 +256,8 @@
   .drawer .cta-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
     padding-top: 20px; margin-top: 22px; border-top: 1px solid var(--line-soft); }
   .drawer .cta-row .hint { flex-basis: 100%; font-size: 11.5px; color: var(--mute); overflow-wrap: anywhere; }
+  .drawer .cta-row .cta-label { font: 500 11px/1 var(--mono); letter-spacing: .08em;
+    text-transform: uppercase; color: var(--mute); }
 
   .drawer .dnote { margin: 0 0 8px; color: var(--mute); font-size: 11.5px; line-height: 1.45; }
   .drawer .dnote.mono { font-family: var(--mono); overflow-wrap: anywhere; }
@@ -352,12 +363,16 @@
     #toasts { right: 12px; left: 12px; width: auto; bottom: 12px; }
     .drawer.open ~ #toasts { top: 12px; bottom: auto; }
     .rail { flex-wrap: wrap; row-gap: 6px; }
+    /* Thumb-sized targets: 44px for the section chips, 40px for the filter
+       row. The rail is sticky, so the extra height costs nothing. */
+    .nav button { min-height: 44px; }
+    .bar input, .bar select, .bar .btn { min-height: 40px; }
   }
   @media (max-width: 520px) {
     /* The chip's two labels are what pushed the rail past 390px. The dot and
        its aria-label still state the lock state. */
     .nodechip #nodeLabel, .nodechip #nodeState { display: none; }
-    .nodechip { width: auto; padding: 8px 10px; }
+    .nodechip { width: auto; min-width: 44px; min-height: 44px; padding: 8px 10px; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
@@ -372,15 +387,17 @@
       <div><b>planula</b><div class="ver" id="ver">0.1.0</div></div>
     </div>
 
-    <nav class="nav" role="tablist" aria-label="Sections">
-      <button data-tab="catalog" role="tab" aria-selected="true">
+    <!-- Plain buttons, not a tab widget: the panels are independent views and
+         nothing here implements roving tabindex or arrow keys. -->
+    <nav class="nav" aria-label="Sections">
+      <button data-tab="catalog" aria-current="page">
         <span class="ic" aria-hidden="true">◍</span> Catalog
       </button>
-      <button data-tab="downloads" role="tab" aria-selected="false">
+      <button data-tab="downloads">
         <span class="ic" aria-hidden="true">↓</span> Transfers
         <span class="tally" id="tally" hidden>0</span>
       </button>
-      <button data-tab="publish" role="tab" aria-selected="false">
+      <button data-tab="publish">
         <span class="ic" aria-hidden="true">↥</span> Publish
       </button>
     </nav>
@@ -407,7 +424,7 @@
     </div>
 
     <!-- CATALOG -->
-    <section class="view" id="tab-catalog" role="tabpanel" aria-label="Catalog">
+    <section class="view" id="tab-catalog" aria-label="Catalog">
       <div class="authbar" id="authBar" hidden>
         <span><b>This node is locked.</b> Writes need the token printed at startup, or the
           one in <code>$PLANULA_HOME/web.token</code>.</span>
@@ -441,7 +458,7 @@
     </section>
 
     <!-- TRANSFERS -->
-    <section class="view" id="tab-downloads" role="tabpanel" aria-label="Transfers" hidden>
+    <section class="view" id="tab-downloads" aria-label="Transfers" hidden>
       <div id="dlList"></div>
       <div class="empty" id="dlEmpty">
         <span class="glyph" aria-hidden="true">≈</span>
@@ -711,10 +728,10 @@ document.querySelectorAll("nav button").forEach((btn) => {
   btn.onclick = () => {
     document.querySelectorAll("nav button").forEach((b) => {
       b.classList.remove("active");
-      b.setAttribute("aria-selected", "false");
+      b.removeAttribute("aria-current");
     });
     btn.classList.add("active");
-    btn.setAttribute("aria-selected", "true");
+    btn.setAttribute("aria-current", "page");
     const show = btn.dataset.tab;
     ["catalog", "downloads", "publish"].forEach((t) => { $("#tab-" + t).hidden = t !== show; });
     const [title, sub] = TITLES[show];
@@ -1047,6 +1064,8 @@ async function openDetail(modelId, opener) {
   }
 
   const foot = el("div", "cta-row");
+  const runnerLabel = el("label", "cta-label", "Land it");
+  runnerLabel.htmlFor = "getRunner";
   const runner = el("select");
   runner.id = "getRunner";
   runner.setAttribute("aria-label", "Where to land it");
@@ -1068,7 +1087,7 @@ async function openDetail(modelId, opener) {
   cliBtn.onclick = () => copyText(cli, "command");
   const endorseBtn = el("button", "btn sm", "◈ Endorse");
   endorseBtn.title = "Vouch for this model with your key; the checks run first";
-  foot.append(runner, get, magnetBtn, cliBtn, endorseBtn);
+  foot.append(runnerLabel, runner, get, magnetBtn, cliBtn, endorseBtn);
   foot.appendChild(el("span", "hint", cli));
   body.appendChild(foot);
   drawer.appendChild(body);
