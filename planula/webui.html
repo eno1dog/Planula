@@ -292,6 +292,12 @@
   }
   .pop[hidden] { display: none; }
   @media (min-width: 821px) { .pop { left: 16px; bottom: 16px; } }
+  /* Opened from the lock banner, the panel belongs in the middle of the page,
+     not in the sidebar corner the node chip uses. */
+  .pop.center {
+    left: 50%; right: auto; top: 50%; bottom: auto; transform: translate(-50%, -50%);
+    width: min(400px, calc(100vw - 28px));
+  }
   .pop h3 { margin: 0; font-size: 13px; }
   .pop p { margin: 0; color: var(--dim); font-size: 11.5px; }
   .pop input { width: 100%; background: var(--panel); border: 1px solid var(--line); color: var(--ink);
@@ -496,7 +502,7 @@
   <input id="tokenInput" type="password" autocomplete="off" spellcheck="false"
          placeholder="paste the token planula printed">
   <div class="row">
-    <button class="btn sm" id="tokenSave">Save</button>
+    <button class="btn sm primary" id="tokenSave">Save</button>
     <button class="btn sm quiet" id="tokenClear">Clear</button>
   </div>
   <p>Stored in this browser only.</p>
@@ -598,13 +604,15 @@ function setAuth(req) {
   $("#authBar").hidden = !locked;
   if (TOKEN) $("#tokenInput").value = TOKEN;
 }
-function openNodePop(open) {
-  $("#nodePop").hidden = !open;
-  $("#nodeBtn").setAttribute("aria-expanded", String(open));
+function openNodePop(open, origin) {
+  const pop = $("#nodePop");
+  pop.hidden = !open;
+  pop.classList.toggle("center", open && origin === "auth");
+  $("#nodeBtn").setAttribute("aria-expanded", String(open && origin !== "auth"));
   if (open) setTimeout(() => $("#tokenInput").focus(), 0);
 }
 $("#nodeBtn").onclick = () => openNodePop($("#nodePop").hidden);
-$("#authBarBtn").onclick = () => openNodePop(true);
+$("#authBarBtn").onclick = () => openNodePop(true, "auth");
 $("#tokenSave").onclick = () => {
   TOKEN = $("#tokenInput").value.trim();
   if (TOKEN) localStorage.setItem("planulaToken", TOKEN);
