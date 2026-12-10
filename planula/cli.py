@@ -20,6 +20,20 @@ from . import manifest as mf
 from . import torrent as tr
 from .web import WebUI
 
+# Typer 0.29 advertises every boolean option as `--flag <bool>` in --help, as if
+# it wanted a value. A flag has no type to display; drop it for flags and leave
+# the rest of the help alone. Remove once upstream does this itself.
+_typer_display_type_rich = typer.core.TyperOption.display_type_rich
+
+
+def _display_type_rich(self, ctx):  # type: ignore[no-untyped-def]
+    if self.is_flag:
+        return None
+    return _typer_display_type_rich(self, ctx)
+
+
+typer.core.TyperOption.display_type_rich = _display_type_rich
+
 app = typer.Typer(
     help="Open-weight AI models, distributed by swarm. Every download founds a reef.",
     no_args_is_help=True,
@@ -27,7 +41,7 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 catalog_app = typer.Typer(
-    help="Build and verify a model catalog (discovery; trust stays in manifests)"
+    help="Build and verify a model catalog. Discovery only: trust stays in manifests."
 )
 app.add_typer(catalog_app, name="catalog")
 console = Console()
@@ -244,8 +258,10 @@ def webseed(
     port: int = typer.Option(7338, "--port"),
     bind: str = typer.Option("127.0.0.1", "--bind", help="Use 0.0.0.0 for LAN"),
 ) -> None:
-    """Serve a directory as a range-capable webseed (BEP 19). For testing /
-    self-hosting; production webseeds belong on R2/S3/nginx/CDN."""
+    """Serve a directory as a range-capable webseed (BEP 19).
+
+    For testing and self-hosting; production webseeds belong on R2/S3/nginx/CDN.
+    """
     directory = Path(directory).resolve()
     if not directory.is_dir():
         err.print(f"[red]not a directory: {directory}[/red]")
@@ -350,7 +366,9 @@ def verify(
         None, "--content", help="Content dir for deep checks (default: infer)"
     ),
     json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
-    no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+    no_webseed_check: bool = typer.Option(
+        False, "--no-webseed-check", help="Skip the webseed HTTP Range probe"
+    ),
     allow_private_webseeds: bool = typer.Option(
         False,
         "--allow-private-webseeds",
@@ -363,9 +381,10 @@ def verify(
         "First contact is always pinned automatically.",
     ),
 ) -> None:
-    """Run the verification suite on a model: signature, license, payload
-    safety, file formats (GGUF/safetensors), torrent btih, webseed floor.
-    Deep checks run wherever the bytes are (pack dir, download dir)."""
+    """Run every check on a model: signature, license, paths, formats, webseeds.
+
+    Deep checks run wherever the bytes are, in a pack directory or a download.
+    """
     import os
 
     from planula import checks as ck
@@ -499,12 +518,16 @@ def endorse(
     ),
     org: str = typer.Option("community", "--org", help="Your org/community name"),
     note: str = typer.Option("", "--note", help="e.g. 'ran on M3 Max, outputs sane'"),
-    no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+    no_webseed_check: bool = typer.Option(
+        False, "--no-webseed-check", help="Skip the webseed HTTP Range probe"
+    ),
 ) -> None:
-    """Vouch for a model with your key: runs the checks (deep if --content
-    is your verified download), signs the verdict, adds it to the catalog's
-    endorsement store. Contributing to a shared catalog = open a PR with the
-    updated endorsements/ file."""
+    """Vouch for a model with your key, after the checks pass.
+
+    Deep checks run against --content, or this node's verified download. The
+    signed verdict is written to the catalog's endorsement store; contributing
+    one to a shared catalog means opening a PR with the new file.
+    """
     import os
 
     from planula import endorse as en
@@ -618,7 +641,9 @@ def catalog_add(
 @catalog_app.command("verify")
 def catalog_verify(
     catalog_source: str = typer.Argument(None, help="Catalog dir or index.json URL"),
-    no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+    no_webseed_check: bool = typer.Option(
+        False, "--no-webseed-check", help="Skip the webseed HTTP Range probe"
+    ),
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Permit loopback/private webseeds (local testing)"
     ),
@@ -911,15 +936,27 @@ def get(
     ),
     dest: Path = typer.Option(None, "--dest", help="Download dir"),
     manifest_path: Path = typer.Option(None, "--manifest", help="manifest.json to verify against"),
-    peer: list[str] = typer.Option(None, "--peer", help="Direct peer host:port (repeatable)"),
+    peer: list[str] = typer.Option(
+        None, "--peer", metavar="HOST:PORT", help="Direct peer (repeatable)"
+    ),
     no_seed: bool = typer.Option(False, "--no-seed", help="Exit after download instead of seeding"),
     runner: str = typer.Option(
         "hf",
         "--runner",
         help="Landing zone(s), comma-separated: hf | ollama | hf,ollama | none",
     ),
-    accept_new_key: bool = typer.Option(False, "--accept-new-key"),
-    allow_pickle: bool = typer.Option(False, "--allow-pickle"),
+    accept_new_key: bool = typer.Option(
+        False,
+        "--accept-new-key",
+        help="Accept a publisher key that differs from the pinned one (rotation). "
+        "First contact is pinned automatically; a changed key is a hard failure.",
+    ),
+    allow_pickle: bool = typer.Option(
+        False,
+        "--allow-pickle",
+        help="Permit exec-risk files (the pickle family) in the payload. Off by "
+        "default: loading one can run the publisher's code.",
+    ),
     timeout: float = typer.Option(1800, "--timeout", help="Seconds before giving up"),
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Permit loopback/private webseeds (testing)"
@@ -945,9 +982,11 @@ def get(
         "revision, non-revoked endorsers) before installing",
     ),
 ) -> None:
-    """Download a model, verify it against its signed manifest, land it, and
-    keep seeding (in the daemon if one is running, so it survives this
-    command exiting)."""
+    """Download a model, verify it, land it, and keep seeding.
+
+    With a daemon running the transfer is handed to it, so it survives this
+    command exiting.
+    """
     runners = [r.strip() for r in runner.split(",") if r.strip()]
     bad_runners = [r for r in runners if r not in ("hf", "ollama", "none")]
     if bad_runners or not runners:
