@@ -147,6 +147,7 @@ class WebUI:
         record = {
             "tid": tid,
             "modelId": rec.get("modelId"),
+            "dest": rec.get("dest"),
             "signer": rec.get("signer"),
             "signerKeyId": rec.get("signerKeyId"),
             "verifiedAt": rec.get("verifiedAt"),
@@ -197,7 +198,7 @@ class WebUI:
             self._catalog_cache = (now, self._build_catalog_listing())
         out = []
         for item in self._catalog_cache[1]:
-            local = self._local_verification(item.get("modelId"))
+            local = self._local_verification(item.get("modelId"), item.get("revision"))
             if local is None:
                 out.append(item)
                 continue
@@ -211,26 +212,31 @@ class WebUI:
             out.append(item)
         return out
 
-    def _local_verification(self, model_id: str | None) -> dict | None:
+    def _local_verification(self, model_id: str | None, revision: str | None = None) -> dict | None:
         """Our own report for this model, if this node verified a copy.
 
         This is the only report computed from bytes on this disk against the
         signed manifest, so it is the only one allowed to read as a verdict.
+        A new revision is different bytes, so a report that does not name the
+        revision being listed is not a report about it.
         """
         if not model_id:
             return None
+
+        def matches(rec: dict, report: dict | None) -> bool:
+            if rec.get("modelId") != model_id:
+                return False
+            return not revision or not report or report.get("revision") == revision
+
         for rec in list(self.downloads.values()):
-            if rec.get("modelId") != model_id or rec.get("verified") is not True:
+            if rec.get("verified") is not True:
                 continue
             report = rec.get("checksReport")
-            if not report:
-                continue
-            return dict(report) | {"source": "local"}
+            if report and matches(rec, report):
+                return dict(report) | {"source": "local"}
         for rec in self._verified_disk.values():
-            if rec.get("modelId") != model_id:
-                continue
             report = rec.get("report")
-            if report:
+            if report and matches(rec, report):
                 return dict(report) | {"source": "local"}
         return None
 
@@ -758,7 +764,16 @@ class WebUI:
                         # it, so its record is only on disk. Say what this node
                         # verified rather than nothing.
                         past = webui._verified_disk.get(t["id"])
-                        if past and past.get("verifiedAt"):
+                        # Only for the same files: a stopped-and-removed
+                        # transfer re-downloaded elsewhere shares the infohash
+                        # but the bytes on this disk are not the ones that
+                        # verdict was written about, and a half-finished
+                        # transfer must not borrow it either.
+                        same_dest = bool(past and past.get("dest")) and (
+                            Path(str(past["dest"])).resolve()
+                            == Path(str(t.get("savePath") or "")).resolve()
+                        )
+                        if same_dest and (t.get("progress") or 0) >= 1.0:
                             t.update(
                                 {
                                     "verified": True,

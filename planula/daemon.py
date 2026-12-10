@@ -75,6 +75,14 @@ def _source_tid(source: str) -> str | None:
     return None
 
 
+def _canonical_tid(handle) -> str:
+    """v1 when the handle has metadata for it, else v2 — the id `status` uses."""
+    hashes = handle.info_hashes()
+    if hashes.has_v1():
+        return str(hashes.v1)
+    return str(hashes.v2)
+
+
 def parse_peer(value: object) -> tuple[str, int]:
     """``'host:port'`` or ``'[::1]:6881'`` -> (host, port).
 
@@ -166,6 +174,7 @@ class Daemon:
         self.started = time.time()
         self.stopping = threading.Event()
         self._last_resume_save = 0.0
+        self.skipped_resume = 0
         # resume saves are REQUESTED by any thread but PERFORMED only by the
         # pump loop (the sole alert consumer) — two alert waiters deadlock/
         # race otherwise (probed: /stop hung exactly this way).
@@ -202,6 +211,32 @@ class Daemon:
             raise DaemonError("dest resolves outside the download root")
         return candidate
 
+    def _find_in_session(self, tid: str) -> dict | None:
+        """A handle the session still owns under either infohash.
+
+        `stop` drops the record but (without --remove) keeps the paused handle
+        in the session so its pieces and resume data survive. The dictionary is
+        therefore not the whole truth: a re-get after `planula stop` has to find
+        the paused handle, or libtorrent answers duplicate_is_error and the user
+        is told their own paused download is "already in session".
+        """
+        for h in self.ses.get_torrents():
+            try:
+                if not h.is_valid():
+                    continue
+                hashes = h.info_hashes()
+                ids = set()
+                if hashes.has_v1():
+                    ids.add(str(hashes.v1))
+                if hashes.has_v2():
+                    ids.add(str(hashes.v2))
+                if tid not in ids:
+                    continue
+                return {"handle": h, "settled": bool(h.status().is_seeding)}
+            except Exception:  # noqa: BLE001 — a stale handle must not break the scan
+                continue
+        return None
+
     def add(self, source: str, dest: str, peers: list | None = None, seed: bool = False) -> dict:
         if not isinstance(source, str) or not source:
             raise DaemonError("source required (.torrent path or magnet URI)")
@@ -227,19 +262,25 @@ class Daemon:
         if prior_id is not None:
             with self.lock:
                 prior = self.torrents.get(prior_id)
+            if prior is None:
+                prior = self._find_in_session(prior_id)
             if prior is not None:
-                st = prior["handle"].status()
+                handle = prior["handle"]
+                st = handle.status()
                 here = Path(st.save_path or "").resolve()
                 if here != save_path.resolve():
                     raise DaemonError(
                         f"this node already has {st.name or prior_id} at {st.save_path}; "
                         "stop it first (`planula stop`) or pick another --dest"
                     )
-                return {
-                    "id": prior_id,
-                    "name": st.name or prior_id,
-                    "alreadyActive": True,
-                }
+                if bool(getattr(st, "paused", False)):
+                    # `get` after `stop` is how you resume: same files, same
+                    # pieces, no second copy.
+                    handle.resume()
+                tid = _canonical_tid(handle)
+                with self.lock:
+                    self.torrents.setdefault(tid, prior)
+                return {"id": tid, "name": st.name or tid, "alreadyActive": True}
         try:
             handle = engine.add_torrent(
                 self.ses,
@@ -308,12 +349,15 @@ class Daemon:
         somewhere else (or edited by hand) must not be the way around that.
         """
         resumed = 0
+        self.skipped_resume = 0
         for path in sorted(engine.resume_dir(self.resume_base).glob("*.fastresume")):
             try:
                 data = lt.read_resume_data(path.read_bytes())
-                if not fsutil.is_within(self.download_root, data.save_path):
-                    skipped = path.with_suffix(".skip")
-                    path.replace(skipped)
+                if not data.save_path or not fsutil.is_within(self.download_root, data.save_path):
+                    # Not ours to resume. Leave the blob alone: the resume dir
+                    # is shared by every download root this home has used, and
+                    # renaming it would destroy another root's state.
+                    self.skipped_resume += 1
                     continue
                 handle = self.ses.add_torrent(data)
                 ih = handle.info_hashes()
@@ -349,7 +393,10 @@ class Daemon:
         with self.lock:
             rec = self.torrents.pop(id, None)
         if rec is None:
+            rec = self._find_in_session(id)
+        if rec is None:
             raise DaemonError(f"unknown torrent id: {id}")
+        id = _canonical_tid(rec["handle"])
         handle = rec["handle"]
         if remove:
             self.ses.remove_torrent(handle)
@@ -601,6 +648,12 @@ class Daemon:
         if resumed:
             print(
                 f"  resumed {resumed} torrent(s) from {engine.resume_dir(self.resume_base)}",
+                flush=True,
+            )
+        if self.skipped_resume:
+            print(
+                f"  skipped {self.skipped_resume} resume file(s) saved for another "
+                f"download root than {self.download_root}",
                 flush=True,
             )
         if self.auth_token:

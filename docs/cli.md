@@ -214,6 +214,12 @@ The control API binds to loopback by default. `--listen` is the peer interface
 and port. `stop` pauses and saves resume data; `--remove` drops it from the
 session. Fastresume data lives under `$PLANULA_HOME/resume/`.
 
+Asking for a torrent the node already has attaches to it: same id, same path,
+no second copy, and `planula get` says so. A `get` after `planula stop` resumes
+the paused transfer from its existing pieces. If the node holds that torrent at
+a different destination, the daemon refuses instead of making a duplicate and
+names the path it already uses.
+
 A daemon bound off loopback always requires `$PLANULA_HOME/daemon.token` (mode
 `0600`), generated on first use; `status`, `stop` and a CLI `get` send it
 automatically. On loopback it requires the token if the file already exists,

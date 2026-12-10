@@ -38,6 +38,11 @@ uv sync --locked
 uv run planula doctor
 ```
 
+!!! note "These three need 0.1.0 on PyPI"
+    There is nothing on PyPI yet, so `uv tool install planula`, `pipx install planula`
+    and `pip install planula` fail today. Use the source install above until the first
+    upload lands; the sections below are what those commands become.
+
 ## uv
 
 ```bash
@@ -68,6 +73,10 @@ distribution's packaging.
 
 ## Docker
 
+!!! note "The image is built on the first tagged release"
+    Until then, build it from a checkout: `docker build -t planula .` then
+    `docker run --rm -it -v planula-data:/data planula --help`.
+
 ```bash
 docker run --rm -it \
   -v planula-data:/data \
@@ -93,6 +102,10 @@ where the engine cannot load fails at brew time rather than at first download.
 Linux users should use `uv`, `pipx`, or the container; the tap is macOS-only.
 
 ## Release binary
+
+!!! note "After the first tag"
+    There is no release yet, so there is nothing to download. From a checkout,
+    `uv run planula …` is the equivalent.
 
 Each GitHub Release carries standalone archives for Linux x86_64/arm64, macOS
 arm64/x86_64, and Windows x86_64, plus `SHA256SUMS.txt`. These embed Python, so
@@ -162,6 +175,7 @@ zero-copy hardlink landing; otherwise Planula copies and `doctor` warns.
 ## Verifying a release artifact
 
 Releases are built in CI, attested, and published with trusted publishing.
+Both commands below need a published release; the URLs 404 until then.
 
 ```bash
 # PyPI publish attestation (PEP 740), no auth needed

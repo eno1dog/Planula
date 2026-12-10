@@ -1140,9 +1140,7 @@ def get(
     # .torrent path) against *its* working directory, so `--dest ./downloads`
     # used to land the files next to whatever directory the daemon was
     # started in, which is not what the person typing the command meant.
-    dest = Path(dest).expanduser()
-    dest.mkdir(parents=True, exist_ok=True)
-    dest = dest.resolve()
+    dest = Path(dest).expanduser().resolve()
 
     # --- transfer: daemon if available, else inline ---------------------------
     alive = None if no_daemon else dm.ping(daemon_url_opt)
@@ -1208,6 +1206,9 @@ def get(
         if no_seed:
             dm._request(dm.daemon_url(daemon_url_opt), "POST", "/stop", {"id": tid})
     else:
+        # The daemon confines and creates its own destination; the inline
+        # session needs the directory to exist before the first piece lands.
+        dest.mkdir(parents=True, exist_ok=True)
         ses = engine.make_session(dht=not no_dht, allow_private_webseeds=allow_private_webseeds)
         peers = _parse_peers(peer)
         handle = engine.add_torrent(ses, source, dest, peers=peers)

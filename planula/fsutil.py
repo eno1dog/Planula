@@ -52,7 +52,9 @@ def safe_join(root: Path | str, rel: str, *, must_exist: bool = False) -> Path:
 def is_within(root: Path | str, target: Path | str) -> bool:
     try:
         return Path(target).resolve().is_relative_to(Path(root).resolve())
-    except (OSError, ValueError):
+    except (OSError, TypeError, ValueError):
+        # TypeError: a caller passed None or bytes (libtorrent resume data is
+        # not always a str). Not inside the root is the safe answer.
         return False
 
 
