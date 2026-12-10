@@ -8,7 +8,7 @@ continuously so restarts are instant.
 
 Control API (JSON over HTTP, loopback by default):
     GET  /ping                       -> {"ok": true, "version", "uptime"}
-    POST /add    {source, dest, peers?, seed?}      -> {"id", "name"}
+    POST /add    {source, dest, peers?, seed?}      -> {"id", "name", "alreadyActive"}
     GET  /status                     -> {"torrents": [...], ...}
     POST /stop    {id, remove?}      -> {"ok": true}
     POST /shutdown                   -> {"ok": true}
@@ -53,6 +53,26 @@ STOP_FIELDS = frozenset({"id", "remove"})
 
 class DaemonError(Exception):
     pass
+
+
+def _source_tid(source: str) -> str | None:
+    """The infohash this session keys a source by, or None if unreadable.
+
+    v1 when the source carries one, else v2 — the same rule ``add`` and
+    ``status`` use, so a duplicate is recognised before libtorrent sees it.
+    """
+    try:
+        if source.startswith("magnet:"):
+            hashes = lt.parse_magnet_uri(source).info_hashes
+        else:
+            hashes = lt.torrent_info(source).info_hashes()
+    except Exception:  # noqa: BLE001
+        return None
+    if getattr(hashes, "has_v1", lambda: False)():
+        return str(hashes.v1)
+    if getattr(hashes, "has_v2", lambda: False)():
+        return str(hashes.v2)
+    return None
 
 
 def parse_peer(value: object) -> tuple[str, int]:
@@ -195,19 +215,51 @@ class Daemon:
         # parse_peer raises DaemonError("bad peers list ...") for anything that
         # is not host:port (including bracketed IPv6).
         peer_list = [parse_peer(p) for p in peers or []]
-        handle = engine.add_torrent(
-            self.ses,
-            source,
-            save_path,
-            seed_mode=seed,
-            peers=peer_list,
-            resume_base=self.resume_base,
-        )
+        # Adding a torrent this session already has is the normal second
+        # `planula get` (or a get after a daemon restart, where fastresume
+        # restored it). libtorrent answers with duplicate_is_error and the
+        # caller used to see a raw "torrent already exists in session" string
+        # as a failure, even though the transfer was right there and seeding.
+        # Same infohash + same save path is the same transfer: hand it back.
+        # A different path is a genuine conflict, because the operator asked
+        # for a second copy elsewhere.
+        prior_id = _source_tid(source)
+        if prior_id is not None:
+            with self.lock:
+                prior = self.torrents.get(prior_id)
+            if prior is not None:
+                st = prior["handle"].status()
+                here = Path(st.save_path or "").resolve()
+                if here != save_path.resolve():
+                    raise DaemonError(
+                        f"this node already has {st.name or prior_id} at {st.save_path}; "
+                        "stop it first (`planula stop`) or pick another --dest"
+                    )
+                return {
+                    "id": prior_id,
+                    "name": st.name or prior_id,
+                    "alreadyActive": True,
+                }
+        try:
+            handle = engine.add_torrent(
+                self.ses,
+                source,
+                save_path,
+                seed_mode=seed,
+                peers=peer_list,
+                resume_base=self.resume_base,
+            )
+        except RuntimeError as e:  # libtorrent: duplicate_is_error, or bad source
+            raise DaemonError(str(e).strip() or "libtorrent refused the torrent") from e
         ih = handle.info_hashes()
         tid = str(ih.v1) if ih.has_v1() else str(ih.v2)
         with self.lock:
             self.torrents[tid] = {"handle": handle, "settled": False}
-        return {"id": tid, "name": handle.status().name or "pending-metadata"}
+        return {
+            "id": tid,
+            "name": handle.status().name or "pending-metadata",
+            "alreadyActive": False,
+        }
 
     def status(self) -> dict:
         out = []
@@ -250,12 +302,19 @@ class Daemon:
     def recover(self) -> int:
         """Re-add every fastresume file so a restart (or reboot) keeps seeding.
 
-        Resume data carries the save path, so nothing else has to be remembered.
+        Resume data carries the save path, so nothing else has to be remembered
+        — which is exactly why it is checked. POST /add confines a caller to the
+        download root, and a resume blob written while the root pointed
+        somewhere else (or edited by hand) must not be the way around that.
         """
         resumed = 0
         for path in sorted(engine.resume_dir(self.resume_base).glob("*.fastresume")):
             try:
                 data = lt.read_resume_data(path.read_bytes())
+                if not fsutil.is_within(self.download_root, data.save_path):
+                    skipped = path.with_suffix(".skip")
+                    path.replace(skipped)
+                    continue
                 handle = self.ses.add_torrent(data)
                 ih = handle.info_hashes()
                 tid = str(ih.v1) if ih.has_v1() else str(ih.v2)

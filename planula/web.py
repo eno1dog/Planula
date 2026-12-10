@@ -441,7 +441,11 @@ class WebUI:
             "runner": runner,
             "runnerNote": None,
         }
-        return {"id": tid, "dest": str(dest), "alreadyActive": False}
+        # The daemon is the authority on what is already active: after a
+        # restart, fastresume restores the transfer and `self.downloads` (this
+        # process's memory) does not know about it. Propagate its answer so the
+        # UI can say "already on this node" instead of "started".
+        return {"id": tid, "dest": str(dest), "alreadyActive": bool(res.get("alreadyActive"))}
 
     def _tid_for_source(self, source: str) -> str | None:
         try:
@@ -669,7 +673,10 @@ class WebUI:
                     self._route_post()
                 except WebError as e:
                     self._json(e.status, {"error": str(e)})
-                except ValueError as e:
+                except (ValueError, dm.DaemonError) as e:
+                    # DaemonError is an expected answer (bad path, a torrent
+                    # already active elsewhere), not a server fault: 400 with
+                    # the sentence, no exception class, no traceback in the log.
                     self._json(400, {"error": str(e)})
                 except TimeoutError:
                     raise  # the request deadline fired: the transport answers 408

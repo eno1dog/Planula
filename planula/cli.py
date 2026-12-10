@@ -1134,20 +1134,29 @@ def get(
     # --- transfer: daemon if available, else inline ---------------------------
     alive = None if no_daemon else dm.ping(daemon_url_opt)
     if alive is not None:
-        console.print(
-            "[dim]using daemon (transfer survives this command; `planula status` to watch)[/dim]"
-        )
         # always a download here; seed_mode is only for `planula seed`
         try:
             res = dm.add(daemon_url_opt, source, str(dest), peers=peer, seed=False)
         except urllib.error.HTTPError as e:
             # The daemon confines writes to its download root; say why rather
             # than printing a traceback for what is usually a `--downloads` typo.
-            err.print(
-                f"[red]daemon refused the download:[/red] "
-                f"{e.read().decode('utf-8', 'replace').strip()}"
-            )
+            # The body is JSON; a raw wrapper is not a sentence.
+            body = e.read().decode("utf-8", "replace").strip()
+            try:
+                body = json.loads(body).get("error") or body
+            except (ValueError, AttributeError):
+                pass
+            err.print(f"[red]daemon refused the download:[/red] {body}")
             raise typer.Exit(2) from e
+        if res.get("alreadyActive"):
+            console.print(
+                "[dim]already on this node — watching the existing transfer "
+                "(`planula status` to watch it later)[/dim]"
+            )
+        else:
+            console.print(
+                "[dim]using daemon (transfer survives this command; `planula status` to watch)[/dim]"
+            )
         tid = res["id"]
 
         def _dp(t: dict) -> None:
