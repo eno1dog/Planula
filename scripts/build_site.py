@@ -82,6 +82,14 @@ def main() -> int:
         ]
     )
     _copy_tree(WEB, OUT)
+    # One copy of the screenshots, in docs/assets so the README, the docs and
+    # the landing page cannot drift. `web/` used to carry its own copies.
+    shots = ROOT / "docs" / "assets" / "screenshots"
+    if shots.is_dir():
+        target = OUT / "assets" / "screenshots"
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(shots, target)
     (OUT / "sitemap.xml").write_text(_sitemap())
 
     # Pages' 404 page: send lost visitors to the catalog/docs rather than a

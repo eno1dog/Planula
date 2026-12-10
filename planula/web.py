@@ -36,7 +36,7 @@ from typing import Any
 
 import libtorrent as lt
 
-from . import __version__, checks, fsutil, netguard, ollama_runner, publish, tokens
+from . import __version__, checks, fsutil, keys, netguard, ollama_runner, publish, tokens
 from . import catalog as cat
 from . import daemon as dm
 from . import endorse as en
@@ -103,6 +103,13 @@ class WebUI:
             dht=dht,
         )
         self.downloads: dict[str, dict[str, Any]] = {}  # tid -> record
+        # A verification verdict outlives the process. Without this, restarting
+        # the node made every resumed transfer look unverified even though this
+        # machine had checked those bytes; the UI then claimed nothing about
+        # provenance it actually had. Keyed by infohash, so a new revision (a
+        # new torrent) never inherits an old verdict.
+        self._verified_dir = keys.DEFAULT_DIR / "verified"
+        self._verified_disk = self._load_verified_records()
         self.jobs: dict[str, dict[str, Any]] = {}  # publish jobs
         self._job_seq = 0
         self._jobs_lock = threading.Lock()
@@ -115,23 +122,65 @@ class WebUI:
 
     # -- helpers ------------------------------------------------------------------
 
+    def _load_verified_records(self) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        try:
+            paths = list(self._verified_dir.glob("*.json"))
+        except OSError:
+            return out
+        for path in paths:
+            try:
+                rec = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            tid = path.stem
+            if not isinstance(rec, dict) or rec.get("tid") != tid:
+                continue
+            out[tid] = rec
+        return out
+
+    def _remember_verification(self, tid: str, rec: dict) -> None:
+        """Persist a successful verdict. Failure to write is not a failure to
+        verify: the transfer stays verified in memory and the next run re-runs
+        the checks on resume."""
+        record = {
+            "tid": tid,
+            "modelId": rec.get("modelId"),
+            "signer": rec.get("signer"),
+            "signerKeyId": rec.get("signerKeyId"),
+            "verifiedAt": rec.get("verifiedAt"),
+            "checks": rec.get("checks"),
+            "report": rec.get("checksReport"),
+        }
+        self._verified_disk[tid] = record
+        try:
+            fsutil.atomic_write_json(self._verified_dir / f"{tid}.json", record)
+        except OSError:
+            pass
+
     def _model_records(self) -> dict[str, dict]:
         """tid -> our record, daemon status merged by the caller."""
-        return {
-            tid: {
+        out = {}
+        for tid, r in list(self.downloads.items()):
+            past = self._verified_disk.get(tid) or {}
+            verified = r["verified"]
+            if verified is None and not r.get("_vt") and past.get("verifiedAt"):
+                # Resumed from fastresume: the bytes were verified by this node
+                # in an earlier run.
+                verified = True
+            out[tid] = {
                 "modelId": r["modelId"],
                 "dest": r["dest"],
-                "verified": r["verified"],
+                "verified": verified,
                 "verifying": bool(r.get("_vt")) and r["verified"] is None,
                 "verifyError": r["verifyError"],
-                "checks": r.get("checks"),
-                "signer": r.get("signer"),
-                "signerKeyId": r.get("signerKeyId"),
-                "verifiedAt": r.get("verifiedAt"),
+                "checks": r.get("checks") or past.get("checks"),
+                "signer": r.get("signer") or past.get("signer"),
+                "signerKeyId": r.get("signerKeyId") or past.get("signerKeyId"),
+                "verifiedAt": r.get("verifiedAt") or past.get("verifiedAt"),
                 "runnerNote": r.get("runnerNote"),
             }
-            for tid, r in list(self.downloads.items())
-        }
+        return out
 
     def _catalog_listing(self) -> list[dict]:
         """Index entries enriched from their manifests; cached 5s.
@@ -176,6 +225,12 @@ class WebUI:
             if not report:
                 continue
             return dict(report) | {"source": "local"}
+        for rec in self._verified_disk.values():
+            if rec.get("modelId") != model_id:
+                continue
+            report = rec.get("report")
+            if report:
+                return dict(report) | {"source": "local"}
         return None
 
     def _catalog_verification(self, entry: dict, manifest: dict | None) -> dict | None:
@@ -436,6 +491,7 @@ class WebUI:
             # Provenance is only useful with a time: "verified" otherwise says
             # nothing about which bytes, or when.
             rec["verifiedAt"] = time.time()
+            self._remember_verification(tid, rec)
         except Exception as e:  # noqa: BLE001
             rec["verified"] = False
             rec["verifyError"] = str(e)
@@ -688,6 +744,23 @@ class WebUI:
                     recs = webui._model_records()
                     for t in st["torrents"]:
                         t.update(recs.get(t["id"], {}))
+                        if t.get("verified") is not None:
+                            continue
+                        # Resumed from fastresume: this process never downloaded
+                        # it, so its record is only on disk. Say what this node
+                        # verified rather than nothing.
+                        past = webui._verified_disk.get(t["id"])
+                        if past and past.get("verifiedAt"):
+                            t.update(
+                                {
+                                    "verified": True,
+                                    "modelId": past.get("modelId"),
+                                    "signer": past.get("signer"),
+                                    "signerKeyId": past.get("signerKeyId"),
+                                    "verifiedAt": past.get("verifiedAt"),
+                                    "checks": past.get("checks"),
+                                }
+                            )
                     st["downloads"] = list(recs.values())
                     st["jobs"] = _snapshot_jobs(webui)
                     if not self._authenticated(webui.token):
