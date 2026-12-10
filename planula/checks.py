@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 import rfc8785
@@ -153,7 +154,7 @@ def check_safetensors_file(path: Path) -> tuple[str, str]:
         regions.append((s, e))
         tensors += 1
     regions.sort()
-    for (_s1, e1), (s2, _e2) in zip(regions, regions[1:], strict=True):
+    for (_s1, e1), (s2, _e2) in pairwise(regions):
         if s2 < e1:
             return FAIL, "overlapping tensor regions — hostile header"
     return PASS, f"{tensors} tensors, regions within bounds"

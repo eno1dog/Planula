@@ -127,6 +127,41 @@ def test_hostile_safetensors_header_fails(tmp_path):
     assert _by_id(report, "safetensors-format").status == ck.FAIL
 
 
+def test_single_tensor_safetensors_passes(tmp_path):
+    # One tensor leaves no region pairs; a strict zip() used to raise here.
+    one = tmp_path / "one"
+    one.mkdir()
+    header = json.dumps({"t": {"dtype": "I32", "shape": [4], "data_offsets": [0, 16]}}).encode()
+    (one / "model.safetensors").write_bytes(struct.pack("<Q", len(header)) + header + b"\x00" * 16)
+    files = mf.build_file_entries(one, torrent_name="one")
+    m = {
+        "modelId": "x/one",
+        "revision": "aa" * 8,
+        "files": files,
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
+    report = ck.run_checks(m, content_dir=tmp_path)
+    assert _by_id(report, "safetensors-format").status == ck.PASS
+
+
+def test_metadata_only_safetensors_passes(tmp_path):
+    zero = tmp_path / "zero"
+    zero.mkdir()
+    header = json.dumps({"__metadata__": {"format": "pt"}}).encode()
+    (zero / "model.safetensors").write_bytes(struct.pack("<Q", len(header)) + header)
+    files = mf.build_file_entries(zero, torrent_name="zero")
+    m = {
+        "modelId": "x/zero",
+        "revision": "aa" * 8,
+        "files": files,
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
+    report = ck.run_checks(m, content_dir=tmp_path)
+    assert _by_id(report, "safetensors-format").status == ck.PASS
+
+
 def test_pickle_exec_risk_fails(tmp_path):
     bad = tmp_path / "bad"
     bad.mkdir()
