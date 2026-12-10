@@ -3,18 +3,6 @@
 Planula is a Python package. It needs Python 3.11–3.13 and a platform with a
 `libtorrent` wheel. There is no compiler step on supported platforms.
 
-## Requirements
-
-| | |
-|---|---|
-| Python | 3.11, 3.12, or 3.13. **3.14+ is not supported yet** — libtorrent does not publish cp314 wheels, so the install would fail confusingly. |
-| OS | Linux x86_64 / aarch64, macOS 15+ (arm64 or x86_64), Windows x86 / x86_64 |
-| Disk | Model-dependent. `planula doctor` warns below 5 GB free. |
-| Network | Outbound TCP/UDP for DHT and peers; outbound HTTPS for catalogs and webseeds |
-
-Windows arm64, Linux armv7, and FreeBSD have no libtorrent wheels. They are not
-supported, and the packager will not pretend otherwise.
-
 ## From source
 
 `0.1.0` is not on PyPI yet, so this is the channel that works today. Install
@@ -37,6 +25,18 @@ cd Planula
 uv sync --locked
 uv run planula doctor
 ```
+
+## Requirements
+
+| | |
+|---|---|
+| Python | 3.11, 3.12, or 3.13. **3.14+ is not supported yet** — libtorrent does not publish cp314 wheels, so the install would fail confusingly. |
+| OS | Linux x86_64 / aarch64, macOS 15+ (arm64 or x86_64), Windows x86 / x86_64 |
+| Disk | Model-dependent. `planula doctor` warns below 5 GB free. |
+| Network | Outbound TCP/UDP for DHT and peers; outbound HTTPS for catalogs and webseeds |
+
+Windows arm64, Linux armv7, and FreeBSD have no libtorrent wheels. They are not
+supported, and the packager will not pretend otherwise.
 
 !!! note "These three need 0.1.0 on PyPI"
     There is nothing on PyPI yet, so `uv tool install planula`, `pipx install planula`

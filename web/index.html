@@ -117,7 +117,8 @@
     overflow: hidden; max-width: 620px;
   }
   .install .sigil { display: grid; place-items: center; width: 40px; color: var(--teal-dim); border-right: 1px solid var(--line-soft); font: 500 13px/1 var(--mono); }
-  .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13px; color: #cfe6f2; white-space: pre-wrap; }
+  .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13px; color: #cfe6f2;
+    white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
   .install code .p { color: var(--mute); }
   .copy {
     border: 0; border-left: 1px solid var(--line-soft); background: transparent;
@@ -308,7 +309,7 @@
 
         <div class="install">
           <span class="sigil" aria-hidden="true">$</span>
-          <code id="install-cmd"><span class="p">uv tool install</span> git+https://github.com/<wbr>eno1dog/Planula</code>
+          <code id="install-cmd"><span class="p">uv tool install</span> git+https://github.com/eno1dog/Planula</code>
           <button class="copy" type="button" data-copy="#install-cmd">copy</button>
         </div>
         <p class="under-install">

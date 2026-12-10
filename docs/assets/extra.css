@@ -3,6 +3,9 @@
    blocks and tables keep working. */
 
 [data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #06111b;
+  --md-primary-fg-color--light: #0b1c2b;
+  --md-primary-fg-color--dark: #04101a;
   --md-default-bg-color: #071320;
   --md-default-bg-color--light: #0b1c2b;
   --md-default-fg-color: #e4eef6;
@@ -37,4 +40,15 @@
 
 .md-typeset code {
   border-radius: 5px;
+}
+
+/* Material hides the header logo on narrow screens, which leaves no link from
+   the docs back to the landing page. Keep it, and lift the drawer's copy of it
+   above the label that would otherwise swallow the click. */
+@media screen and (max-width: 76.1875em) {
+  .md-header__button.md-logo { display: inline-flex; }
+  .md-sidebar--primary .md-nav__title[for="__drawer"] .md-logo {
+    position: relative;
+    z-index: 1;
+  }
 }

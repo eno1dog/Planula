@@ -303,7 +303,8 @@
     font-size: 12.5px;
   }
   .pop[hidden] { display: none; }
-  @media (min-width: 821px) { .pop { left: 16px; bottom: 16px; } }
+  /* Clear the node chip in the rail footer; it is the trigger. */
+  @media (min-width: 821px) { .pop { left: 16px; bottom: 72px; } }
   /* Opened from the lock banner, the panel belongs in the middle of the page,
      not in the sidebar corner the node chip uses. */
   .pop.center {
@@ -369,9 +370,10 @@
     .bar input, .bar select, .bar .btn { min-height: 40px; }
   }
   @media (max-width: 520px) {
-    /* The chip's two labels are what pushed the rail past 390px. The dot and
-       its aria-label still state the lock state. */
+    /* The two full labels pushed the rail past 390px. Keep a short visible
+       word next to the dot: a bare glyph reads as a disabled button. */
     .nodechip #nodeLabel, .nodechip #nodeState { display: none; }
+    .nodechip::after { content: "node"; font-size: 11px; color: var(--dim); }
     .nodechip { width: auto; min-width: 44px; min-height: 44px; padding: 8px 10px; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -445,7 +447,7 @@
         <button class="btn quiet sm" id="refresh">Refresh</button>
         <span class="count" id="count"></span>
       </div>
-      <div class="registry" id="catalogGrid" role="list" aria-busy="true"></div>
+      <div class="registry" id="catalogGrid" aria-busy="true"></div>
       <div class="empty" id="catalogEmpty" hidden>
         <span class="glyph" aria-hidden="true">◈</span>
         <h3 id="emptyTitle">The reef is empty</h3>
@@ -496,11 +498,12 @@
             </div>
           </div>
           <div class="field">
-            <label for="pWebseeds">Where a plain web server can find these files <span class="req">*</span></label>
-            <input id="pWebseeds" placeholder="https://cdn.example.com/models/" autocomplete="off">
-            <span class="hint">A webseed is a static file host holding these exact files, so a
-              download works before any peer joins. Run <code>planula webseed DIR</code> on this
-              machine and use its URL, or point at your own bucket. Comma-separate several.</span>
+            <label for="pWebseeds">Webseed URL <span class="req">*</span></label>
+            <input id="pWebseeds" placeholder="http://127.0.0.1:7338/" autocomplete="off">
+            <span class="hint">A static host serving these exact files, so a download works
+              before any peer joins. On this machine, run <code>planula webseed
+              &lt;content-dir&gt;</code> in a terminal and enter its URL here. Any range-capable
+              host (R2, S3, nginx) works; comma-separate several.</span>
             <span class="err" id="eWebseeds"></span>
           </div>
           <div class="field">
@@ -539,8 +542,8 @@
     <button class="btn sm quiet" id="tokenClear">Clear</button>
   </div>
   <p>Stored in this browser only.<span id="tokenFile"></span></p>
-  <p><a href="https://planula.dev/docs/troubleshooting/#web-ui-returns-401-or-refuses-to-publish"
-        target="_blank" rel="noopener">Where the token lives</a></p>
+  <p>If it is lost, look at the terminal that started <code>planula web</code>;
+    the path is printed there on every start.</p>
 </div>
 
 <div id="toasts" role="status" aria-live="polite"></div>
@@ -871,7 +874,6 @@ function modelRow(m) {
 
   const row = el("button", "m");
   row.type = "button";
-  row.setAttribute("role", "listitem");
   row.setAttribute("aria-label", `Open ${m.modelId}`);
   row.appendChild(el("span", "pip " + cls));
 
@@ -1289,7 +1291,16 @@ function fieldError(id, msg) {
   const input = $("#" + id);
   const box = $("#" + FIELDS[id]);
   if (box) box.textContent = msg || "";
-  if (input) input.classList.toggle("bad", !!msg);
+  if (input) {
+    input.classList.toggle("bad", !!msg);
+    if (msg) {
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", FIELDS[id]);
+    } else {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
+  }
 }
 function validatePublish() {
   let ok = true;
