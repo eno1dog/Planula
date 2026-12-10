@@ -163,11 +163,13 @@ planula 0.1.0 — install check
 │ libtorrent                │ ✓ ok      │ 2.1.3, v2 support                 │
 │ publisher key             │ ⚠ warn    │ none yet — `planula init`         │
 └───────────────────────────┴───────────┴───────────────────────────────────┘
-12 ok, 4 warnings, 0 failures    (three rows shown)
+12 ok, 4 warnings, 0 failures
 ```
 
-Warnings are fine — a fresh install has no key, no catalog and no daemon yet.
-`planula init` creates the first two.
+Three of the sixteen checks are shown. Warnings are fine on a fresh install:
+there is no key, no catalog and no daemon yet, and the tool's bin directory may
+not be on `PATH`. `planula init` creates the first two; `planula web` starts the
+third.
 
 <details>
 <summary><b>Docker details</b></summary>
