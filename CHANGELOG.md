@@ -83,6 +83,10 @@ changes are called out explicitly.
 
 ### Fixed
 
+- `planula get 'magnet:?...'` works. The source check only looked at paths, so
+  every magnet was refused with "no such file" even though the docs listed that
+  form. A hybrid transfer added from a magnet is also re-keyed on its v1 hash
+  once metadata arrives, so `status`, fastresume and `stop` see one transfer.
 - `recover()` no longer renames resume data that belongs to a different
   download root (the resume directory is shared); it skips those blobs and
   reports how many at startup.
