@@ -375,13 +375,35 @@ def _check_entry_point() -> Check:
     """
     exe = shutil.which("planula")
     if exe is None:
+        # A container without the console script on PATH can still run the
+        # package. Test that, and say which one answered.
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "planula", "--version"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            return Check("cli", "CLI entry point", FAIL, f"python -m planula failed: {e}")
+        lines = (proc.stdout + proc.stderr).strip().splitlines()
+        last = lines[-1] if lines else "no output"
+        if proc.returncode != 0 or not last.lower().startswith("planula"):
+            return Check(
+                "cli",
+                "CLI entry point",
+                FAIL,
+                f"`python -m planula --version` exited {proc.returncode}: {last}",
+                "The install is broken: reinstall with `uv tool install --force planula` "
+                "or `pipx reinstall planula`.",
+            )
         return Check(
             "cli",
             "CLI entry point",
             WARN,
-            "planula is not on PATH",
-            "Run `planula doctor` from the environment that has it, or reinstall: "
-            "`uv tool install --force planula` / `pipx reinstall planula`.",
+            f"planula is not on PATH; `python -m planula` works ({last})",
+            "Add the environment's bin directory to PATH, or call it as `python -m planula`.",
         )
     try:
         proc = subprocess.run(

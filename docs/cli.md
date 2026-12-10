@@ -2,6 +2,8 @@
 
 Every command accepts `--help`. `planula --version` prints the installed version
 and exits; `planula doctor` is the first command to run when something is wrong.
+`python -m planula` runs the same CLI when the console script is not on `PATH`
+(common in containers).
 
 ```
 planula [--version] <command> [options]
