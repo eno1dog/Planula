@@ -25,6 +25,27 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 only
 ROOT = Path(__file__).resolve().parent.parent
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$")
 
+# A second GitHub org in the tree means a dead link on PyPI and in SECURITY.md.
+# `internal/` is private notes, the build outputs are generated, and the
+# checklist quotes the string on purpose (it tells you to grep for it).
+# Split so this file does not itself contain the string it looks for.
+FOREIGN_ORG = re.compile("planula" + "-ai")
+SCANNED = ("*.md", "*.yml", "*.yaml", "*.toml", "*.py", "*.cff", "*.html", "*.txt", "*.rb")
+SKIPPED_DIRS = {"internal", "dist-site", "site", "dist", "build", "node_modules", ".git", ".venv"}
+SKIPPED_FILES = {"RELEASE-CHECKLIST.md"}
+
+
+def _foreign_org_files() -> list[str]:
+    hits = []
+    for pattern in SCANNED:
+        for path in ROOT.rglob(pattern):
+            rel = path.relative_to(ROOT)
+            if set(rel.parts) & SKIPPED_DIRS or rel.as_posix() in SKIPPED_FILES:
+                continue
+            if FOREIGN_ORG.search(path.read_text(errors="ignore")):
+                hits.append(rel.as_posix())
+    return sorted(hits)
+
 
 def _pyproject() -> dict:
     return tomllib.loads((ROOT / "pyproject.toml").read_text())
@@ -94,6 +115,9 @@ def check(*, tag: str | None = None) -> list[str]:
     citation = (ROOT / "CITATION.cff").read_text()
     if f"version: {version}" not in citation:
         problems.append(f"CITATION.cff does not say version: {version}")
+
+    for name in _foreign_org_files():
+        problems.append(f"{name} mentions the nonexistent second org")
 
     readme = (ROOT / "README.md").read_text()
     if "docs/assets/badges/" not in readme:
