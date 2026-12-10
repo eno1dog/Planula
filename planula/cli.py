@@ -359,7 +359,8 @@ def web(
         err.print(
             f"[red]no catalog at {cat_dir}[/red]\n"
             f"[cyan]hint:[/cyan] `{init_cmd}` creates a publisher key and an empty "
-            "catalog; `planula catalog add <packed-dir>` indexes a model into it"
+            "catalog; `planula catalog add <packed-dir>` indexes a model into it",
+            soft_wrap=True,
         )
         raise typer.Exit(2)
     dl_root = downloads or DEFAULT_DOWNLOADS
@@ -1149,7 +1150,8 @@ def get(
             if "not in catalog" in str(e) or "no such file" in str(e):
                 err.print(
                     f"[red]{e}[/red]\n[cyan]hint:[/cyan] `planula catalog add <packed-dir> "
-                    f"--catalog {cat_source}` or pass a .torrent/magnet directly"
+                    f"--catalog {cat_source}` or pass a .torrent/magnet directly",
+                    soft_wrap=True,
                 )
             else:
                 err.print(f"[red]{e}[/red]")
