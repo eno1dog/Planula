@@ -167,16 +167,32 @@ def doctor(
             t.add_row(c.title, icon[c.status], detail)
         console.print(t)
         s = report.summary
+        nw, nf = s[doc.WARN], s[doc.FAIL]
         console.print(
-            f"[bold]{s[doc.OK]} ok[/bold], [yellow]{s[doc.WARN]} warnings[/yellow], "
-            f"[red]{s[doc.FAIL]} failures[/red]"
+            f"[bold]{s[doc.OK]} ok[/bold], "
+            f"[yellow]{nw} warning{'s' if nw != 1 else ''}[/yellow], "
+            f"[red]{nf} failure{'s' if nf != 1 else ''}[/red]"
         )
         if report.ok() and s[doc.WARN]:
-            console.print(
-                "[cyan]next:[/cyan] `planula init` sets up a key and catalog, then "
-                "`planula web` serves them — or point at someone else's catalog "
-                "with `export PLANULA_CATALOG=<url>`"
-            )
+            # Suggest the step that clears the warning actually present. Telling
+            # someone to run `planula init` after they did is how a check loses
+            # its authority.
+            warned = {c.id for c in report.checks if c.status == doc.WARN}
+            steps = []
+            if warned & {"publisher-key", "catalog"}:
+                steps.append("`planula init` creates a publisher key and a catalog")
+            if "daemon" in warned:
+                steps.append(
+                    "`planula web` runs the UI with a daemon; `planula daemon` runs it headless"
+                )
+            if "ollama" in warned:
+                steps.append("Ollama is optional; `planula get --runner ollama` needs it")
+            if "cli" in warned:
+                steps.append("add the tool's bin directory to PATH, or use `python -m planula`")
+            if steps:
+                console.print("[cyan]next:[/cyan]")
+                for step in steps:
+                    console.print(f"  · {step}", soft_wrap=True)
         if not report.ok():
             console.print("[cyan]hint:[/cyan] https://planula.dev/docs/troubleshooting/")
     if not report.ok():
