@@ -58,7 +58,7 @@ app = typer.Typer(
 catalog_app = typer.Typer(
     help="Build and verify a model catalog. Discovery only: trust stays in manifests."
 )
-app.add_typer(catalog_app, name="catalog")
+app.add_typer(catalog_app, name="catalog", rich_help_panel="Publish")
 console = Console()
 err = Console(stderr=True)
 
@@ -137,7 +137,7 @@ def _progress_line(st) -> None:
 # --- commands ---------------------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel="Start here")
 def doctor(
     json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
 ) -> None:
@@ -183,7 +183,7 @@ def doctor(
         raise typer.Exit(1)
 
 
-@app.command()
+@app.command(rich_help_panel="Transfer")
 def daemon(
     port: int = typer.Option(7337, "--port", help="Control API port"),
     bind: str = typer.Option("127.0.0.1", "--bind", help="Control API bind address"),
@@ -227,7 +227,7 @@ def daemon(
         console.print("\n[bold]daemon stopped.[/bold]")
 
 
-@app.command()
+@app.command(rich_help_panel="Transfer")
 def status(
     url: str = typer.Option(
         None, "--url", "--daemon-url", help="Daemon URL (default $PLANULA_DAEMON)"
@@ -241,6 +241,12 @@ def status(
     st = dm.status(url)
     if json_out:
         console.print_json(json.dumps(st))
+        return
+    if not st["torrents"]:
+        console.print(
+            f"[dim]daemon up {st['uptime']:.0f}s, {st.get('dhtNodes') or 0} DHT nodes "
+            "— nothing in flight[/dim]"
+        )
         return
     t = Table(title=f"planula daemon — up {st['uptime']:.0f}s, {st.get('dhtNodes') or 0} DHT nodes")
     t.add_column("id", style="dim")
@@ -263,7 +269,7 @@ def status(
     console.print(t)
 
 
-@app.command()
+@app.command(rich_help_panel="Transfer")
 def stop(
     torrent_id: str = typer.Argument(..., help="Torrent id from `planula status`"),
     url: str = typer.Option(None, "--url", "--daemon-url", help="Daemon URL"),
@@ -278,7 +284,7 @@ def stop(
         raise typer.Exit(1) from e
 
 
-@app.command()
+@app.command(rich_help_panel="Publish")
 def webseed(
     directory: Path = typer.Argument(..., help="Directory to serve (the torrent's parent dir)"),
     port: int = typer.Option(7338, "--port"),
@@ -302,7 +308,7 @@ def webseed(
         console.print("\n[bold]stopped.[/bold]")
 
 
-@app.command()
+@app.command(rich_help_panel="Serve")
 def web(
     catalog_dir: Path = typer.Option(
         None,
@@ -382,7 +388,7 @@ def web(
 # --- verification & community -------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel="Inspect")
 def verify(
     target: str = typer.Argument(..., help="org/model from a catalog, or a packed/downloaded dir"),
     catalog_opt: str = typer.Option(
@@ -533,7 +539,7 @@ def verify(
         raise typer.Exit(1)
 
 
-@app.command()
+@app.command(rich_help_panel="Publish")
 def endorse(
     target: str = typer.Argument(..., help="org/model from a catalog"),
     catalog_opt: str = typer.Option(
@@ -795,7 +801,7 @@ def catalog_revoke(
     console.print(f"[red]revoked[/red] {entry['keyId']} — {entry['reason']}")
 
 
-@app.command()
+@app.command(rich_help_panel="Start here")
 def init(
     directory: Path = typer.Argument(
         None, help="Catalog to create (default: $PLANULA_CATALOG or ~/.planula/catalog)"
@@ -858,7 +864,7 @@ def init(
     )
 
 
-@app.command()
+@app.command(rich_help_panel="Publish")
 def keygen() -> None:
     """Generate a publisher ed25519 keypair (~/.planula/keys/publisher.json)."""
     if keys.KEY_FILE.exists():
@@ -869,7 +875,7 @@ def keygen() -> None:
     console.print(f"  private: {keys.KEY_FILE} (keep secret)", soft_wrap=True)
 
 
-@app.command()
+@app.command(rich_help_panel="Publish")
 def pack(
     content: Path = typer.Argument(..., help="Model directory or single file (e.g. a .gguf)"),
     name: str = typer.Option(..., "--name", help="Model id, org/name (e.g. qwen/qwen3-8b-gguf)"),
@@ -979,7 +985,7 @@ def pack(
         console.print(f"[green]✓[/green] {summary.get('pass', 0)} checks passed{extra}")
 
 
-@app.command()
+@app.command(rich_help_panel="Transfer")
 def seed(
     torrent_file: Path = typer.Argument(..., help=".torrent file to seed"),
     save_path: Path = typer.Option(
@@ -1034,7 +1040,7 @@ def seed(
         console.print("\n[bold]stopped.[/bold]")
 
 
-@app.command()
+@app.command(rich_help_panel="Transfer")
 def get(
     source: str = typer.Argument(
         ..., help="org/model from a catalog, a .torrent file, or a magnet URI"
@@ -1450,7 +1456,7 @@ def get(
         console.print("\n[bold]stopped.[/bold]")
 
 
-@app.command()
+@app.command(rich_help_panel="Inspect")
 def info(source: Path = typer.Argument(..., help=".torrent file or manifest.json")) -> None:
     """Show torrent/manifest metadata."""
     source = Path(source)
@@ -1466,6 +1472,44 @@ def info(source: Path = typer.Argument(..., help=".torrent file or manifest.json
     except Exception as e:  # noqa: BLE001
         err.print(f"[red]cannot read {source}: {e}[/red]")
         raise typer.Exit(2) from e
+
+
+# The help lists commands in the order someone needs them. Definition order is
+# an implementation detail and reads like one.
+_HELP_ORDER = [
+    "init",
+    "doctor",
+    "get",
+    "status",
+    "stop",
+    "daemon",
+    "seed",
+    "pack",
+    "catalog",
+    "keygen",
+    "endorse",
+    "webseed",
+    "web",
+    "verify",
+    "info",
+]
+
+
+def _rank(order: list[str]):
+    def key(cmd) -> int:  # noqa: ANN001 — typer CommandInfo
+        name = getattr(cmd, "name", None)
+        if not name and getattr(cmd, "callback", None) is not None:
+            name = cmd.callback.__name__
+        try:
+            return order.index(name)
+        except ValueError:
+            return len(order)
+
+    return key
+
+
+app.registered_commands.sort(key=_rank(_HELP_ORDER))
+catalog_app.registered_commands.sort(key=_rank(["init", "add", "list", "revoke", "verify"]))
 
 
 def main() -> None:
