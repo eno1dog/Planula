@@ -19,6 +19,13 @@ the friendly option: it already contains a daemon.
 The control API binds to `127.0.0.1`. The peer port and the web port are the
 ones that face the network.
 
+Both `web` and `daemon` listen for peers on `0.0.0.0:6881` by default (override
+with `--listen`); that is the port peers must be able to reach. Their control
+surface — the web UI's write routes and the daemon's JSON API — is a separate
+thing: it refuses a `Host` header it does not expect, requires
+`Content-Type: application/json` on writes, and rejects cross-origin requests, so
+a page you happen to visit cannot drive your node.
+
 ## Where to run it
 
 | Host | Good for | Watch out |
@@ -33,9 +40,8 @@ Rule of thumb: swarm node → VPS; static mirror → R2; demo → app platform.
 ## Compose, the short path
 
 ```bash
-git clone https://github.com/planula-ai/planula
-cd planula
-export PLANULA_TOKEN="$(openssl rand -hex 16)"
+git clone https://github.com/eno1dog/Planula
+cd Planula
 docker compose up -d
 open http://localhost:8080
 ```
@@ -57,18 +63,27 @@ proxying.
 ## Without Docker
 
 ```bash
-uv tool install planula
+uv tool install planula          # or: uv sync --locked && uv run planula
 
 export PLANULA_HOME=/srv/planula
 planula catalog init "$PLANULA_HOME/catalog"
-planula web --catalog "$PLANULA_HOME/catalog" \
-            --bind 127.0.0.1 --port 8080 \
-            --token "$(openssl rand -hex 16)"
+planula web --catalog "$PLANULA_HOME/catalog" --bind 0.0.0.0 --port 8080
+# write token: /srv/planula/web.token (mode 0600)
 ```
 
-Then use Caddy or nginx for TLS. The token protects POST actions (download and
-publish). Catalog reads are public by design: that is what makes the node
-useful to other people.
+The write token is generated on first use and kept in
+`$PLANULA_HOME/web.token` (mode `0600`) on every bind, not just off loopback:
+behind Caddy the process still binds `127.0.0.1` and is still publicly
+reachable. Restarts do not invalidate the browser session. Paste it into the
+UI's **this node** panel; the browser stores it locally and shows an unlock
+banner when a write is refused. `--token` (or `$PLANULA_TOKEN`) replaces the
+generated value — use that when the token is provisioned by a secret manager
+rather than read off disk. `--no-token` disables writes auth with a warning and
+is for a throwaway local instance only.
+
+Then use Caddy or nginx for TLS. The token protects the write actions
+(download, publish, verify, endorse, stop). Catalog reads are public by design:
+that is what makes the node useful to other people.
 
 ## systemd
 
@@ -167,7 +182,7 @@ each release:
 tar --zstd -cf catalog-$(date -u +%Y.%m.%d).tar.zst catalog
 sha256sum catalog-*.tar.zst > SHA256SUMS.txt
 gh release create "catalog-$(date -u +%Y.%m.%d)" ./*.tar.zst SHA256SUMS.txt \
-  --repo planula-ai/catalog --generate-notes
+  --repo eno1dog/catalog --generate-notes
 ```
 
 Serving the catalog over IPFS is fine (a few hundred KB of JSON); do not put

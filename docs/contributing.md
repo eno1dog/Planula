@@ -1,13 +1,13 @@
 # Contributing
 
 The full process is in
-[CONTRIBUTING.md](https://github.com/planula-ai/planula/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/eno1dog/Planula/blob/main/CONTRIBUTING.md).
 This page is the short version for people who are already in the repository.
 
 ## Setup
 
 ```bash
-git clone https://github.com/planula-ai/planula
+git clone https://github.com/eno1dog/Planula
 cd planula
 uv sync --locked
 uv run planula --help
@@ -86,7 +86,7 @@ questions about the code, and you disclose the tool in the PR description.
 ## Conduct and security
 
 By participating you agree to the
-[Code of Conduct](https://github.com/planula-ai/planula/blob/main/CODE_OF_CONDUCT.md).
+[Code of Conduct](https://github.com/eno1dog/Planula/blob/main/CODE_OF_CONDUCT.md).
 Security reports go through
-[private reporting](https://github.com/planula-ai/planula/security/advisories/new),
+[private reporting](https://github.com/eno1dog/Planula/security/advisories/new),
 never a public issue.

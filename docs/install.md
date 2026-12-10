@@ -15,7 +15,19 @@ Planula is a Python package. It needs Python 3.11–3.13 and a platform with a
 Windows arm64, Linux armv7, and FreeBSD have no libtorrent wheels. They are not
 supported, and the packager will not pretend otherwise.
 
-## uv (recommended)
+## From source (works today)
+
+`0.1.0` is not on PyPI yet, so this is the channel that cannot fail. It also
+gives you the docs site and the tests.
+
+```bash
+git clone https://github.com/eno1dog/Planula
+cd Planula
+uv sync --locked
+uv run planula doctor
+```
+
+## uv
 
 ```bash
 uv tool install planula
@@ -49,7 +61,7 @@ distribution's packaging.
 docker run --rm -it \
   -v planula-data:/data \
   -v "$PWD:/models" \
-  ghcr.io/planula-ai/planula:latest --help
+  ghcr.io/eno1dog/planula:latest --help
 ```
 
 `/data` holds keys, downloads, the HF cache, and fastresume; mount it or lose
@@ -59,11 +71,12 @@ state between runs. For a long-lived node, use the compose file in
 ## Homebrew (macOS)
 
 ```bash
-brew tap planula-ai/tap
+brew tap eno1dog/tap
 brew install planula
 ```
 
-The formula installs into its own virtualenv and pins CPython 3.13 plus the
+The tap is populated at the first tagged release; until then this fails at
+`brew tap`. The formula installs into its own virtualenv and pins CPython 3.13 plus the
 `libtorrent` macOS wheel. It runs `planula doctor` as its test, so a platform
 where the engine cannot load fails at brew time rather than at first download.
 Linux users should use `uv`, `pipx`, or the container; the tap is macOS-only.
@@ -84,8 +97,12 @@ unzip planula-v0.1.0-linux-x86_64.zip
 Verify the download before running it:
 
 ```bash
+# Linux
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo planula-ai/planula
+# macOS (there is no sha256sum)
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+
+gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo eno1dog/Planula
 ```
 
 On macOS, an unsigned binary downloaded from the internet needs
@@ -94,8 +111,8 @@ On macOS, an unsigned binary downloaded from the internet needs
 ## From source
 
 ```bash
-git clone https://github.com/planula-ai/planula
-cd planula
+git clone https://github.com/eno1dog/Planula
+cd Planula
 uv sync --locked
 uv run planula --help
 ```
@@ -137,6 +154,7 @@ daemon or no catalog is normal on a fresh install.
 | `~/.planula/downloads/` | default `planula get` destination | `--dest` |
 | `~/.cache/huggingface/hub/` | HF cache landing zone | `HF_HOME` |
 | `~/.planula/resume/` | fastresume data | — |
+| `~/.planula/web.token`, `daemon.token` | write tokens (mode `600`); `web` generates one on every bind, `daemon` off loopback | `--token`, `--no-token` |
 
 Put `PLANULA_HOME` and the HF cache on the same filesystem if you want the
 zero-copy hardlink landing; otherwise Planula copies and `doctor` warns.
@@ -150,7 +168,7 @@ Releases are built in CI, attested, and published with trusted publishing.
 curl -s "https://pypi.org/integrity/planula/0.1.0/planula-0.1.0-py3-none-any.whl/provenance" | jq .
 
 # GitHub build provenance for a release asset
-gh attestation verify planula-0.1.0-py3-none-any.whl --repo planula-ai/planula
+gh attestation verify planula-0.1.0-py3-none-any.whl --repo eno1dog/Planula
 ```
 
 The provenance should name this repository, `.github/workflows/release.yml`, and

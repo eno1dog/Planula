@@ -52,7 +52,9 @@ planula catalog revoke ed25519:sha256:... --reason "key compromise" --catalog ./
 
 Future `get` and `verify` of manifests signed by that key fail. The publisher
 then publishes under a new key, and users who pinned the old one see a key
-change and must accept it explicitly.
+change and must accept it explicitly. A new key is a rotation, not a fix: the
+new identity starts with no endorsements, and the old endorsements do not carry
+over, because they were signatures about the old key's releases.
 
 Revocation does not un-download bytes already on disk. If the payload itself is
 suspect, delete it.
@@ -116,12 +118,12 @@ even inside a team.
 Pack it, verify it, add it to a catalog, and open a PR with the catalog files.
 One model per PR. `planula catalog verify` must pass. See
 [Publish a model](publishing.md) and
-[CONTRIBUTING.md](https://github.com/planula-ai/planula/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/eno1dog/Planula/blob/main/CONTRIBUTING.md).
 
 ## How do I report a security problem?
 
 Privately, through GitHub's **Report a vulnerability** button or the address in
-[SECURITY.md](https://github.com/planula-ai/planula/blob/main/SECURITY.md).
+[SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md).
 Never a public issue. Reports about a signature bypass, path traversal, SSRF, or
 parser denial-of-service are in scope.
 

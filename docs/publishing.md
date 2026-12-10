@@ -58,8 +58,16 @@ A single-file payload (for example one `.gguf`) packs flat, with no wrapper
 directory.
 
 `revision` is the first 16 hex characters of `sha256(SHA256SUMS)`. It is stable
-for identical bytes and doubles as the Hugging Face cache snapshot id, so the
+for identical file sets and doubles as the Hugging Face cache snapshot id, so the
 same release lands in the same cache slot on every machine.
+
+Paths are validated before that digest is trusted (`..`, absolute paths, control
+characters, backslashes and drive letters are refused at verification time),
+because a line-oriented digest can otherwise be forged with a filename that
+contains a newline. The revision covers **bytes**: license, webseeds, magnet and
+publisher are signed but are not part of it, so changing where a release is
+hosted does not change its revision — and an endorsement of a revision is a
+statement about the payload, not about the mirror.
 
 ## 3. Seed or host it
 
@@ -126,6 +134,11 @@ Pack a new revision, add it, and keep the old one in the catalog. A revision is
 content-addressed, so old torrents keep working and old pins keep verifying.
 Do not reuse a version number or a revision for different bytes.
 
+`catalog add` verifies the signature and recomputes the revision before it
+writes anything, and it refuses to replace an existing entry for that model id
+unless you pass `--replace`. If you meant to publish a new payload, pack a new
+revision; `--replace` is for the case where the old entry was simply wrong.
+
 If a publisher key is compromised, revoke it:
 
 ```bash
@@ -135,7 +148,14 @@ planula catalog revoke ed25519:sha256:1a2b3c4d5e6f7a8b \
 
 Future `get` and `verify` of manifests signed by that key fail loudly. Revoking
 is not a retraction of the model, and it does not invalidate already-downloaded
-bytes; it stops new installs through a catalog that carries the revocation.
+bytes; it stops new installs through a catalog that carries the revocation. If
+the catalog's `revoked.json` cannot be read at all, the lookup fails closed:
+an unreachable or malformed revocation list is not the same thing as an empty
+one.
+
+Revocation is per key. A compromised publisher can sign again with a fresh key,
+and that is a **rotation, not a remediation**: the new key is a new identity with
+no endorsements, and its first releases have to earn them like anyone else's.
 
 ## Asking other people to vouch
 
@@ -149,8 +169,14 @@ planula endorse acme/mymodel --catalog ./catalog \
 ```
 
 Endorsements bind the model id, revision, and check digest with the endorser's
-key, so they cannot be replayed onto another release. They are advisory: a
-download is verified by the manifest, not by popularity.
+key, so they cannot be replayed onto another release or a different check
+outcome. You need a publisher key to endorse (`planula keygen`); `endorse` will
+not create one, because a gate that mints the keys it counts is not a gate.
+
+They are advisory: a download is verified by the manifest, not by popularity.
+`--min-endorsements N` counts distinct keys per model, excludes the publisher's
+own key (computed from the public key, not from the optional `keyId` field), and
+reports how many distinct orgs those keys claim — `org` is self-asserted text.
 
 ## Checklist before announcing
 

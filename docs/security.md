@@ -19,7 +19,7 @@ backports.
 Do not open a public issue for a security problem. Use either channel:
 
 1. **GitHub private vulnerability reporting** —
-   <https://github.com/planula-ai/planula/security/advisories/new>
+   <https://github.com/eno1dog/Planula/security/advisories/new>
 2. **Email** — `security@planula.dev`
 
 Include the version (`planula --version`), platform, the command or code path,
@@ -73,4 +73,4 @@ issue. If in doubt, ask first.
 
 The full policy, including the disclosure timetable and what a useful report
 contains, is in
-[SECURITY.md](https://github.com/planula-ai/planula/blob/main/SECURITY.md).
+[SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md).

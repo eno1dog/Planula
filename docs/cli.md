@@ -102,8 +102,8 @@ planula get SOURCE [options]
 | `--peer` | none | Direct peer `host:port`. Repeatable. |
 | `--no-seed` | off | Exit after download instead of seeding. |
 | `--runner` | `hf` | Landing zone(s): `hf`, `ollama`, `hf,ollama`, `none`. |
-| `--accept-new-key` | off | TOFU-pin an unseen publisher key. Without it, a new key is a hard failure. |
-| `--allow-pickle` | off | Permit exec-risk files (pickle family). Refused by default. |
+| `--accept-new-key` | off | Accept a **changed** key (rotation). First contact pins automatically; a key that replaces a pinned one is a hard failure without this. |
+| `--allow-pickle` | off | Permit exec-risk files (pickle family). Refused by default; the risk is recomputed from each file's extension, not read from the manifest's own flag. |
 | `--timeout` | `1800` | Seconds before giving up. |
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. |
 | `--no-daemon` | off | Run inline even when a daemon is reachable. |
@@ -131,7 +131,8 @@ or a directory of downloaded bytes with `--manifest`.
 | `--content` | inferred | Content directory for deep checks. |
 | `--json` | off | Machine-readable report. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |
-| `--accept-new-key` | off | TOFU-pin an unseen publisher key. |
+| `--allow-private-webseeds` | off | Local testing only: let the probe reach loopback/private webseeds. Without it, a manifest pointing at `127.0.0.1` fails the webseed check by design. |
+| `--accept-new-key` | off | Accept a changed publisher key (rotation). `verify` runs the same pin check as `get`, so a substituted key fails here too. |
 
 Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation or
 missing target. A check that cannot run is reported as `skip`, never as a pass.
@@ -143,13 +144,18 @@ planula endorse ORG/MODEL --catalog DIR [--content DIR] [--org NAME] [--note TEX
 ```
 
 Runs the checks, signs `{modelId, revision, checksDigest}` with your key, and
-writes the endorsement into the catalog. Publisher self-endorsements do not
-count. To contribute it to a shared catalog, open a PR with the new file.
+writes the endorsement into the catalog. You need a publisher key already
+(`planula keygen`); `endorse` will not mint one, because a gate that creates the
+keys it counts is not a gate. Publisher self-endorsements do not count — "self"
+is the key ID computed from the public key, so omitting `publisher.keyId` does
+not hide it. To contribute an endorsement to a shared catalog, open a PR with
+the new file.
 
 ## `daemon`, `status`, `stop`
 
 ```bash
 planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
+               [--token TOKEN | --no-token]
 planula status [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
 ```
@@ -158,10 +164,17 @@ The control API binds to loopback by default. `--listen` is the peer interface
 and port. `stop` pauses and saves resume data; `--remove` drops it from the
 session. Fastresume data lives under `$PLANULA_HOME/resume/`.
 
+A daemon bound off loopback always requires `$PLANULA_HOME/daemon.token` (mode
+`0600`), generated on first use; `status`, `stop` and a CLI `get` send it
+automatically. On loopback it requires the token if the file already exists,
+which keeps a local UI and the CLI consistent. `--no-token` is refused off
+loopback and warns on it.
+
 ## `web`
 
 ```bash
-planula web [--catalog DIR] [--port 8080] [--bind 127.0.0.1] [--token TOKEN]
+planula web [--catalog DIR] [--port 8080] [--bind 127.0.0.1]
+            [--token TOKEN | --no-token]
 ```
 
 Serves the UI, the embedded daemon, and `/catalog/` from the same process.
@@ -172,8 +185,9 @@ Serves the UI, the embedded daemon, and `/catalog/` from the same process.
 | `--downloads` | `~/.planula/downloads` | Where UI downloads land. |
 | `--bind` | `127.0.0.1` | Use `0.0.0.0` to share on the LAN. |
 | `--port` | `8080` | HTTP port. |
-| `--token` | none | Require `X-Planula-Token` on POST actions (`get`, publish). Reads stay public. `PLANULA_TOKEN` is equivalent. |
-| `--listen` | `0.0.0.0:0` | BitTorrent interface and port for the embedded daemon. |
+| `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on every bind, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
+| `--no-token` | off | Disable write authentication. Prints a warning; loopback development only. Mutually exclusive with `--token`. |
+| `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
 | `--allow-private-webseeds` | off | Testing only. |
 
 Anyone can then use your node as their catalog:
@@ -207,15 +221,21 @@ warnings are optional components and do not fail.
 
 ```bash
 planula catalog init DIR
-planula catalog add PACKED_DIR --catalog DIR
-planula catalog verify CATALOG [--no-webseed-check]
+planula catalog add PACKED_DIR --catalog DIR [--replace]
+planula catalog verify CATALOG [--no-webseed-check] [--allow-private-webseeds]
 planula catalog revoke KEY_ID --catalog DIR [--reason TEXT]
 ```
 
-`catalog add` copies the manifest, torrent, and verification report into the
-catalog and rewrites `index.json`. Do not edit `index.json` by hand.
+`catalog add` verifies the signature and the revision *before* it indexes
+anything, then copies the manifest, torrent, and verification report into the
+catalog and rewrites `index.json`. Re-adding the same revision is a no-op;
+re-publishing a different payload under the same id needs `--replace`, which is
+how you say "yes, replace the entry" out loud. Do not edit `index.json` by hand.
+
 `catalog verify` accepts a directory or an `index.json` URL and is the gate used
-for catalog pull requests.
+for catalog pull requests. `--allow-private-webseeds` exists for a catalog that
+points at a local test webseed; it is never the default, because a manifest is
+untrusted input.
 
 ## `info`
 
@@ -233,7 +253,8 @@ Prints the parsed metadata as JSON.
 | `PLANULA_HOME` | `~/.planula` | State root: keys, downloads, daemon, default catalog. |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for `get`, `verify`, `catalog`, and `web`. |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon URL for `status`, `stop`, and `get`. |
-| `PLANULA_TOKEN` | none | Token required on web POST actions when set (same as `--token`). |
+| `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: generated into `$PLANULA_HOME/web.token` on every bind. |
+| `PLANULA_ALLOWED_HOSTS` | the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
 | `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`. |
 
 ## Ports

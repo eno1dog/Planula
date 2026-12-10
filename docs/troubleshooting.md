@@ -102,8 +102,9 @@ This is the TOFU check doing its job.
 
 - If the publisher really rotated keys, confirm it out of band (a signed
   announcement, a release note, a fingerprint on their site) before accepting.
-- If this is a brand-new publisher and you trust the source, pass
-  `--accept-new-key`.
+- A brand-new publisher does not produce this error: the first key you see is
+  pinned automatically (that is what "trust on first use" means). This message
+  only appears when a pinned key *changed*.
 - If you did not expect a change, stop. Do not delete
   `known_publishers.json` to make the error go away; that discards the evidence.
 
@@ -138,16 +139,30 @@ manifest. The bytes are not installed.
 
 ## Web UI returns 401 or refuses to publish
 
-`planula web --token` (or `PLANULA_TOKEN`) requires the token on POST actions:
+Writes need a token as soon as the node is reachable from anywhere but
+loopback. `planula web` prints the token path on startup:
 
-```bash
-curl -X POST http://127.0.0.1:8080/... \
-  -H "X-Planula-Token: $PLANULA_TOKEN"
+```
+planula web 0.1.0 on http://0.0.0.0:8080
+  write token: /home/you/.planula/web.token (mode 0600)
 ```
 
-The browser UI asks for it once and stores it in the page session. Catalog reads
-are public. If you did not set `--token`, actions are open, which is fine on
-loopback and a bad idea on a LAN.
+```bash
+curl -X POST http://127.0.0.1:8080/api/get \
+  -H "Content-Type: application/json" \
+  -H "X-Planula-Token: $(cat ~/.planula/web.token)" \
+  -d '{"modelId":"acme/qwen3-1.7b-gguf","runner":"none"}'
+```
+
+Paste the same token into **this node → token** in the UI; it is kept in
+`localStorage` and reused. The token is generated on every bind and stored on
+disk, so a restart does not invalidate the browser, and the startup line prints
+the path (the value only on a terminal). Catalog reads stay public. If you
+really want anonymous writes on a throwaway local instance, start the node with
+`--no-token`; it warns, and it is not a thing to expose through a proxy.
+
+A `401` on loopback usually means you set `PLANULA_TOKEN` in the environment
+once and forgot; check `echo $PLANULA_TOKEN`.
 
 ## Port already in use
 

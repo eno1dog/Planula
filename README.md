@@ -1,12 +1,12 @@
 # Planula
 
-[![CI](https://github.com/planula-ai/planula/actions/workflows/ci.yml/badge.svg)](https://github.com/planula-ai/planula/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/planula-ai/planula/actions/workflows/codeql.yml/badge.svg)](https://github.com/planula-ai/planula/actions/workflows/codeql.yml)
-[![PyPI](https://img.shields.io/pypi/v/planula.svg)](https://pypi.org/project/planula/)
-[![Python versions](https://img.shields.io/pypi/pyversions/planula.svg)](https://pypi.org/project/planula/)
-[![License: Apache-2.0](https://img.shields.io/badge/code-Apache--2.0-blue.svg)](LICENSE)
-[![Catalog: CC0-1.0](https://img.shields.io/badge/catalog-CC0--1.0-lightgrey.svg)](LICENSE-CATALOG)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/planula-ai/planula/badge)](https://scorecard.dev/viewer/?uri=github.com/planula-ai/planula)
+<a href="https://github.com/eno1dog/Planula/actions/workflows/ci.yml"><img src="docs/assets/badges/ci.svg" alt="CI: GitHub Actions"></a>
+<a href="https://github.com/eno1dog/Planula/actions/workflows/codeql.yml"><img src="docs/assets/badges/codeql.svg" alt="CodeQL: enabled"></a>
+<a href="https://pypi.org/project/planula/"><img src="docs/assets/badges/version.svg" alt="version"></a>
+<a href="pyproject.toml"><img src="docs/assets/badges/python.svg" alt="python versions"></a>
+<a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="license: Apache-2.0"></a>
+<a href="LICENSE-CATALOG"><img src="docs/assets/badges/catalog-license.svg" alt="catalog license: CC0-1.0"></a>
+<a href="https://scorecard.dev/viewer/?uri=github.com/eno1dog/Planula"><img src="docs/assets/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
 
 **Open-weight AI models, distributed by swarm. Every download founds a reef.**
 
@@ -70,7 +70,7 @@ Planula is that missing layer, in one CLI:
 | Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
 | Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
 | Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
-| Safety | 11 checks: license allowlist, path traversal, pickle exec-risk, GGUF/safetensors structure, sizes, btih, webseed range |
+| Safety | 12 checks: license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors structure, sizes, btih, webseed range |
 | Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
 | Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
 
@@ -123,13 +123,20 @@ invented model ids used for the docs.)*
 
 | Channel | Command | Notes |
 |---|---|---|
-| **uv** (recommended) | `uv tool install planula` | Isolated, upgradeable, no venv to manage |
-| **pipx** | `pipx install planula` | Same idea, if you already use pipx |
-| **pip** | `pip install planula` | Any venv; requires Python 3.11–3.13 |
-| **Homebrew** | `brew tap planula-ai/tap && brew install planula` | macOS only |
-| **Container** | `docker run --rm -it ghcr.io/planula-ai/planula:latest --help` | Multi-arch (amd64/arm64) |
-| **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed |
-| **From source** | `git clone … && uv sync && uv run planula --help` | For hacking |
+| **From source** (works today) | `git clone https://github.com/eno1dog/Planula && cd Planula && uv sync --locked && uv run planula doctor` | Python 3.11–3.13, no compiler |
+| **uv / pipx / pip** | `uv tool install planula` · `pipx install planula` · `pip install planula` | Published at the first tagged release; `0.1.0` is not on PyPI yet |
+| **Homebrew** | `brew install eno1dog/tap/planula` | After the first release; the formula's checksum is a placeholder until then |
+| **Container** | `docker run --rm -it ghcr.io/eno1dog/planula:latest --help` | Multi-arch (amd64/arm64), published by `container.yml` |
+| **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed, from the GitHub Releases page |
+
+The badges at the top of this README are local SVG files generated from
+`pyproject.toml` by `scripts/make_badges.py`, not hosted services. GitHub's
+`.../actions/workflows/ci.yml/badge.svg` endpoints return 404 while a repository
+is private and `pypi.org/project/planula` returns 404 until the first upload, so
+a README full of those shows six broken images precisely when someone is
+evaluating the project. The generated badges render in a clone, offline, on
+GitHub and in the docs site; `check_release.py` fails the release gate if they
+are stale.
 
 Requires Python 3.11–3.13. `libtorrent` ships binary wheels for Linux, macOS and
 Windows on those versions — there is no compiler step and no system
@@ -167,7 +174,7 @@ Warnings are fine — a fresh install has no key, no catalog and no daemon yet.
 docker run --rm -it \
   -v planula-data:/data \
   -v "$PWD:/models" \
-  ghcr.io/planula-ai/planula:latest \
+  ghcr.io/eno1dog/planula:latest \
   get acme/qwen3-1.7b-gguf --catalog http://host:8080/catalog/
 ```
 
@@ -192,9 +199,10 @@ planula-v0.1.0-windows-x86_64.zip   Windows 10/11 x64
 ```
 
 ```bash
-# verify just the asset you downloaded (works with sha256sum or shasum)
+# verify just the asset you downloaded (Linux: sha256sum, macOS: shasum -a 256)
 grep "planula-v0.1.0-linux-x86_64.zip" SHA256SUMS.txt | sha256sum -c -
-gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo planula-ai/planula
+grep "planula-v0.1.0-macos-arm64.zip" SHA256SUMS.txt | shasum -a 256 -c -
+gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo eno1dog/Planula
 ```
 
 The Linux binaries inherit the glibc of the oldest runner they are built on,
@@ -295,7 +303,13 @@ planula pack ./qwen3-1.7b-gguf \
 | `SHA256SUMS` | Sorted `sha256  path` lines — this exact byte string is what the signature covers |
 | `verification.json` | The check report produced at pack time, portable and re-checkable |
 
-`revision` is `sha256(SHA256SUMS)[:16]`, so it changes iff the bytes change.
+`revision` is `sha256(SHA256SUMS)[:16]`, so it changes iff the file set
+changes. Payload paths are validated before hashing (no control characters,
+`..`, absolute paths or drive letters), which is what keeps that digest
+injective — without it a path containing a newline could forge a different
+file list with the same revision. The license, webseeds, magnet and publisher
+are covered by the manifest signature, not by the revision; an endorsement
+binds the revision, so it vouches for the bytes, not for where they came from.
 The v1 infohash keeps Transmission/aria2 clients in the swarm; the v2 infohash
 gives per-file Merkle verification.
 
@@ -399,14 +413,19 @@ planula stop <torrent-id> --remove
 ```
 
 `--no-daemon` forces an inline transfer. The daemon's control API is loopback
-JSON on `127.0.0.1:7337`; `$PLANULA_DAEMON` overrides the URL.
+JSON on `127.0.0.1:7337`; `$PLANULA_DAEMON` overrides the URL. It refuses
+non-loopback `Host` headers, non-JSON writes and cross-origin writes (the
+DNS-rebinding and CSRF pair). Off loopback the control API always requires
+`$PLANULA_HOME/daemon.token` (mode 0600), generated on first use; on loopback it
+requires that token if the file exists, and `--no-token` is the warned opt-out
+for local development.
 
 ### What can go wrong, and what it means
 
 | Symptom | Meaning |
 |---|---|
-| `unknown publisher key …` | First time you see this key. Re-run with `--accept-new-key` **after** checking the fingerprint out of band. |
-| `publisher key changed` | The key you pinned before is not the key signing now. Hard stop — treat as hostile until proven otherwise. |
+| `Publisher key for … does not match the pinned key` | The key signing now is not the key you pinned. Hard stop in `get` and `verify` — treat as hostile, and only pass `--accept-new-key` after confirming the rotation out of band. |
+| `pin store … is empty/corrupt` | `known_publishers.json` was damaged. Restore it from backup; deleting it deliberately re-pins *every* publisher, including the one whose key changed. |
 | `revoked` | The catalog revoked that key. No override. |
 | `sha256 mismatch` | Bytes on the wire do not match the signed manifest. Refused, not installed. |
 | `not enough endorsements` | `--min-endorsements` is set and the community count is lower. |
@@ -453,7 +472,7 @@ catalog host, and downloader.
 
 A valid signature proves *who published*, not *what they published*. A
 compromised or lazy publisher can sign a pickle, a traversal path, or a
-mislabelled file. So every model runs an 11-check suite at every stage where
+mislabelled file. So every model runs a 12-check suite at every stage where
 bytes exist.
 
 | Check | Catches |
@@ -530,12 +549,24 @@ One process serves the UI, an embedded daemon, and `/catalog/`. Three tabs:
 Sharing beyond localhost:
 
 ```bash
-PLANULA_TOKEN=$(openssl rand -hex 16) planula web --bind 0.0.0.0 --port 8080
+planula web --bind 0.0.0.0 --port 8080
+# planula web 0.1.0 on http://0.0.0.0:8080
+#   write token: /home/you/.planula/web.token (mode 0600)
 ```
 
-`--token` (or `$PLANULA_TOKEN`) requires `X-Planula-Token` on the two write
-actions — `get` and `publish`. Reads stay public, so anyone can use your node
-as their catalog:
+Writes are token-gated on every bind, loopback included: `127.0.0.1` does not
+mean private when the shipped systemd unit and Caddyfile both put a proxy in
+front of it. The token is generated on first use, stored in
+`$PLANULA_HOME/web.token` with mode `0600`, and reused across restarts so the
+browser does not have to be re-taught. Paste it into the UI's **this node →
+token** field once; the UI stores it in `localStorage` and shows an unlock
+banner when a write is refused. It is printed on a terminal only — service logs
+get the path, never the secret. `--no-token` disables write auth and warns; use
+it only on a loopback development machine.
+
+`--token` (or `$PLANULA_TOKEN`) overrides the generated value and requires
+`X-Planula-Token` on every write — `get`, `publish`, `verify`, `endorse` and
+`stop`. Reads stay public, so anyone can use your node as their catalog:
 
 ```bash
 planula get acme/qwen3-1.7b-gguf --catalog http://your-host:8080/catalog/
@@ -549,7 +580,6 @@ reverse-proxy config.
 ### Docker Compose (fastest)
 
 ```bash
-export PLANULA_TOKEN="$(openssl rand -hex 16)"
 docker compose up -d                  # web node on :8080 (UI + embedded daemon + catalog)
 docker compose --profile seed up -d   # + range-capable webseed on :7338
 
@@ -606,7 +636,7 @@ something is wrong. Full detail in [docs/cli.md](docs/cli.md).
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
-| `planula verify TARGET` | Run the 11-check suite on a catalog id, packed dir, or downloaded dir. |
+| `planula verify TARGET` | Run the 12-check suite on a catalog id, packed dir, or downloaded dir. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
 | `planula status [--url URL]` | Torrents, rates, peers, states. |
@@ -622,11 +652,11 @@ Flags that decide behaviour:
 | Flag | Commands | Meaning |
 |---|---|---|
 | `--runner hf\|ollama\|hf,ollama\|none` | `get` | Landing zone(s); default `hf` |
-| `--accept-new-key` | `get`, `verify` | TOFU-pin an unseen publisher key |
+| `--accept-new-key` | `get`, `verify` | Accept a changed publisher key (rotation); first contact pins automatically |
 | `--min-endorsements N` | `get` | Refuse below N valid community endorsements |
 | `--allow-pickle` | `get` | Permit exec-risk files (refused by default) |
 | `--no-seed` | `get` | Exit after download |
-| `--allow-private-webseeds` | `get`, `seed`, `daemon`, `web` | Testing only: permit loopback/private webseeds |
+| `--allow-private-webseeds` | `get`, `seed`, `daemon`, `web`, `catalog verify` | Testing only: permit loopback/private webseeds |
 | `--v2-only` | `pack` | Pure v2 torrent |
 | `--allow-restricted` | `pack` | Non-allowlisted license, with LICENSE + NOTICE in payload |
 
@@ -637,13 +667,15 @@ Flags that decide behaviour:
 | `PLANULA_HOME` | `~/.planula` | Keys, catalog, downloads, TOFU pins, fastresume |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for every command that takes `--catalog` |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon control URL |
-| `PLANULA_TOKEN` | none | Require `X-Planula-Token` on web write actions |
+| `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: generated into `$PLANULA_HOME/web.token` (0600) on every bind; `--no-token` opts out |
+| `PLANULA_ALLOWED_HOSTS` | bind address | Extra `Host` values the node answers, for a proxy in front |
 | `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Where the HF landing zone writes |
 | `OLLAMA_MODELS` | probed | Ollama's model store (`/usr/share/ollama/.ollama/models`, then `~/.ollama/models`) |
 
 | Path under `$PLANULA_HOME` | Contents |
 |---|---|
 | `keys/publisher.json` | Your Ed25519 private key. Back this up. |
+| `web.token`, `daemon.token` | Write tokens (mode `0600`). `web` generates one on every bind; `daemon` generates one off loopback. Reused across restarts. |
 | `known_publishers.json` | TOFU pins: key id → first seen, per publisher |
 | `catalog/` | Index, manifests, torrents, verification reports, revocations, endorsements |
 | `downloads/` | Torrent payloads (still seeding) |
@@ -666,7 +698,9 @@ Flags that decide behaviour:
 | Forged or edited manifest | Ed25519 signature over JCS-canonical JSON and sorted `SHA256SUMS` |
 | Silent key swap | TOFU pin; a changed key aborts and requires explicit action |
 | Compromised publisher | Catalog revocation, checked on every `get`/`verify`/endorse count |
-| Malicious payload content | Path traversal rejection, pickle refusal, GGUF/safetensors structural checks, size cross-check |
+| Malicious payload content | Path traversal rejection (validated at signature-check time, not just in the report), pickle refusal derived from the file's real extension, GGUF/safetensors structural checks, size cross-check, extra-file detection |
+| A web page you visit poking your local node | Host allowlist, `Origin` check, `Content-Type: application/json` requirement, no CORS, `OPTIONS` refused |
+| A manifest or catalog pointing at `169.254.169.254` or `localhost` | Webseed probes resolve and refuse private, loopback, link-local and metadata addresses; redirects into those ranges are refused too. `--allow-private-webseeds` is the explicit opt-out |
 | Swapped torrent in a catalog | btih compared against the signed manifest |
 | "It is signed so it must be good" | Endorsements are separate, per-revision, and exclude the publisher |
 
@@ -696,10 +730,10 @@ The full threat model, including what each check does and does not prove, is in
 | `planula doctor` says no v2 support | You have a v1-only libtorrent build (common on distro packages). Install from PyPI in a venv. |
 | HF landing made a copy, not a hardlink | Download dir and HF cache are on different filesystems. Set `HF_HOME` next to `PLANULA_HOME`. |
 | Ollama import says "model store not found" | Set `OLLAMA_MODELS` or run Ollama once so it creates its store. |
-| `unknown publisher key` | Expected on first use. Check the fingerprint, then `--accept-new-key`. |
+| `Publisher key for … does not match` | The key changed under a pinned publisher. Confirm the rotation out of band before `--accept-new-key`. |
 | Webseed probe fails | The host must support HTTP Range (206). Many "download" endpoints do not. |
 | Windows: paths too long / firewall prompt | Enable long paths; allow `planula.exe` on private networks. |
-| Web UI refuses `get`/`publish` | `PLANULA_TOKEN` is set; send `X-Planula-Token`. |
+| Web UI refuses `get`/`publish` | The node is token-gated. Paste the token from `$PLANULA_HOME/web.token` into **this node → token** (the UI shows an unlock banner) or send `X-Planula-Token`. |
 
 More: [docs/troubleshooting.md](docs/troubleshooting.md).
 
