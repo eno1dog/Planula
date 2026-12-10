@@ -21,8 +21,12 @@ downloads/
 models/
 *.planula/
 
-# Docs build output
+# Site build output
 site/
+dist-site/
+
+# Cloudflare Pages
+.wrangler/
 
 # OS
 .DS_Store

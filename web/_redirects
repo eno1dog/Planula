@@ -1,0 +1,9 @@
+# Short links that are stable enough to put in a README, a talk slide, or a
+# model card. Pages applies these before the static asset lookup.
+
+/install        /docs/install/        302
+/quickstart     /docs/quickstart/     302
+/trust          /docs/trust-model/    302
+/docs           /docs/                301
+/github         https://github.com/eno1dog/Planula   302
+/security       https://github.com/eno1dog/Planula/blob/main/SECURITY.md  302

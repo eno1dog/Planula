@@ -3,14 +3,18 @@ site_description: >-
   Open-weight AI models, distributed by swarm. Signed manifests, BitTorrent v2,
   zero-copy landing into the tools you already run.
 site_url: https://planula.dev/docs/
-repo_url: https://github.com/planula-ai/planula
-repo_name: planula-ai/planula
+repo_url: https://github.com/eno1dog/Planula
+repo_name: eno1dog/Planula
 edit_uri: edit/main/docs/
 copyright: Copyright 2026 Planula contributors — code Apache-2.0, catalog CC0-1.0
 
 theme:
   name: material
   language: en
+  # System UI fonts: no request to fonts.googleapis.com, no third-party
+  # visitor IP in a docs page load. The CSS falls back to the same stack the
+  # app uses.
+  font: false
   logo: assets/reef.svg
   favicon: assets/reef.svg
   features:
@@ -102,6 +106,6 @@ strict: true
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/planula-ai/planula
+      link: https://github.com/eno1dog/Planula
     - icon: fontawesome/brands/python
       link: https://pypi.org/project/planula/
