@@ -390,8 +390,8 @@
     <!-- CATALOG -->
     <section class="view" id="tab-catalog" role="tabpanel" aria-label="Catalog">
       <div class="authbar" id="authBar" hidden>
-        <span><b>This node is locked.</b> Writes need the token printed at startup — or the
-          one in <code>web.token</code>.</span>
+        <span><b>This node is locked.</b> Writes need the token printed at startup, or the
+          one in <code>$PLANULA_HOME/web.token</code>.</span>
         <button class="btn sm" id="authBarBtn">Unlock</button>
       </div>
       <div class="bar">
@@ -491,7 +491,7 @@
 <div class="pop" id="nodePop" hidden>
   <h3>This node</h3>
   <p id="nodeHint">Writes need the write token, printed by <code>planula web</code> and kept
-    in <code>web.token</code> under your Planula home.</p>
+    at <code>$PLANULA_HOME/web.token</code>.</p>
   <label class="sr-only" for="tokenInput">Write token</label>
   <input id="tokenInput" type="password" autocomplete="off" spellcheck="false"
          placeholder="paste the token planula printed">
@@ -593,7 +593,7 @@ function setAuth(req) {
   $("#nodeState").textContent = TOKEN ? "token" : req ? "locked" : "open";
   $("#nodeHint").textContent = req
     ? (TOKEN ? "Token saved in this browser. Writes are unlocked."
-             : "Paste the write token here. planula web prints it at startup; it also lives in web.token under your Planula home.")
+             : "Paste the write token here. planula web prints it at startup; it also lives at $PLANULA_HOME/web.token.")
     : "Write auth is off (--no-token). Fine for a throwaway local node; never expose it.";
   $("#authBar").hidden = !locked;
   if (TOKEN) $("#tokenInput").value = TOKEN;
