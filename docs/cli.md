@@ -12,6 +12,7 @@ planula [--version] <command> [options]
 | Command | What it does |
 |---|---|
 | `keygen` | Create a publisher Ed25519 key at `~/.planula/keys/publisher.json` (mode `600`). |
+| `init` | First-run setup: a publisher key and a local catalog. Idempotent. |
 | `pack` | Hash a model directory or single file, build a hybrid v1+v2 torrent, and write a signed manifest plus `SHA256SUMS` and `verification.json`. |
 | `seed` | Seed an already-downloaded payload from a `.torrent` file. Ctrl-C to stop. |
 | `get` | Download from a `.torrent`, a magnet URI, or an `org/model` catalog id; verify; land; keep seeding. |
@@ -114,6 +115,17 @@ planula get SOURCE [options]
 Verification happens after the transfer: signature, then every file hash. A
 mismatch exits `1` and the bytes are not installed. With a daemon running, the
 transfer is delegated and continues after the command exits.
+
+## `init`
+
+```bash
+planula init [DIRECTORY] [--no-key]
+```
+
+Creates the publisher key (if absent) and an empty catalog at `DIRECTORY`
+(default: `$PLANULA_CATALOG` or `~/.planula/catalog`). Running it again is safe:
+an existing key or index is never overwritten. `--no-key` is for a node that
+only downloads and serves; publishing needs the key.
 
 ## `verify`
 

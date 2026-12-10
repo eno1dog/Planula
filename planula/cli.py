@@ -640,6 +640,61 @@ def catalog_revoke(
 
 
 @app.command()
+def init(
+    directory: Path = typer.Argument(
+        None, help="Catalog to create (default: $PLANULA_CATALOG or ~/.planula/catalog)"
+    ),
+    no_key: bool = typer.Option(False, "--no-key", help="Do not create a publisher key"),
+) -> None:
+    """First-run setup: a publisher key and a local catalog.
+
+    Idempotent — an existing key or catalog is left as it is, so running this
+    twice is harmless. `planula web` needs the catalog; publishing needs the
+    key; downloading needs neither.
+    """
+    directory = (
+        Path(directory).expanduser()
+        if directory
+        else Path(os.environ.get("PLANULA_CATALOG") or (keys.DEFAULT_DIR / "catalog"))
+    )
+    if cat._is_url(str(directory)):
+        err.print("[red]a catalog you write to must be a local directory[/red]")
+        raise typer.Exit(2)
+
+    if keys.KEY_FILE.exists():
+        console.print(
+            f"[green]✓[/green] publisher key already present: {keys.load_publisher()['keyId']}"
+        )
+    elif no_key:
+        console.print("[dim]publisher key: skipped (--no-key)[/dim]")
+    else:
+        try:
+            rec = keys.keygen()
+        except FileExistsError:  # another process won the O_EXCL race
+            rec = keys.load_publisher()
+        console.print(f"[green]✓[/green] publisher key: {rec['keyId']}")
+        console.print(f"  [dim]private: {keys.KEY_FILE} (back this up, keep it secret)[/dim]")
+
+    try:
+        cat.init(directory)
+    except (cat.CatalogError, OSError) as e:
+        err.print(f"[red]cannot create the catalog at {directory}: {e}[/red]")
+        raise typer.Exit(2) from e
+    console.print(f"[green]✓[/green] catalog at {directory}")
+
+    default_catalog = Path(os.environ.get("PLANULA_CATALOG") or (keys.DEFAULT_DIR / "catalog"))
+    web_hint = (
+        "planula web" if directory == default_catalog else f"planula web --catalog {directory}"
+    )
+    console.print("\nnext:")
+    console.print(f"  [cyan]{web_hint}[/cyan]  # the UI, catalog and a daemon")
+    console.print(
+        "  [cyan]planula pack DIR --name org/model --license Apache-2.0[/cyan]  # publish"
+    )
+    console.print("  [cyan]planula get org/model --catalog URL[/cyan]                # download")
+
+
+@app.command()
 def keygen() -> None:
     """Generate a publisher ed25519 keypair (~/.planula/keys/publisher.json)."""
     if keys.KEY_FILE.exists():

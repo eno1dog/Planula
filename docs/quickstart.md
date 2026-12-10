@@ -23,6 +23,9 @@ prints a fingerprint like `ed25519:sha256:1a2b3c4d5e6f7a8b`. That fingerprint is
 what other people will compare when they pin you. `planula pack` generates a key
 automatically if you forget this step.
 
+`planula init` does this and creates a catalog under `~/.planula/catalog` in one
+idempotent command. The steps below stay explicit so each file is visible.
+
 ## 2. Pack the model
 
 ```bash

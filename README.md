@@ -215,11 +215,16 @@ macOS binaries are ad-hoc signed but not notarised; Gatekeeper may require
 
 ## Quickstart
 
-Five minutes from nothing to a verified model on disk.
+Five minutes from nothing to a verified model on disk. `planula init` creates
+the publisher key and a local catalog in one step (idempotent); `planula web`
+then serves that catalog and a transfer session.
 
 ```bash
-# 1. Identity. One key per publisher; refuses to overwrite.
-planula keygen
+# 1. Identity and catalog. One key per publisher; refuses to overwrite.
+planula init
+# ✓ publisher key: ed25519:sha256:06e0c00279a9ecbd
+#   private: ~/.planula/keys/publisher.json (keep secret)
+# ✓ catalog at ~/.planula/catalog
 # ✓ Publisher key: ed25519:sha256:06e0c00279a9ecbd
 #   private: ~/.planula/keys/publisher.json (keep secret)
 
@@ -234,21 +239,20 @@ planula pack ./qwen3-1.7b-gguf \
 # v2 infohash  ee3e3028c5a69915acb62a6fb03dae99ba544459…
 # magnet: magnet:?xt=urn:btih:148e…&xt=urn:btmh:1220ee3e…&dn=…
 
-# 3. Make a catalog and index it.
-planula catalog init ./catalog
-planula catalog add ./acme__qwen3-1.7b-gguf.planula --catalog ./catalog
+# 3. Index it in the catalog `planula init` created.
+planula catalog add ./acme__qwen3-1.7b-gguf.planula
 # ✓ indexed acme/qwen3-1.7b-gguf (revision 54077716d1f82aed, 1.07 GB)
 
 # 4. Seed the payload and serve the catalog (two terminals, or use the daemon).
 planula seed ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent --save-path .
-planula web --catalog ./catalog --port 8080
+planula web --port 8080
 
 # 5. On another machine: download, verify, land, keep seeding.
 planula get acme/qwen3-1.7b-gguf \
   --catalog http://seedbox:8080/catalog/ --peer seedbox:6881
 
 # 6. Check it whenever you like.
-planula verify acme/qwen3-1.7b-gguf --catalog ./catalog
+planula verify acme/qwen3-1.7b-gguf
 ```
 
 `--peer` is just a shortcut for a LAN test: the publisher's seeder is reachable
@@ -632,6 +636,7 @@ something is wrong. Full detail in [docs/cli.md](docs/cli.md).
 
 | Command | What it does |
 |---|---|
+| `planula init [DIR]` | Publisher key + local catalog, idempotently. The one command to start with. |
 | `planula keygen` | Create a publisher Ed25519 key at `~/.planula/keys/publisher.json` (mode 600). Refuses to overwrite. |
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
