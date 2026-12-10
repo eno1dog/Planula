@@ -34,6 +34,21 @@ def _display_type_rich(self, ctx):  # type: ignore[no-untyped-def]
 
 typer.core.TyperOption.display_type_rich = _display_type_rich
 
+
+def _size(n: float) -> str:
+    """Bytes as a short human string, in the unit that fits.
+
+    A 4 MB quickstart pack printed "0.00 GB", which reads as an empty download.
+    """
+    if n >= 1e9:
+        return f"{n / 1e9:.2f} GB"
+    if n >= 1e6:
+        return f"{n / 1e6:.1f} MB"
+    if n >= 1e3:
+        return f"{n / 1e3:.1f} KB"
+    return f"{n:.0f} B"
+
+
 app = typer.Typer(
     help="Open-weight AI models, distributed by swarm. Every download founds a reef.",
     no_args_is_help=True,
@@ -211,7 +226,9 @@ def daemon(
 
 @app.command()
 def status(
-    url: str = typer.Option(None, "--url", help="Daemon URL (default $PLANULA_DAEMON)"),
+    url: str = typer.Option(
+        None, "--url", "--daemon-url", help="Daemon URL (default $PLANULA_DAEMON)"
+    ),
 ) -> None:
     """Show what the daemon is doing."""
     if dm.ping(url) is None:
@@ -240,7 +257,7 @@ def status(
 @app.command()
 def stop(
     torrent_id: str = typer.Argument(..., help="Torrent id from `planula status`"),
-    url: str = typer.Option(None, "--url", help="Daemon URL"),
+    url: str = typer.Option(None, "--url", "--daemon-url", help="Daemon URL"),
     remove: bool = typer.Option(False, "--remove", help="Remove from session entirely"),
 ) -> None:
     """Pause (and save resume data for) a daemon torrent."""
@@ -618,7 +635,7 @@ def catalog_add(
     console.print(
         f"[green]✓[/green] indexed [bold]{entry['modelId']}[/bold] "
         f"(revision {entry['revision']}, "
-        f"{entry['totalSize'] / 1e9:.2f} GB)"
+        f"{_size(entry['totalSize'])})"
     )
     report_path = packed / "verification.json"
     if report_path.is_file():
@@ -674,7 +691,7 @@ def catalog_verify(
             )
             console.print(
                 f"[green]✓[/green] {r['modelId']} rev {r['revision'][:8]} "
-                f"({r['files']} files, {r['totalSize'] / 1e9:.2f} GB{ws})"
+                f"({r['files']} files, {_size(r['totalSize'])}{ws})"
                 f" [dim]checks: {c.get('pass', 0)}✓/"
                 f"{c.get('warn', 0)}⚠/{c.get('fail', 0)}✗[/dim]{endorse_s}"
             )
@@ -846,7 +863,7 @@ def pack(
 
     console.print(
         f"[green]✓[/green] Packed [bold]{name}[/bold] "
-        f"({creation.total_size / 1e9:.2f} GB, "
+        f"({_size(creation.total_size)}, "
         f"{creation.piece_size >> 20} MiB pieces, "
         f"{result.elapsed:.0f}s)"
     )
@@ -930,7 +947,7 @@ def seed(
         )
     console.print(
         f"[green]✓[/green] Seeding [bold]{ti['name']}[/bold] on port {real_port or port} "
-        f"({ti['totalSize'] / 1e9:.2f} GB) — Ctrl-C to stop"
+        f"({_size(ti['totalSize'])}) — Ctrl-C to stop"
     )
     try:
         engine.seed_forever(ses, handle, progress=_progress_line)
@@ -983,7 +1000,9 @@ def get(
         "(default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
     no_daemon: bool = typer.Option(False, "--no-daemon", help="Run inline even if a daemon is up"),
-    daemon_url_opt: str = typer.Option(None, "--daemon-url", help="Daemon URL"),
+    daemon_url_opt: str = typer.Option(
+        None, "--url", "--daemon-url", help="Daemon URL (default $PLANULA_DAEMON)"
+    ),
     min_endorsements: int = typer.Option(
         0,
         "--min-endorsements",
@@ -1153,8 +1172,8 @@ def get(
             raise typer.Exit(1) from e
         sys.stderr.write("\n")
         torrent_name = t["name"]
-        size_gb = (t["totalWanted"] or 0) / 1e9
-        console.print(f"[bold]{torrent_name}[/bold] — {size_gb:.2f} GB → {dest}")
+        size = _size(t["totalWanted"] or 0)
+        console.print(f"[bold]{torrent_name}[/bold] — {size} → {dest}")
         if no_seed:
             dm._request(dm.daemon_url(daemon_url_opt), "POST", "/stop", {"id": tid})
     else:
@@ -1167,7 +1186,7 @@ def get(
 
         ti = handle.torrent_file()
         console.print(
-            f"[bold]{ti.name()}[/bold] — {ti.size_on_disk() / 1e9:.2f} GB, "
+            f"[bold]{ti.name()}[/bold] — {_size(ti.size_on_disk())}, "
             f"{ti.num_files()} files → {dest}"
         )
         engine.run_until_complete(ses, handle, progress=_progress_line, timeout=timeout)

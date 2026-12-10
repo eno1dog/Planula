@@ -79,13 +79,15 @@ In terminal 2:
 planula get acme__mymodel.planula/my-model.torrent \
   --dest ./downloads \
   --peer 127.0.0.1:6881 \
-  --runner none
+  --runner none \
+  --no-seed
 ```
 
 `get` finds `manifest.json` next to the `.torrent`, verifies the signature and
 every file hash after the transfer, then runs the rest of the check suite on the
 bytes it just wrote. `--runner none` skips the landing step for this dry run; the
-default is `hf`.
+default is `hf`. `--no-seed` returns after verification — without it the command
+keeps seeding and does not exit until you press Ctrl-C (that is step 7's job).
 
 You should see the progress bar, then `✓ Signed by acme (...)`, then
 `✓ All 3 files verified` and the check count. Compare the result:
@@ -117,8 +119,13 @@ it speaks GGUF — so those land in the HF cache for transformers.
 ## 6. Verify without downloading
 
 ```bash
-planula verify ./downloads --manifest acme__mymodel.planula/manifest.json
+planula verify ./downloads --manifest acme__mymodel.planula/manifest.json \
+  --no-webseed-check
 ```
+
+`--no-webseed-check` is for this local dry run only: the pack has no webseed, and
+the `webseed-floor` check fails a manifest that has none, because a swarm with no
+webseed and no peers cannot be downloaded. A published model should have one.
 
 The content root is `./downloads`, not `./downloads/my-model`: files land as
 `<dest>/<torrent-name>/…`, and the manifest's paths are relative to `<dest>`.
@@ -133,10 +140,14 @@ A `planula get` keeps seeding until you stop it. To make transfers survive the
 terminal, start the daemon and let it own the swarm:
 
 ```bash
-planula daemon          # terminal 3
-planula status          # in another terminal
-planula get acme/mymodel --catalog ./catalog
+planula catalog add acme__mymodel.planula   # index it in ~/.planula/catalog
+planula daemon                             # terminal 3
+planula status                             # in another terminal
+planula get acme/mymodel --peer 127.0.0.1:6881
 ```
+
+`get` by model id uses the catalog `init` created, so no `--catalog` is needed.
+Point it elsewhere with `--catalog URL` or `$PLANULA_CATALOG`.
 
 When a daemon is running, `get` hands the transfer to it and returns after
 verification, leaving the swarm alive. `planula stop <id>` pauses one torrent and

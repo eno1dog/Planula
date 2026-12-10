@@ -115,7 +115,7 @@ planula get SOURCE [options]
 | `--timeout` | `1800` | Seconds before giving up. |
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. |
 | `--no-daemon` | off | Run inline even when a daemon is reachable. |
-| `--daemon-url` | `$PLANULA_DAEMON` | Daemon control URL. |
+| `--url`, `--daemon-url` | `$PLANULA_DAEMON` | Daemon control URL. Both spellings are accepted everywhere the flag appears. |
 | `--min-endorsements` | `0` | Require N valid community endorsements before installing. |
 | `--allow-private-webseeds` | off | Permit loopback/private webseeds. Testing only. |
 
@@ -195,6 +195,9 @@ planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
                [--token TOKEN | --no-token]
 planula status [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
+
+`status` and `stop` take `--url`; `get` takes `--daemon-url`. Both commands
+accept either spelling, so there is one way to point at a daemon on another port.
 ```
 
 | Option | Default | Meaning |
