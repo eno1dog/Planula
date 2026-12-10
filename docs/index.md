@@ -10,6 +10,8 @@ land them in the tools you already use, and keep seeding so the swarm grows.
 ```bash
 uv tool install planula
 planula doctor
+planula init          # publisher key + local catalog, idempotent
+planula web           # UI on http://127.0.0.1:8080
 ```
 
 ## The problem it solves

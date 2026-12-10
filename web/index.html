@@ -366,7 +366,7 @@
   </section>
 
   <section id="start" class="wrap" aria-labelledby="start-title">
-    <p class="kicker">Three commands</p>
+    <p class="kicker">Five commands</p>
     <h2 id="start-title">From a directory to a verified download.</h2>
     <p class="sub">
       Any static host can serve a catalog; <code>planula web</code> is one of them. Nothing
@@ -375,27 +375,25 @@
 
     <div class="steps">
       <div class="step">
-        <h3>Pack and sign</h3>
-        <p>Hash the payload, build a deterministic hybrid torrent, sign the manifest.</p>
-        <pre class="term"><span class="p">$</span> planula keygen
+        <h3>Set up, pack and sign</h3>
+        <p>One key, one catalog, one signed release. Hash the payload, build a deterministic hybrid torrent.</p>
+        <pre class="term"><span class="p">$</span> planula init
 <span class="p">$</span> planula pack ./my-model \
     --license Apache-2.0
 <span class="c"># manifest.json · SHA256SUMS · .torrent</span></pre>
       </div>
       <div class="step">
         <h3>Seed and index</h3>
-        <p>Index the release in a catalog and make the payload reachable.</p>
-        <pre class="term"><span class="p">$</span> planula catalog add \
-    ./my-model.planula --catalog ./catalog
-<span class="p">$</span> planula web --catalog ./catalog \
-    --bind 0.0.0.0
+        <p>Index the release in the catalog <code>init</code> made, then serve it.</p>
+        <pre class="term"><span class="p">$</span> planula catalog add ./my-model.planula
+<span class="p">$</span> planula web --bind 0.0.0.0
 <span class="c"># UI on :8080 · peers on :6881</span></pre>
       </div>
       <div class="step">
         <h3>Fetch and verify</h3>
         <p>Anyone can now fetch by id. Signatures, paths and formats are checked before bytes land.</p>
         <pre class="term"><span class="p">$</span> planula get acme/my-model \
-    --catalog https://catalog.example.com/catalog/
+    --catalog https://your-host/catalog/
 <span class="c"># ✓ signed · ✓ verified · seeding</span></pre>
       </div>
     </div>

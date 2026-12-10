@@ -7,13 +7,14 @@ what makes the release trustworthy; hosting is just plumbing.
 ## 1. A publisher identity
 
 ```bash
-planula keygen
+planula init
 ```
 
 This writes `~/.planula/keys/publisher.json` with mode `600` and prints a key ID
-like `ed25519:sha256:1a2b3c4d5e6f7a8b`. Keep the private key. If you lose it you
-cannot publish an update under the same identity, and people who pinned it will
-see a key change as a hard failure.
+like `ed25519:sha256:1a2b3c4d5e6f7a8b`, plus a catalog under
+`~/.planula/catalog`. Keep the private key. If you lose it you cannot publish an
+update under the same identity, and people who pinned it will see a key change
+as a hard failure.
 
 Back it up somewhere you would trust with a signing key. Do not put it in the
 model directory, a container image, or a git repository.
@@ -101,13 +102,13 @@ serves the `.torrent`, which is why the two belong together.
 ## 4. Catalog it
 
 ```bash
-planula catalog init ./catalog
-planula catalog add acme__mymodel.planula --catalog ./catalog
-planula catalog verify ./catalog
+planula catalog add acme__mymodel.planula
+planula catalog verify
 ```
 
 `catalog add` copies the manifest, torrent, and verification report into the
-catalog and regenerates `index.json`. The result is plain files:
+catalog `init` created and regenerates `index.json`. Pass `--catalog DIR` to use
+a different one. The result is plain files:
 
 ```
 catalog/

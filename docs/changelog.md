@@ -8,6 +8,8 @@ release may change the manifest schema; when it does, the entry says so.
 
 ## Unreleased
 
+- `planula init` sets up a publisher key and catalog in one idempotent command;
+  `doctor` and the empty catalog point at it.
 - Hardening pass across the trust chain: fail-closed pin/revocation stores,
   path validation before the revision digest, exec-risk recomputed from the
   file extension, one fail-closed torrent/manifest comparison, SSRF-pinned

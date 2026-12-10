@@ -295,7 +295,7 @@ def _check_publisher_key() -> Check:
         "Publisher key",
         WARN,
         "none yet",
-        "Only needed to publish: `planula keygen`.",
+        "Only needed to publish: `planula init` (or `planula keygen`).",
     )
 
 
@@ -312,7 +312,7 @@ def _check_catalog() -> Check:
             "Catalog (optional)",
             WARN,
             f"{source}: {e}",
-            "`planula catalog init <dir>` to publish, or pass --catalog URL.",
+            "`planula init` creates one; downloading works with --catalog URL.",
         )
     return Check(
         "catalog",

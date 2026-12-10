@@ -126,9 +126,9 @@ def doctor(
         )
         if report.ok() and s[doc.WARN]:
             console.print(
-                "[cyan]next:[/cyan] `planula keygen` to publish, then "
-                "`planula pack` — or point at a catalog with "
-                "`export PLANULA_CATALOG=<url>`"
+                "[cyan]next:[/cyan] `planula init` sets up a key and catalog, then "
+                "`planula web` serves them — or point at someone else's catalog "
+                "with `export PLANULA_CATALOG=<url>`"
             )
         if not report.ok():
             console.print("[cyan]hint:[/cyan] docs/troubleshooting.md")
@@ -283,8 +283,8 @@ def web(
     if not (cat_dir / "index.json").is_file():
         err.print(
             f"[red]no catalog at {cat_dir}[/red]\n"
-            f"[cyan]hint:[/cyan] `planula catalog init {cat_dir}` then "
-            f"`planula catalog add <packed-dir> --catalog {cat_dir}`"
+            f"[cyan]hint:[/cyan] `planula init {cat_dir}` creates one (publisher key "
+            f"+ catalog), then `planula catalog add <packed-dir>`"
         )
         raise typer.Exit(2)
     dl_root = downloads or DEFAULT_DOWNLOADS

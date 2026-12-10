@@ -40,6 +40,8 @@ changes are called out explicitly.
 
 ### Added
 
+- `planula init`: a publisher key plus a local catalog in one idempotent step.
+  `doctor`, the web UI's empty catalog and the packaging hints all point at it.
 - Documentation site (`mkdocs.yml`, `docs/`) covering install, quickstart,
   publishing, self-hosting, and the trust model.
 - Landing page and docs bundle for <https://planula.dev> (`web/`,

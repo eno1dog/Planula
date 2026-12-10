@@ -159,12 +159,13 @@ planula 0.1.0 — install check
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
 │ Python                    │ ✓ ok      │ 3.13.7                            │
 │ libtorrent                │ ✓ ok      │ 2.1.3, v2 support                 │
-│ publisher key             │ ⚠ warn    │ none yet — `planula keygen`       │
+│ publisher key             │ ⚠ warn    │ none yet — `planula init`         │
 └───────────────────────────┴───────────┴───────────────────────────────────┘
 11 ok, 4 warnings, 0 failures
 ```
 
 Warnings are fine — a fresh install has no key, no catalog and no daemon yet.
+`planula init` creates the first two.
 
 <details>
 <summary><b>Docker details</b></summary>

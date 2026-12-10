@@ -151,6 +151,7 @@
   .empty h3 { margin: 0 0 6px; color: var(--ink); font-size: 15px; }
   .empty p { margin: 0 0 16px; font-size: 13px; }
   .empty .glyph { font-size: 28px; color: var(--coral); display: block; margin-bottom: 12px; }
+  .empty .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 
   /* ---------- transfers ---------- */
   .t { display: grid; grid-template-columns: minmax(0, 1fr) 200px 190px auto; gap: 16px;
@@ -273,6 +274,8 @@
     font-size: 12.5px; font-weight: 650; color: var(--ink); }
   .btn:hover { border-color: var(--teal); color: var(--teal); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
+  /* .btn's display beats the UA [hidden] rule, so hiding one needs saying. */
+  .btn[hidden] { display: none; }
   .btn.sm { padding: 4px 9px; font-size: 11.5px; }
   .btn.primary { background: var(--coral); border-color: var(--coral); color: #2a0b06; }
   .btn.primary:hover { filter: brightness(1.08); color: #2a0b06; }
@@ -410,7 +413,10 @@
         <span class="glyph" aria-hidden="true">◈</span>
         <h3 id="emptyTitle">The reef is empty</h3>
         <p id="emptyText">Publish the first model, or point planula at another catalog.</p>
-        <button class="btn" id="emptyAction" hidden>Clear filter</button>
+        <div class="actions">
+          <button class="btn" id="emptyPublish">Publish a model</button>
+          <button class="btn quiet" id="emptyAction" hidden>Clear filter</button>
+        </div>
       </div>
     </section>
 
@@ -725,6 +731,7 @@ function renderCatalog() {
       ? `Nothing matches “${$("#search").value.trim()}”.`
       : "Publish the first model, or point planula at another catalog.";
     $("#emptyAction").hidden = !filtering;
+    $("#emptyPublish").hidden = filtering;
   }
   for (const m of models) grid.appendChild(modelRow(m));
 }
@@ -798,6 +805,7 @@ $("#search").oninput = renderCatalog;
 $("#sort").onchange = renderCatalog;
 $("#refresh").onclick = () => loadCatalog();
 $("#emptyAction").onclick = () => { $("#search").value = ""; renderCatalog(); $("#search").focus(); };
+$("#emptyPublish").onclick = () => document.querySelector('[data-tab="publish"]').click();
 $("#dlBrowse").onclick = () => document.querySelector('[data-tab="catalog"]').click();
 
 // ---------- drawer ----------

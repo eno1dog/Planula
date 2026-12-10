@@ -12,19 +12,19 @@ head -c 20M /dev/urandom > my-model/weights.gguf
 printf 'Apache-2.0\n' > my-model/LICENSE
 ```
 
-## 1. Make a publisher identity
+## 1. Publisher identity and catalog
 
 ```bash
-planula keygen
+planula init
 ```
 
-This writes an Ed25519 key to `~/.planula/keys/publisher.json` (mode `600`) and
-prints a fingerprint like `ed25519:sha256:1a2b3c4d5e6f7a8b`. That fingerprint is
-what other people will compare when they pin you. `planula pack` generates a key
-automatically if you forget this step.
+This writes an Ed25519 key to `~/.planula/keys/publisher.json` (mode `600`),
+prints a fingerprint like `ed25519:sha256:1a2b3c4d5e6f7a8b`, and creates an empty
+catalog at `~/.planula/catalog`. That fingerprint is what other people will
+compare when they pin you. Running it again is safe: an existing key or catalog
+is left alone. `planula pack` generates a key automatically if you skip this.
 
-`planula init` does this and creates a catalog under `~/.planula/catalog` in one
-idempotent command. The steps below stay explicit so each file is visible.
+Only want the key? `planula keygen` does exactly that.
 
 ## 2. Pack the model
 
