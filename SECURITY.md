@@ -24,7 +24,7 @@ last two minor lines.
 Use either channel:
 
 1. **GitHub private vulnerability reporting** (preferred) —
-   <https://github.com/planula-ai/planula/security/advisories/new>
+   <https://github.com/eno1dog/Planula/security/advisories/new>
 2. **Email** — `security@planula.dev`. Encrypt with the maintainer key
    fingerprint published at <https://planula.dev/.well-known/security.txt> if
    the report contains exploit details you would rather not send in cleartext.

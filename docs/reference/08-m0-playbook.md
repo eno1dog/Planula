@@ -64,7 +64,7 @@ Ed25519 via PyNaCl; write `~/.qmodel/keys/{publisher.pub,publisher.key}` (base64
 
 ## Step 6 — Record results in this repo
 
-`M0-NOTES.md`: libtorrent version + auto piece size chosen, transfer rates (peer vs webseed), what broke. Anything that contradicts the reference docs gets a correction note.
+[M0 results](09-m0-results.md): libtorrent version + auto piece size chosen, transfer rates (peer vs webseed), what broke. Anything that contradicts the reference docs gets a correction note.
 
 ## Known traps (from research)
 

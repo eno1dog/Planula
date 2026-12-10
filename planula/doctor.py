@@ -14,6 +14,7 @@ import platform
 import shutil
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 from . import __version__
@@ -158,9 +159,10 @@ def _check_home() -> Check:
     home = DEFAULT_DIR
     try:
         home.mkdir(parents=True, exist_ok=True)
-        probe = home / ".doctor-probe"
-        probe.write_text("ok")
-        probe.unlink()
+        # A shared probe name made two concurrent `planula doctor` runs report a
+        # false failure when one unlinked the other's file.
+        with tempfile.NamedTemporaryFile(dir=home, prefix=".doctor-probe-"):
+            pass
     except OSError as e:
         return Check(
             "home",
@@ -198,9 +200,8 @@ def _check_hf_cache() -> Check:
     base = Path(hf_home) / "hub" if hf_home else Path.home() / ".cache" / "huggingface" / "hub"
     try:
         base.mkdir(parents=True, exist_ok=True)
-        probe = base / ".doctor-probe"
-        probe.write_text("ok")
-        probe.unlink()
+        with tempfile.NamedTemporaryFile(dir=base, prefix=".doctor-probe-"):
+            pass
     except OSError as e:
         return Check(
             "hf-cache",

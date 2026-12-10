@@ -45,7 +45,8 @@
   button { font: inherit; color: inherit; }
 
   /* ---------- shell ---------- */
-  .shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
+  .shell { display: grid; grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-rows: auto 1fr; align-content: start; min-height: 100vh; }
 
   .rail {
     display: flex; flex-direction: column; gap: 22px; padding: 20px 16px 18px;
@@ -300,10 +301,13 @@
   }
   .pop h3 { margin: 0; font-size: 13px; }
   .pop p { margin: 0; color: var(--dim); font-size: 11.5px; }
+  .pop p.err { color: var(--red); }
+  .pop p.err:empty { display: none; }
   .pop input { width: 100%; background: var(--panel); border: 1px solid var(--line); color: var(--ink);
     border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 12.5px; }
   .pop .row { display: flex; gap: 8px; }
 
+  .drawer.open ~ #toasts { top: 18px; bottom: auto; }
   #toasts { position: fixed; right: 18px; bottom: 18px; z-index: 90; display: flex;
     flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 36px)); }
   .toast { background: var(--raise); border: 1px solid var(--line); border-left: 2px solid var(--teal);
@@ -346,6 +350,14 @@
     .drow { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     .pop { left: 12px; right: 12px; bottom: 12px; width: auto; }
     #toasts { right: 12px; left: 12px; width: auto; bottom: 12px; }
+    .drawer.open ~ #toasts { top: 12px; bottom: auto; }
+    .rail { flex-wrap: wrap; row-gap: 6px; }
+  }
+  @media (max-width: 520px) {
+    /* The chip's two labels are what pushed the rail past 390px. The dot and
+       its aria-label still state the lock state. */
+    .nodechip #nodeLabel, .nodechip #nodeState { display: none; }
+    .nodechip { width: auto; padding: 8px 10px; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
@@ -376,7 +388,8 @@
     <div class="grow"></div>
 
     <div class="foot">
-      <button class="nodechip open" id="nodeBtn" aria-expanded="false" aria-controls="nodePop">
+      <button class="nodechip open" id="nodeBtn" aria-expanded="false" aria-controls="nodePop"
+              aria-label="This node: open">
         <span id="nodeDot" aria-hidden="true">◌</span>
         <b id="nodeLabel">this node</b>
         <span class="state" id="nodeState">open</span>
@@ -398,7 +411,8 @@
       <div class="authbar" id="authBar" hidden>
         <span><b>This node is locked.</b> Writes need the token printed at startup, or the
           one in <code>$PLANULA_HOME/web.token</code>.</span>
-        <button class="btn sm" id="authBarBtn">Unlock</button>
+        <button class="btn sm" id="authBarBtn" aria-expanded="false" aria-controls="nodePop"
+                aria-label="Unlock writes">Unlock</button>
       </div>
       <div class="bar">
         <div class="search">
@@ -448,7 +462,7 @@
         <form class="panel" id="publishForm" novalidate>
           <div class="field">
             <label for="pContent">Content directory or file <span class="req">*</span></label>
-            <input id="pContent" placeholder="/models/qwen3-1.7b-gguf" autocomplete="off" spellcheck="false">
+            <input id="pContent" placeholder="~/models/my-model" autocomplete="off" spellcheck="false">
             <span class="hint">A local path on this machine. Files stay put — the torrent points at them.</span>
             <span class="err" id="eContent"></span>
           </div>
@@ -465,10 +479,11 @@
             </div>
           </div>
           <div class="field">
-            <label for="pWebseeds">Webseed URL(s) <span class="req">*</span></label>
+            <label for="pWebseeds">Where a plain web server can find these files <span class="req">*</span></label>
             <input id="pWebseeds" placeholder="https://cdn.example.com/models/" autocomplete="off">
-            <span class="hint">The availability floor. Any range-capable static host, or
-              <code>planula webseed DIR</code>. Comma-separate several.</span>
+            <span class="hint">A webseed is a static file host holding these exact files, so a
+              download works before any peer joins. Run <code>planula webseed DIR</code> on this
+              machine and use its URL, or point at your own bucket. Comma-separate several.</span>
             <span class="err" id="eWebseeds"></span>
           </div>
           <div class="field">
@@ -501,11 +516,12 @@
   <label class="sr-only" for="tokenInput">Write token</label>
   <input id="tokenInput" type="password" autocomplete="off" spellcheck="false"
          placeholder="paste the token planula printed">
+  <p class="err" id="tokenErr" role="alert"></p>
   <div class="row">
     <button class="btn sm primary" id="tokenSave">Save</button>
     <button class="btn sm quiet" id="tokenClear">Clear</button>
   </div>
-  <p>Stored in this browser only.</p>
+  <p>Stored in this browser only.<span id="tokenFile"></span></p>
 </div>
 
 <div id="toasts" role="status" aria-live="polite"></div>
@@ -587,6 +603,16 @@ async function copyText(text, label) {
 }
 
 // ---------- node / token ----------
+let TOKEN_PATH = "";
+async function checkToken(value) {
+  const res = await fetch("/api/auth", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Planula-Token": value },
+    body: "{}",
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => ({}));
+}
 function setAuth(req) {
   config.authRequired = req;
   const chip = $("#nodeBtn");
@@ -597,10 +623,15 @@ function setAuth(req) {
   $("#nodeDot").textContent = TOKEN ? "●" : req ? "○" : "◌";
   $("#nodeLabel").textContent = "this node";
   $("#nodeState").textContent = TOKEN ? "token" : req ? "locked" : "open";
-  $("#nodeHint").textContent = req
-    ? (TOKEN ? "Token saved in this browser. Writes are unlocked."
-             : "Paste the write token here. planula web prints it at startup; it also lives at $PLANULA_HOME/web.token.")
-    : "Write auth is off (--no-token). Fine for a throwaway local node; never expose it.";
+  chip.setAttribute("aria-label", req
+    ? (TOKEN ? "This node: writes unlocked" : "This node: locked")
+    : "This node: write auth off");
+  $("#nodeHint").textContent = !req
+    ? "Write auth is off (--no-token). Fine for a throwaway local node; never expose it."
+    : TOKEN
+      ? "Token accepted by this node. Writes are unlocked."
+      : "Paste the write token here. planula web prints it at startup; it also lives at $PLANULA_HOME/web.token.";
+  $("#tokenFile").textContent = TOKEN_PATH ? " This node reads " + TOKEN_PATH : "";
   $("#authBar").hidden = !locked;
   if (TOKEN) $("#tokenInput").value = TOKEN;
 }
@@ -608,19 +639,41 @@ function openNodePop(open, origin) {
   const pop = $("#nodePop");
   pop.hidden = !open;
   pop.classList.toggle("center", open && origin === "auth");
+  const expanded = String(open);
   $("#nodeBtn").setAttribute("aria-expanded", String(open && origin !== "auth"));
+  $("#authBarBtn").setAttribute("aria-expanded", origin === "auth" ? expanded : "false");
   if (open) setTimeout(() => $("#tokenInput").focus(), 0);
 }
 $("#nodeBtn").onclick = () => openNodePop($("#nodePop").hidden);
 $("#authBarBtn").onclick = () => openNodePop(true, "auth");
-$("#tokenSave").onclick = () => {
-  TOKEN = $("#tokenInput").value.trim();
-  if (TOKEN) localStorage.setItem("planulaToken", TOKEN);
-  else localStorage.removeItem("planulaToken");
-  setAuth(config.authRequired);
-  openNodePop(false);
-  toast(TOKEN ? "token saved" : "token cleared");
-  loadCatalog();
+$("#tokenSave").onclick = async () => {
+  const value = $("#tokenInput").value.trim();
+  const err = $("#tokenErr");
+  const btn = $("#tokenSave");
+  err.textContent = "";
+  btn.disabled = true;
+  try {
+    if (value && config.authRequired) {
+      const check = await checkToken(value);
+      if (!check) {
+        err.textContent = "That token was rejected. Copy it again from the file planula web printed.";
+        $("#tokenInput").focus();
+        return;
+      }
+      TOKEN_PATH = check.tokenPath || "";
+    }
+    TOKEN = value;
+    if (TOKEN) localStorage.setItem("planulaToken", TOKEN);
+    else localStorage.removeItem("planulaToken");
+    setAuth(config.authRequired);
+    openNodePop(false);
+    toast(TOKEN ? "token accepted" : "token cleared");
+    loadCatalog();
+  } catch (e) {
+    err.textContent = "Could not reach this node: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
 };
 $("#tokenClear").onclick = () => {
   TOKEN = "";
@@ -677,6 +730,20 @@ async function loadConfig() {
   try {
     config = await api("/api/config");
     setAuth(!!config.authRequired);
+    if (TOKEN && config.authRequired) {
+      const check = await checkToken(TOKEN);
+      if (!check) {
+        // A token from a previous run, or from another node. Claiming it is
+        // still valid is what let a typo look like a successful unlock.
+        TOKEN = "";
+        localStorage.removeItem("planulaToken");
+        $("#tokenInput").value = "";
+        setAuth(true);
+      } else if (check.tokenPath) {
+        TOKEN_PATH = check.tokenPath;
+        setAuth(true);
+      }
+    }
     const licenses = config.licenses && config.licenses.length
       ? config.licenses
       : ["Apache-2.0", "MIT", "BSD-3-Clause", "CC-BY-4.0", "CC0-1.0"];
@@ -714,7 +781,10 @@ function setConn(up, uptime) {
   const c = $("#conn");
   c.classList.toggle("up", !!up);
   c.classList.toggle("down", !up);
-  $("#connText").textContent = up ? `up ${uptime != null ? fmtEta(uptime) : ""}`.trim() : "offline";
+  // "up 9m" alone reads as a connection timer; this is process uptime.
+  $("#connText").textContent = up
+    ? (uptime != null ? `node up ${fmtEta(uptime)}` : "online")
+    : "offline";
 }
 
 function visibleModels() {
@@ -864,6 +934,9 @@ async function openDetail(modelId, opener) {
   drawer.appendChild(top);
 
   const body = el("div", "scroll");
+  body.tabIndex = 0;
+  body.setAttribute("role", "region");
+  body.setAttribute("aria-label", "Model details");
   if (m.description) body.appendChild(el("p", "lede", m.description));
 
   const dl = el("dl");
@@ -1100,6 +1173,18 @@ function fillRow(node, t) {
     node.state.appendChild(el("span", "pill ok", "verified"));
     if (t.checks) node.state.appendChild(el("div", "note",
       `${t.checks.pass || 0} pass · ${t.checks.warn || 0} warn · ${t.checks.fail || 0} fail`));
+    if (t.signerKeyId) {
+      // Show which key signed these bytes, and hover for the exact time this
+      // node checked them. "verified" with no signer is a mood, not a fact.
+      const short = t.signerKeyId.replace(/^ed25519:sha256:/, "").slice(0, 8);
+      const by = el("div", "note", `signed by ${t.signer || "publisher"} · ed25519:${short}…`);
+      if (t.verifiedAt) {
+        by.title = `verified by this node ${new Date(t.verifiedAt * 1000).toLocaleString()} · ${t.signerKeyId}`;
+      } else {
+        by.title = t.signerKeyId;
+      }
+      node.state.appendChild(by);
+    }
   } else if (t.verified === false) {
     node.state.appendChild(el("span", "pill bad", "check failed"));
     node.state.appendChild(el("div", "why", t.verifyError || "see planula verify"));
@@ -1107,8 +1192,12 @@ function fillRow(node, t) {
     retry.onclick = () => api("/api/verify", { method: "POST", body: JSON.stringify({ id: t.id }) })
       .then(() => toast("re-checking…")).catch((e) => toast(e.message, "error"));
     node.state.appendChild(retry);
-  } else if (done) {
+  } else if (t.verifying) {
     node.state.appendChild(el("span", "pill wait", "verifying…"));
+  } else if (done) {
+    // Seeded torrents resumed from disk were verified when they landed; there
+    // is no check running now. Amber "verifying…" here never resolved.
+    node.state.appendChild(el("span", "pill ok", t.state === "seeding" ? "seeding" : "done"));
   } else if ((t.progress || 0) >= 1) {
     // every piece is on disk but libtorrent has not declared the torrent
     // settled yet (re-check after a restart, for example). Saying "verifying…"

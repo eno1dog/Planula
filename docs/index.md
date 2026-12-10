@@ -1,3 +1,7 @@
+---
+title: Docs
+---
+
 # Planula
 
 **Open-weight AI models, distributed by swarm. Every download founds a reef.**
@@ -7,14 +11,17 @@ founds an entire reef. Planula does the same for open-weight models: download
 them over BitTorrent v2 swarms, verify them against signed publisher manifests,
 land them in the tools you already use, and keep seeding so the swarm grows.
 
+`planula` is not on PyPI yet, so install from the repository:
+
 ```bash
-uv tool install planula
+uv tool install git+https://github.com/eno1dog/Planula
 planula doctor
-planula init          # publisher key + local catalog, idempotent
-planula web           # UI on http://127.0.0.1:8080
+planula init        # publisher key + local catalog, idempotent
+planula web         # UI on http://127.0.0.1:8080
 ```
 
-`planula` is not on PyPI yet. Until it is, [install from source](install.md#from-source).
+Once 0.1.0 is published the first line becomes `uv tool install planula`. The
+[install guide](install.md) covers pip, Docker, and working from a checkout.
 
 ## The problem it solves
 

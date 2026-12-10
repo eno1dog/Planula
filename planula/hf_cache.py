@@ -233,9 +233,22 @@ def install_to_hf_cache(
         if link.is_symlink():
             link.unlink()
         elif link.exists():
-            # a real file here is not ours to delete
+            # A previous install on a machine without symlink permission copied
+            # the blob here instead of linking it. Accept that only when it is
+            # still the same bytes; anything else is not ours to replace.
+            if link.is_file() and _sha256_file(link) == sha:
+                continue
             raise FileExistsError(f"refusing to replace a non-symlink: {link}")
-        link.symlink_to(os.path.relpath(blob, link.parent))
+        try:
+            link.symlink_to(os.path.relpath(blob, link.parent))
+        except OSError:
+            # Windows without developer mode or SeCreateSymbolicLink cannot make
+            # symlinks. huggingface_hub falls back to a copy for the same reason;
+            # do it via the blob so the snapshot never sees a partial file.
+            try:
+                os.link(blob, link)
+            except OSError:
+                shutil.copyfile(blob, link)
     refs = cache_root / "refs"
     refs.mkdir(exist_ok=True)
     fsutil.atomic_write_text(refs / "main", revision)

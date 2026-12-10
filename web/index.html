@@ -114,10 +114,10 @@
   .install {
     margin-top: 30px; display: flex; align-items: stretch; gap: 0;
     background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
-    overflow: hidden; max-width: 430px;
+    overflow: hidden; max-width: 620px;
   }
   .install .sigil { display: grid; place-items: center; width: 40px; color: var(--teal-dim); border-right: 1px solid var(--line-soft); font: 500 13px/1 var(--mono); }
-  .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13.5px; color: #cfe6f2; white-space: nowrap; overflow: auto; }
+  .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13px; color: #cfe6f2; white-space: pre-wrap; }
   .install code .p { color: var(--mute); }
   .copy {
     border: 0; border-left: 1px solid var(--line-soft); background: transparent;
@@ -190,9 +190,10 @@
   .term .p { color: var(--teal-dim); user-select: none; }
   .term .c { color: var(--mute); }
   /* A phone cannot scroll a clipped command into view without guessing that it
-     can; wrap instead. */
+     can; wrap instead, and prefer the break points already in the markup. */
   @media (max-width: 560px) {
     .term { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .install code { font-size: 12.5px; }
   }
 
   /* --- checks ---------------------------------------------------------- */
@@ -259,7 +260,7 @@
     .cards { gap: 12px; }
     .shots { grid-template-columns: 1fr; }
     .cta { padding: 30px 24px; }
-    .window { order: -1; }
+    /* The screenshot is unreadable at phone width; the headline goes first. */
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
@@ -289,7 +290,7 @@
       <a href="/docs/" class="keep">Docs</a>
       <a href="https://github.com/eno1dog/Planula" rel="noopener">GitHub</a>
     </nav>
-    <a class="nav-cta" href="#start">Install</a>
+    <a class="nav-cta" href="/docs/install/">Install</a>
   </div>
 </header>
 
@@ -307,12 +308,13 @@
 
         <div class="install">
           <span class="sigil" aria-hidden="true">$</span>
-          <code id="install-cmd"><span class="p">uv tool install</span> planula</code>
+          <code id="install-cmd"><span class="p">uv tool install</span> git+https://github.com/<wbr>eno1dog/Planula</code>
           <button class="copy" type="button" data-copy="#install-cmd">copy</button>
         </div>
         <p class="under-install">
-          Not on PyPI yet. The <a href="/docs/install/#from-source">source install</a>
-          works now; this command starts working at the first release.
+          No clone, no venv: <code>uv</code> puts <code>planula</code> on your PATH.
+          Once 0.1.0 is on PyPI the command is just <code>uv tool install planula</code>.
+          The <a href="/docs/install/">install guide</a> covers pip, Docker and checkouts.
         </p>
 
         <div class="hero-actions">
@@ -398,7 +400,9 @@
       </div>
       <div class="step">
         <h3>Fetch and verify</h3>
-        <p>Anyone can now fetch by id. Signatures, paths and formats are checked before bytes land.</p>
+        <p>Anyone can now fetch by id. The signature and every file hash are checked before
+        a download is installed; path safety, exec-risk and format structure follow on the
+        bytes that just landed.</p>
         <pre class="term"><span class="p">$</span> planula get acme/my-model \
     --catalog https://your-host/catalog/
 <span class="c"># ✓ signed · ✓ verified · seeding</span></pre>
@@ -413,8 +417,9 @@
         <h2 id="checks-title">Twelve checks.<br>Eleven can fail a download.</h2>
         <p class="sub">
           The twelfth, <code>chat-template</code>, only warns. A check that cannot run is
-          <code>skip</code>, never a silent pass. Format checks follow the file's real
-          extension, not the label an attacker wrote next to it.
+          <code>skip</code>, never a silent pass, and every failure stops the install.
+          Format checks follow the file's real extension, not the label an attacker wrote
+          next to it.
         </p>
         <div class="note">
           <strong>What a signature does not prove.</strong> It proves who published these

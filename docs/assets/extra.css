@@ -1,0 +1,40 @@
+/* The docs are part of planula.dev, not a separate product. These tokens mirror
+   the landing page; everything else stays Material defaults so search, code
+   blocks and tables keep working. */
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #071320;
+  --md-default-bg-color--light: #0b1c2b;
+  --md-default-fg-color: #e4eef6;
+  --md-default-fg-color--light: #a9c2d4;
+  --md-default-fg-color--lighter: #7d9ab0;
+  --md-default-fg-color--lightest: #24455c;
+  --md-code-bg-color: #05121b;
+  --md-code-fg-color: #b9d3e2;
+  --md-typeset-color: #e4eef6;
+  --md-typeset-a-color: #3ecfc0;
+  --md-footer-bg-color: #05121b;
+  --md-footer-bg-color--dark: #04101a;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0b1c2b;
+  --md-primary-fg-color--light: #12293c;
+  --md-primary-fg-color--dark: #06111b;
+  --md-accent-fg-color: #c2410c;
+  --md-typeset-a-color: #0f766e;
+}
+
+[data-md-color-scheme="slate"] .md-header,
+[data-md-color-scheme="slate"] .md-tabs {
+  background-color: #06111b;
+  border-bottom: 1px solid #10293a;
+}
+
+.md-typeset table:not([class]) th {
+  background-color: rgba(62, 207, 192, .07);
+}
+
+.md-typeset code {
+  border-radius: 5px;
+}

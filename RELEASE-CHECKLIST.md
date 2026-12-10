@@ -5,6 +5,10 @@ each step is independently verifiable, and the irreversible step (PyPI) is last.
 
 Nothing here is automated on a schedule: releases are deliberate.
 
+Version examples below use `0.2.0` as "the version you are cutting". The
+repository is at `0.1.0` until the first upload; substitute your version
+everywhere.
+
 ---
 
 ## 0. One-time setup (do this before the first release)
@@ -19,7 +23,7 @@ These are account and repository settings, not files. They only need doing once.
 | TestPyPI | project `planula` | Separate account, separate publisher record. |
 | GitHub | `eno1dog/Planula` | Change every URL in the repo if you use a different owner. |
 | GHCR | `ghcr.io/eno1dog/planula` | Created automatically on first push. |
-| Domain | `planula.dev`, `planula.org` | Point `docs` at GitHub Pages; `planula.dev` is referenced in the README, SECURITY.md, and CITATION.cff. |
+| Domain | `planula.dev`, `planula.org` | `planula.dev` is served by Cloudflare Pages, not GitHub Pages (`scripts/deploy_site.sh`); it is referenced in the README, SECURITY.md, and CITATION.cff. |
 | Email | `security@`, `conduct@` | Must actually deliver before SECURITY.md and CODE_OF_CONDUCT.md go public. A dead address is worse than none. |
 
 ### 0.2 PyPI trusted publishers

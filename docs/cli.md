@@ -63,9 +63,12 @@ planula pack CONTENT --name ORG/NAME --license SPDX [options]
 | `--description` | `""` | Free text shown in the catalog and web UI. |
 | `--v2-only` | off | Pure v2 torrent. Smaller swarm: older clients cannot join. |
 | `--allow-restricted` | off | Permit a restricted license, if `LICENSE` and `NOTICE` are in the payload. |
+| `--allow-check-failures` | off | Exit 0 even when `verification.json` has a failing check. Debugging only. |
 
 Generates a publisher key on first use if none exists. Output includes the v1
-and v2 infohashes and a magnet URI.
+and v2 infohashes and a magnet URI. The pack-time check report is printed: a
+failing check exits `1` and the pack is left on disk, because a pack that fails
+its own suite must not be published.
 
 ## `seed`
 
@@ -81,8 +84,11 @@ the model directory itself. For a pack of `./my-model`, the torrent name is
 |---|---|---|
 | `--save-path` | `.` | Directory containing the payload. |
 | `--bind` | `0.0.0.0` | Listen interface. Use `127.0.0.1` for a local test. |
-| `--port` | `6881` | Peer listen port. |
+| `--port` | `6881` | Peer listen port. If it is busy libtorrent moves to the next free port; the startup line prints the port actually bound. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
+
+`seed` exits `2` when `--save-path` does not contain the torrent's top-level
+directory, instead of appearing to seed an empty swarm.
 
 ## `get`
 
@@ -105,6 +111,7 @@ planula get SOURCE [options]
 | `--runner` | `hf` | Landing zone(s): `hf`, `ollama`, `hf,ollama`, `none`. |
 | `--accept-new-key` | off | Accept a **changed** key (rotation). First contact pins automatically; a key that replaces a pinned one is a hard failure without this. |
 | `--allow-pickle` | off | Permit exec-risk files (pickle family). Refused by default; the risk is recomputed from each file's extension, not read from the manifest's own flag. |
+| `--no-dht` | off | Do not join the DHT. Use only `--peer`, the torrent's trackers and webseeds. Ignored when a daemon runs the transfer. |
 | `--timeout` | `1800` | Seconds before giving up. |
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. |
 | `--no-daemon` | off | Run inline even when a daemon is reachable. |
@@ -112,8 +119,16 @@ planula get SOURCE [options]
 | `--min-endorsements` | `0` | Require N valid community endorsements before installing. |
 | `--allow-private-webseeds` | off | Permit loopback/private webseeds. Testing only. |
 
-Verification happens after the transfer: signature, then every file hash. A
-mismatch exits `1` and the bytes are not installed. With a daemon running, the
+`get` joins the DHT and announces to the torrent's trackers by default, which is
+how a download with no direct peer finds a swarm. Pass `--no-dht` for a transfer
+confined to explicit peers or a mirror. Nothing about the model or your library
+is published; the announce is the torrent's infohash.
+
+Verification happens after the transfer: the signature, then every file hash,
+then the rest of the check suite on the bytes on disk (paths, exec-risk,
+formats, sizes, torrent binding). A failure exits `1` and the bytes are not
+installed. The webseed floor is not probed here — `planula verify` does that
+without holding a finished download hostage. With a daemon running, the
 transfer is delegated and continues after the command exits.
 
 ## `init`
@@ -153,6 +168,7 @@ missing target. A check that cannot run is reported as `skip`, never as a pass.
 
 ```bash
 planula endorse ORG/MODEL --catalog DIR [--content DIR] [--org NAME] [--note TEXT]
+               [--no-webseed-check]
 ```
 
 Runs the checks, signs `{modelId, revision, checksDigest}` with your key, and
@@ -163,14 +179,33 @@ is the key ID computed from the public key, so omitting `publisher.keyId` does
 not hide it. To contribute an endorsement to a shared catalog, open a PR with
 the new file.
 
+| Option | Default | Meaning |
+|---|---|---|
+| `--content` | the matching download, if present | Content directory for the deep checks. |
+| `--org` | `community` | Name recorded on the endorsement. |
+| `--note` | empty | Free text, e.g. `ran on M3 Max, outputs sane`. |
+| `--no-webseed-check` | off | Skip the HTTP Range probe. |
+| `--allow-private-webseeds` | off | Let the probe reach loopback/private webseeds. Testing only. |
+
 ## `daemon`, `status`, `stop`
 
 ```bash
 planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
+               [--downloads DIR] [--allow-private-webseeds]
                [--token TOKEN | --no-token]
 planula status [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
 ```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--bind` | `127.0.0.1` | Control API interface. |
+| `--port` | `7337` | Control API port. |
+| `--listen` | `0.0.0.0:6881` | Peer interface and port. |
+| `--downloads` | `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
+| `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
+| `--no-dht` | off | Do not join the DHT. Trackers and direct peers still work. |
+| `--token` / `--no-token` | file token | See below. |
 
 The control API binds to loopback by default. `--listen` is the peer interface
 and port. `stop` pauses and saves resume data; `--remove` drops it from the
@@ -191,6 +226,12 @@ planula web [--catalog DIR] [--port 8080] [--bind 127.0.0.1]
 
 Serves the UI, the embedded daemon, and `/catalog/` from the same process.
 
+The peer session starts with the process, so opening the UI joins the public DHT
+and the torrents' trackers even before you download anything. That is how a
+download with no direct peer finds a swarm; it is also outbound traffic from the
+machine. `--no-dht` keeps discovery to trackers and explicit `--peer` addresses.
+Nothing about your library is published: the announce is the torrent's infohash.
+
 | Option | Default | Meaning |
 |---|---|---|
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog to serve. Must contain `index.json`. |
@@ -201,6 +242,7 @@ Serves the UI, the embedded daemon, and `/catalog/` from the same process.
 | `--no-token` | off | Disable write authentication. Prints a warning; loopback development only. Mutually exclusive with `--token`. |
 | `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
 | `--allow-private-webseeds` | off | Testing only. |
+| `--no-dht` | off | Do not join the DHT. |
 
 Anyone can then use your node as their catalog:
 

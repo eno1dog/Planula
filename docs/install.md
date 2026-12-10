@@ -17,8 +17,19 @@ supported, and the packager will not pretend otherwise.
 
 ## From source
 
-`0.1.0` is not on PyPI yet, so this is the channel that cannot fail. It also
-gives you the docs site and the tests.
+`0.1.0` is not on PyPI yet, so this is the channel that cannot fail. Install
+straight from the repository with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install git+https://github.com/eno1dog/Planula
+planula doctor
+```
+
+`uv` builds the package in an isolated environment and puts `planula` on your
+PATH, so there is no clone and no virtualenv to activate. Upgrade with
+`uv tool install --force git+https://github.com/eno1dog/Planula`.
+
+To work on the code instead (tests, docs site), take a checkout:
 
 ```bash
 git clone https://github.com/eno1dog/Planula

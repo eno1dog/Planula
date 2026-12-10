@@ -1,4 +1,4 @@
-# M0 Notes — Proof of Life
+# M0 results — proof of life
 
 **Date:** 2026-11-14 · **Planula 0.1.0** · libtorrent 2.1.1.0 (PyPI wheel) · Python 3.13
 

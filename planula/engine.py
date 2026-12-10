@@ -148,6 +148,24 @@ def make_session(
     return ses
 
 
+def listening_port(ses: lt.session, wait: float = 3.0) -> int:
+    """The port libtorrent actually bound, or 0.
+
+    With a fixed port libtorrent does not fail when it is taken: it silently
+    tries the next one. `planula seed --port 6881` therefore printed "seeding
+    on 6881" while listening on 6882, and a `get --peer host:6881` never
+    connected. Callers must report this number, not the requested one.
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        port = ses.listen_port()
+        if port:
+            return int(port)
+        if time.monotonic() > deadline:
+            return 0
+        time.sleep(0.1)
+
+
 def add_direct_peer(handle, host: str, port: int) -> None:
     """Best-effort direct peer injection (probed on libtorrent 2.1.1:
     connect_peer((host, port)) is the working binding)."""

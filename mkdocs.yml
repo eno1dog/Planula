@@ -29,26 +29,28 @@ theme:
     - content.code.copy
     - content.code.annotate
     - content.action.edit
+  # Dark first, matching planula.dev; the toggle still gets a light theme.
   palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: teal
-      accent: deep orange
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      primary: teal
-      accent: deep orange
+    - scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-sunny
         name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
   icon:
     repo: fontawesome/brands/github
 
+extra_css:
+  - assets/extra.css
+
 nav:
-  - Home: index.md
+  - Docs: index.md
   - Getting started:
       - Install: install.md
       - Quickstart: quickstart.md
@@ -74,8 +76,7 @@ nav:
       - Legal and licensing: reference/06-legal-and-licensing.md
       - Seeding economics: reference/07-seeding-economics.md
       - M0 playbook: reference/08-m0-playbook.md
-      - Build plan: reference/BUILD_PLAN.md
-      - Naming: reference/NAMES.md
+      - M0 results: reference/09-m0-results.md
 
 markdown_extensions:
   - admonition
@@ -104,6 +105,9 @@ plugins:
 strict: true
 
 extra:
+  # Material uses this for the header logo, so the logo leaves the docs for the
+  # landing page instead of reloading the docs home.
+  homepage: /
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/eno1dog/Planula

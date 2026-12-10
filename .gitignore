@@ -21,6 +21,9 @@ downloads/
 models/
 *.planula/
 
+# Working notes, never published
+internal/
+
 # Site build output
 site/
 dist-site/

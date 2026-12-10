@@ -25,6 +25,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -79,6 +80,7 @@ class WebUI:
         token: str | None = None,
         no_token: bool = False,
         listen: str = "0.0.0.0:0",
+        dht: bool = True,
     ):
         self.catalog_dir = Path(catalog_dir).expanduser()
         if not (self.catalog_dir / cat.INDEX_NAME).is_file():
@@ -98,6 +100,7 @@ class WebUI:
             listen=listen,
             allow_private_webseeds=allow_private_webseeds,
             download_root=self.download_root,
+            dht=dht,
         )
         self.downloads: dict[str, dict[str, Any]] = {}  # tid -> record
         self.jobs: dict[str, dict[str, Any]] = {}  # publish jobs
@@ -119,8 +122,12 @@ class WebUI:
                 "modelId": r["modelId"],
                 "dest": r["dest"],
                 "verified": r["verified"],
+                "verifying": bool(r.get("_vt")) and r["verified"] is None,
                 "verifyError": r["verifyError"],
                 "checks": r.get("checks"),
+                "signer": r.get("signer"),
+                "signerKeyId": r.get("signerKeyId"),
+                "verifiedAt": r.get("verifiedAt"),
                 "runnerNote": r.get("runnerNote"),
             }
             for tid, r in list(self.downloads.items())
@@ -425,6 +432,10 @@ class WebUI:
                 return
             rec["verified"] = True
             rec["signer"] = res.get("publisher")
+            rec["signerKeyId"] = res.get("keyId")
+            # Provenance is only useful with a time: "verified" otherwise says
+            # nothing about which bytes, or when.
+            rec["verifiedAt"] = time.time()
         except Exception as e:  # noqa: BLE001
             rec["verified"] = False
             rec["verifyError"] = str(e)
@@ -684,6 +695,13 @@ class WebUI:
                     self._json(200, st)
                 elif path == "/api/version":
                     self._json(200, {"ok": True, "version": __version__})
+                elif path == CATALOG_MOUNT.rstrip("/"):
+                    # A person will paste this into a browser; send them to the
+                    # index the CLI fetches rather than a bare 404.
+                    self.send_response(301)
+                    self.send_header("Location", CATALOG_MOUNT)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
                 elif path.startswith(CATALOG_MOUNT):
                     self._serve_catalog_file(path)
                 else:
@@ -695,6 +713,25 @@ class WebUI:
                 # download root) are both behind that single gate.
                 path = urllib.parse.urlparse(self.path).path
                 body = self._body()
+                if path == "/api/auth":
+                    # No side effect: reaching this line means the header was
+                    # accepted. The UI uses it to reject a typo at paste time
+                    # instead of claiming "unlocked" and failing on the first
+                    # write. The token file path is only revealed to a caller
+                    # that already authenticated.
+                    tok_path = tokens.path(tokens.WEB_TOKEN)
+                    self._json(
+                        200,
+                        {
+                            "ok": True,
+                            "tokenPath": (
+                                str(tok_path)
+                                if webui.token_from_file and tok_path.is_file()
+                                else None
+                            ),
+                        },
+                    )
+                    return
                 if path == "/api/get":
                     self._json(200, {"ok": True, **webui._start_get(body)})
                 elif path == "/api/publish":
@@ -758,6 +795,8 @@ class WebUI:
 
             def _serve_catalog_file(self, path: str):
                 rel = urllib.parse.unquote(path[len(CATALOG_MOUNT) :])
+                if rel == "" or rel.endswith("/"):
+                    rel += "index.json"
                 try:
                     target = fsutil.safe_join(webui.catalog_dir, rel)
                 except ValueError:
@@ -854,13 +893,32 @@ class WebUI:
         if resumed:
             print(f"  resumed:     {resumed} torrent(s) from disk", flush=True)
         print("  ctrl-c to stop", flush=True)
+
+        def _on_sigterm(*_args: object) -> None:
+            # Raise here rather than calling server.shutdown(): shutdown() blocks
+            # until serve_forever() returns, and this handler runs on that same
+            # thread. KeyboardInterrupt gives the finally block below its chance.
+            raise KeyboardInterrupt
+
+        previous = None
+        try:
+            previous = signal.signal(signal.SIGTERM, _on_sigterm)
+        except (AttributeError, OSError, ValueError):
+            previous = None
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
+            if previous is not None:
+                try:
+                    signal.signal(signal.SIGTERM, previous)
+                except (OSError, ValueError):
+                    pass
             self.stopping.set()
+            pump_thread.join(timeout=3.0)  # stop competing for the session
             self.daemon.request_shutdown()
+            self.daemon.drain_resume(timeout=10.0)
             server.server_close()
 
 

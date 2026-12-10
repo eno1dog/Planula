@@ -8,9 +8,21 @@ synthetic one for a dry run:
 
 ```bash
 mkdir -p my-model
-head -c 20M /dev/urandom > my-model/weights.gguf
-printf 'Apache-2.0\n' > my-model/LICENSE
+python3 - <<'EOF'
+import json, pathlib
+
+d = pathlib.Path("my-model")
+# A minimal, valid GGUF container: magic, version 3, no tensors, no metadata.
+# Real weights are not needed to exercise pack, seed, download and verify.
+header = b"GGUF" + (3).to_bytes(4, "little") + (0).to_bytes(8, "little") + (0).to_bytes(8, "little")
+(d / "weights.gguf").write_bytes(header + b"\0" * (4 * 1024 * 1024 - len(header)))
+(d / "config.json").write_text(json.dumps({"model_type": "demo"}) + "\n")
+(d / "LICENSE").write_text("Apache-2.0\n")
+EOF
 ```
+
+`python3` is already required by Planula, and this avoids `head -c 20M`, which
+BSD `head` (macOS) does not accept.
 
 ## 1. Publisher identity and catalog
 
@@ -70,12 +82,13 @@ planula get acme__mymodel.planula/my-model.torrent \
   --runner none
 ```
 
-`get` finds `manifest.json` next to the `.torrent`, verifies the signature, then
-verifies every file hash after the transfer. `--runner none` skips the landing
-step for this dry run; the default is `hf`.
+`get` finds `manifest.json` next to the `.torrent`, verifies the signature and
+every file hash after the transfer, then runs the rest of the check suite on the
+bytes it just wrote. `--runner none` skips the landing step for this dry run; the
+default is `hf`.
 
 You should see the progress bar, then `✓ Signed by acme (...)`, then
-`✓ All 2 files verified`. Compare the result:
+`✓ All 3 files verified` and the check count. Compare the result:
 
 ```bash
 cmp my-model/weights.gguf downloads/my-model/weights.gguf && echo "byte-identical"
@@ -104,12 +117,15 @@ it speaks GGUF — so those land in the HF cache for transformers.
 ## 6. Verify without downloading
 
 ```bash
-planula verify ./downloads/my-model --manifest acme__mymodel.planula/manifest.json
+planula verify ./downloads --manifest acme__mymodel.planula/manifest.json
 ```
 
+The content root is `./downloads`, not `./downloads/my-model`: files land as
+`<dest>/<torrent-name>/…`, and the manifest's paths are relative to `<dest>`.
+
 This runs the full suite: signature, license, payload paths, exec-risk files,
-format headers, file sizes. Checks that cannot run are reported as `skip`, never
-as a silent pass.
+format headers, file sizes, torrent binding and the webseed floor. Checks that
+cannot run are reported as `skip`, never as a silent pass.
 
 ## 7. Keep it alive
 

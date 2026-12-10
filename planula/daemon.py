@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import signal
 import sys
 import threading
 import time
@@ -130,9 +131,10 @@ class Daemon:
         resume_base: Path | None = None,
         download_root: Path | None = None,
         no_token: bool = False,
+        dht: bool = True,
     ):
         self.ses = engine.make_session(
-            listen=listen, dht=True, allow_private_webseeds=allow_private_webseeds
+            listen=listen, dht=dht, allow_private_webseeds=allow_private_webseeds
         )
         self.torrents: dict[str, dict[str, Any]] = {}  # id -> {handle, settled}
         self.lock = threading.Lock()
@@ -307,6 +309,17 @@ class Daemon:
         self._drain = True
         self._drain_deadline = time.monotonic() + 10.0
         return {"ok": True}
+
+    def drain_resume(self, timeout: float = 10.0) -> None:
+        """Pump until every requested fastresume has been written.
+
+        The web UI stops its pump thread before calling this; the daemon loop
+        already drains itself. A caller that skips this after SIGTERM loses the
+        resume data that `stop_grace_period: 45s` in the shipped units promises.
+        """
+        deadline = time.monotonic() + timeout
+        while self._resume_requested and time.monotonic() < deadline:
+            self.pump_once()
 
     # -- main loop
 
@@ -539,6 +552,18 @@ class Daemon:
             print("  control auth: off (no token file on this loopback bind)", flush=True)
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
+
+        def _on_sigterm(*_args: object) -> None:
+            # systemd and Docker stop with SIGTERM, then wait TimeoutStopSec /
+            # stop_grace_period for fastresume. Without this handler the default
+            # disposition kills the process before a single alert is pumped.
+            self.request_shutdown()
+
+        previous = None
+        try:
+            previous = signal.signal(signal.SIGTERM, _on_sigterm)
+        except (AttributeError, OSError, ValueError):
+            previous = None  # not the main thread, or no SIGTERM on this platform
         try:
             while not self.stopping.is_set():
                 self.pump_once()
@@ -548,6 +573,11 @@ class Daemon:
                     elif time.monotonic() > (self._drain_deadline or 0):
                         self.stopping.set()  # don't hang shutdown
         finally:
+            if previous is not None:
+                try:
+                    signal.signal(signal.SIGTERM, previous)
+                except (OSError, ValueError):
+                    pass
             server.shutdown()
 
 

@@ -1,12 +1,12 @@
 # Planula
 
-<a href="https://github.com/eno1dog/Planula/actions/workflows/ci.yml"><img src="docs/assets/badges/ci.svg" alt="CI: GitHub Actions"></a>
-<a href="https://github.com/eno1dog/Planula/actions/workflows/codeql.yml"><img src="docs/assets/badges/codeql.svg" alt="CodeQL: enabled"></a>
-<a href="https://pypi.org/project/planula/"><img src="docs/assets/badges/version.svg" alt="version"></a>
-<a href="pyproject.toml"><img src="docs/assets/badges/python.svg" alt="python versions"></a>
-<a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="license: Apache-2.0"></a>
-<a href="LICENSE-CATALOG"><img src="docs/assets/badges/catalog-license.svg" alt="catalog license: CC0-1.0"></a>
-<a href="https://scorecard.dev/viewer/?uri=github.com/eno1dog/Planula"><img src="docs/assets/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+<a href="https://github.com/eno1dog/Planula/actions/workflows/ci.yml"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/ci.svg" alt="CI: GitHub Actions"></a>
+<a href="https://github.com/eno1dog/Planula/actions/workflows/codeql.yml"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/codeql.svg" alt="CodeQL: enabled"></a>
+<a href="https://pypi.org/project/planula/"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/version.svg" alt="version"></a>
+<a href="https://github.com/eno1dog/Planula/blob/main/pyproject.toml"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/python.svg" alt="python versions"></a>
+<a href="https://github.com/eno1dog/Planula/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/license.svg" alt="license: Apache-2.0"></a>
+<a href="https://github.com/eno1dog/Planula/blob/main/LICENSE-CATALOG"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/catalog-license.svg" alt="catalog license: CC0-1.0"></a>
+<a href="https://scorecard.dev/viewer/?uri=github.com/eno1dog/Planula"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
 
 **Open-weight AI models, distributed by swarm. Every download founds a reef.**
 
@@ -16,7 +16,7 @@ models: publish them as signed torrents, download them from a swarm, verify
 them against the publisher's signature, land them in the tools you already
 use, and keep seeding so the next person has someone to download from.
 
-![The Planula web UI: a catalog of verified models, served by your own node](docs/assets/screenshots/web-catalog.png)
+![The Planula web UI: a catalog of verified models, served by your own node](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-catalog.png)
 
 A hub decides who may publish today. One URL decides whether a model is
 reachable. Planula moves that decision into an Ed25519 signature you can check
@@ -110,11 +110,11 @@ The web UI is the same catalog, transfers and publish flow the CLI uses, in a
 browser. It also *serves* the catalog, so other people's CLIs can use your
 node as their index.
 
-![Model detail with checks, endorsements, and webseed health](docs/assets/screenshots/web-model-detail.png)
+![Model detail with checks, endorsements, and webseed health](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-model-detail.png)
 
 | Publish from the browser | Watch transfers |
 |---|---|
-| [![Publish tab](docs/assets/screenshots/web-publish.png)](docs/assets/screenshots/web-publish.png) | [![Downloads tab](docs/assets/screenshots/web-downloads.png)](docs/assets/screenshots/web-downloads.png) |
+| [![Publish tab](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-publish.png)](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-publish.png) | [![Downloads tab](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-downloads.png)](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-downloads.png) |
 
 *(Screenshots are a local demo catalog — `acme/*` and `reef-guild/*` are
 invented model ids used for the docs.)*
@@ -123,7 +123,7 @@ invented model ids used for the docs.)*
 
 | Channel | Command | Notes |
 |---|---|---|
-| **From source** (works today) | `git clone https://github.com/eno1dog/Planula && cd Planula && uv sync --locked && uv run planula doctor` | Python 3.11–3.13, no compiler |
+| **From source** (works today) | `uv tool install git+https://github.com/eno1dog/Planula && planula doctor` | Python 3.11–3.13, no compiler |
 | **uv / pipx / pip** | `uv tool install planula` · `pipx install planula` · `pip install planula` | Published at the first tagged release; `0.1.0` is not on PyPI yet |
 | **Homebrew** | `brew install eno1dog/tap/planula` | After the first release; the formula's checksum is a placeholder until then |
 | **Container** | `docker run --rm -it ghcr.io/eno1dog/planula:latest --help` | Multi-arch (amd64/arm64), published by `container.yml` |
@@ -181,7 +181,7 @@ docker run --rm -it \
 
 The image installs the locked dependency set, then the wheel with `--no-deps`,
 runs under `init`, carries no compiler, and has a healthcheck defined. See
-[install](docs/install.md#container).
+[install](https://github.com/eno1dog/Planula/blob/main/docs/install.md#container).
 
 </details>
 
@@ -210,7 +210,7 @@ The Linux binaries inherit the glibc of the oldest runner they are built on,
 which is why the matrix pins Ubuntu 22.04 rather than `ubuntu-latest`. The
 macOS binaries are ad-hoc signed but not notarised; Gatekeeper may require
 `xattr -d com.apple.quarantine planula`. See
-[install](docs/install.md#release-binary).
+[install](https://github.com/eno1dog/Planula/blob/main/docs/install.md#release-binary).
 
 </details>
 
@@ -372,7 +372,7 @@ can diff.
 # From a catalog (local dir or index.json URL)
 planula get acme/qwen3-1.7b-gguf --catalog ./catalog
 
-# From a torrent file and a direct peer (no DHT, no catalog, no internet)
+# From a torrent file and a direct peer (no catalog; add --no-dht to skip DHT)
 planula get ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent \
   --peer 192.168.1.10:6881
 
@@ -435,7 +435,7 @@ for local development.
 | `sha256 mismatch` | Bytes on the wire do not match the signed manifest. Refused, not installed. |
 | `not enough endorsements` | `--min-endorsements` is set and the community count is lower. |
 
-See [troubleshooting](docs/troubleshooting.md) for the long tail (Python 3.14,
+See [troubleshooting](https://github.com/eno1dog/Planula/blob/main/docs/troubleshooting.md) for the long tail (Python 3.14,
 libtorrent wheels, HF hardlinks, Ollama store mismatch, Windows long paths).
 
 ## Catalogs: discovery without trust
@@ -594,8 +594,9 @@ docker compose rm -sf web && docker compose --profile daemon up -d
 
 The compose file drops all capabilities, sets `no-new-privileges`, raises
 `nofile` to 65536, gives the daemon 45 seconds to flush fastresume on SIGTERM,
-and healthchecks every service. Only one process may own peer port 6881 — run
-`web` **or** `daemon`, not both.
+and healthchecks every service. Run `web` **or** `daemon`, not both: they want
+the same peer port, and the second one silently moves to the next free port, so
+`--peer host:6881` reaches the wrong process.
 
 ### systemd (bare metal or VPS)
 
@@ -633,7 +634,7 @@ seeder.
 ## Command reference
 
 Every command accepts `--help`; `planula doctor` is the first thing to run when
-something is wrong. Full detail in [docs/cli.md](docs/cli.md).
+something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Planula/blob/main/docs/cli.md).
 
 | Command | What it does |
 |---|---|
@@ -726,7 +727,7 @@ Flags that decide behaviour:
   trusted. Compare fingerprints out of band if the stakes are high.
 
 The full threat model, including what each check does and does not prove, is in
-[docs/trust-model.md](docs/trust-model.md).
+[docs/trust-model.md](https://github.com/eno1dog/Planula/blob/main/docs/trust-model.md).
 
 ## Troubleshooting
 
@@ -741,7 +742,7 @@ The full threat model, including what each check does and does not prove, is in
 | Windows: paths too long / firewall prompt | Enable long paths; allow `planula.exe` on private networks. |
 | Web UI refuses `get`/`publish` | The node is token-gated. Paste the token from `$PLANULA_HOME/web.token` into **this node → token** (the UI shows an unlock banner) or send `X-Planula-Token`. |
 
-More: [docs/troubleshooting.md](docs/troubleshooting.md).
+More: [docs/troubleshooting.md](https://github.com/eno1dog/Planula/blob/main/docs/troubleshooting.md).
 
 ## Repository layout
 
@@ -759,20 +760,20 @@ Build the docs locally with `uv sync --group docs && uv run mkdocs serve`.
 
 ## Documentation, contributing, license
 
-- **User docs** — [docs/](docs/): install, quickstart, publishing,
+- **User docs** — [docs/](https://github.com/eno1dog/Planula/tree/main/docs): install, quickstart, publishing,
   self-hosting, trust model, CLI reference, FAQ, troubleshooting.
-- **Design record** — [docs/reference/](docs/reference/): protocol internals,
+- **Design record** — [docs/reference/](https://github.com/eno1dog/Planula/tree/main/docs/reference): protocol internals,
   trust design, competitive landscape, legal analysis, seeding economics.
-- **Contributing** — [CONTRIBUTING.md](CONTRIBUTING.md). DCO, not a CLA;
+- **Contributing** — [CONTRIBUTING.md](https://github.com/eno1dog/Planula/blob/main/CONTRIBUTING.md). DCO, not a CLA;
   `git commit -s`. Run `uv run ruff check . && uv run pytest` before a PR.
-- **Security reports** — [SECURITY.md](SECURITY.md), never a public issue.
-- **Releasing** — [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md).
+- **Security reports** — [SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md), never a public issue.
+- **Releasing** — [RELEASE-CHECKLIST.md](https://github.com/eno1dog/Planula/blob/main/RELEASE-CHECKLIST.md).
 
 License:
 
-- **Code** — [Apache-2.0](LICENSE), with [NOTICE](NOTICE).
+- **Code** — [Apache-2.0](https://github.com/eno1dog/Planula/blob/main/LICENSE), with [NOTICE](https://github.com/eno1dog/Planula/blob/main/NOTICE).
 - **Catalog metadata** (manifests, index, revocations, endorsements) —
-  [CC0-1.0](LICENSE-CATALOG).
+  [CC0-1.0](https://github.com/eno1dog/Planula/blob/main/LICENSE-CATALOG).
 - **Docs** — Apache-2.0, same as the code.
 - **Model weights** — the model's own license, recorded as `license.spdx` in
   its manifest. The packer refuses anything off the allowlist without

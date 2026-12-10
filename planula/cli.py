@@ -14,6 +14,7 @@ from rich.table import Table
 
 from . import __version__, engine, hf_cache, keys, ollama_runner, publish, webseed_server
 from . import catalog as cat
+from . import checks as ck
 from . import daemon as dm
 from . import manifest as mf
 from . import torrent as tr
@@ -68,6 +69,9 @@ def _parse_peers(peers: list[str] | None) -> list[tuple[str, int]]:
     return out
 
 
+_PROGRESS_BUCKET = {"pct": -1}
+
+
 def _progress_line(st) -> None:
     state = {
         1: "checking",
@@ -76,11 +80,22 @@ def _progress_line(st) -> None:
         4: "finished",
         5: "seeding",
     }.get(int(st.state), str(st.state))
+    pct = (st.progress or 0) * 100
+    if not sys.stderr.isatty():
+        # A carriage return in a log file or CI transcript produces one
+        # mile-long line. Write a plain line per 10% step instead.
+        bucket = int(pct // 10)
+        if bucket == _PROGRESS_BUCKET["pct"]:
+            return
+        _PROGRESS_BUCKET["pct"] = bucket
+        sys.stderr.write(f"  {pct:5.1f}%  {state}\n")
+        sys.stderr.flush()
+        return
     bar_len = 24
     filled = int((st.progress or 0) * bar_len)
     bar = "█" * filled + "░" * (bar_len - filled)
     line = (
-        f"\r  {bar} {st.progress * 100:5.1f}%  ↓{st.download_rate / 1e6:6.1f}MB/s "
+        f"\r  {bar} {pct:5.1f}%  ↓{st.download_rate / 1e6:6.1f}MB/s "
         f"↑{st.upload_rate / 1e6:5.1f}MB/s  peers:{st.num_peers:<3} {state:<12}"
     )
     sys.stderr.write(line)
@@ -131,7 +146,7 @@ def doctor(
                 "with `export PLANULA_CATALOG=<url>`"
             )
         if not report.ok():
-            console.print("[cyan]hint:[/cyan] docs/troubleshooting.md")
+            console.print("[cyan]hint:[/cyan] https://planula.dev/docs/troubleshooting/")
     if not report.ok():
         raise typer.Exit(1)
 
@@ -150,6 +165,9 @@ def daemon(
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Testing only"
     ),
+    no_dht: bool = typer.Option(
+        False, "--no-dht", help="Do not join the DHT (direct peers and trackers only)"
+    ),
     no_token: bool = typer.Option(
         False,
         "--no-token",
@@ -164,6 +182,7 @@ def daemon(
         allow_private_webseeds=allow_private_webseeds,
         download_root=downloads,
         no_token=no_token,
+        dht=not no_dht,
     )
     try:
         d.run(host=bind, port=port)
@@ -266,6 +285,9 @@ def web(
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Testing only: allow loopback webseeds"
     ),
+    no_dht: bool = typer.Option(
+        False, "--no-dht", help="Do not join the DHT (direct peers and trackers only)"
+    ),
     downloads: Path = typer.Option(
         None, "--downloads", help="Where downloads land (default: ~/.planula/downloads)"
     ),
@@ -299,6 +321,7 @@ def web(
             token=token,
             no_token=no_token,
             listen=listen,
+            dht=not no_dht,
         )
     except FileNotFoundError as e:
         err.print(f"[red]{e}[/red]")
@@ -574,6 +597,22 @@ def catalog_add(
         f"(revision {entry['revision']}, "
         f"{entry['totalSize'] / 1e9:.2f} GB)"
     )
+    report_path = packed / "verification.json"
+    if report_path.is_file():
+        try:
+            summary = json.loads(report_path.read_text()).get("summary", {})
+        except ValueError:
+            summary = {}
+        if summary.get("fail"):
+            err.print(
+                f"[yellow]⚠ the pack's own report has {summary['fail']} failure(s); "
+                "it is indexed, and clients will see that report[/yellow]"
+            )
+        elif summary:
+            console.print(
+                f"  checks: {summary.get('pass', 0)} pass, {summary.get('warn', 0)} warn, "
+                f"{summary.get('skip', 0)} skip"
+            )
 
 
 @catalog_app.command("verify")
@@ -716,6 +755,11 @@ def pack(
     description: str = typer.Option("", "--description"),
     v2_only: bool = typer.Option(False, "--v2-only", help="Pure v2 torrent (smaller swarm)"),
     allow_restricted: bool = typer.Option(False, "--allow-restricted"),
+    allow_check_failures: bool = typer.Option(
+        False,
+        "--allow-check-failures",
+        help="Exit 0 even when the pack's own check report has failures (debugging only).",
+    ),
 ) -> None:
     """Pack a model into a torrent + signed manifest."""
     if "/" not in name:
@@ -779,7 +823,30 @@ def pack(
     t.add_row("v2 infohash", creation.info_hash_v2 or "—")
     t.add_row("hybrid", "yes" if (creation.info_hash_v1 and creation.info_hash_v2) else "no")
     console.print(t)
-    console.print(f"[bold]magnet:[/bold] {creation.magnet}")
+    # Never soft-wrap a magnet: the line is meant to be copied, and a wrap
+    # inside the URI breaks it in terminals and transcripts.
+    console.print(f"[bold]magnet:[/bold] {creation.magnet}", soft_wrap=True)
+
+    # The report ships with the pack; a green "Packed" over a red report teaches
+    # users to ignore the one output that is the product.
+    summary = result.report.summary if result.report is not None else {}
+    failed = [c for c in (result.report.checks if result.report else []) if c.status == ck.FAIL]
+    if failed:
+        for c in failed:
+            err.print(f"[red]✗ {c.title}: {c.detail}[/red]")
+        err.print(
+            f"[red]{len(failed)} check(s) failed. The pack is on disk for debugging, "
+            "but do not publish it.[/red]"
+        )
+        err.print(
+            "[cyan]hint:[/cyan] fix the payload and re-pack; pass --allow-check-failures "
+            "only if you know why the check fails"
+        )
+        if not allow_check_failures:
+            raise typer.Exit(1)
+    else:
+        extra = f", {summary.get('warn', 0)} warned" if summary.get("warn") else ""
+        console.print(f"[green]✓[/green] {summary.get('pass', 0)} checks passed{extra}")
 
 
 @app.command()
@@ -806,12 +873,29 @@ def seed(
         err.print(f"[red]no such file: {torrent_file}[/red]")
         raise typer.Exit(2)
     ti = tr.torrent_metadata(torrent_file)
+    # The torrent's name is the directory it expects under --save-path; passing
+    # the model directory itself is the classic miss and used to seed nothing
+    # while printing success.
+    expected = save_path / ti["name"]
+    if not expected.is_dir():
+        err.print(
+            f"[red]no {ti['name']} under {save_path}[/red]\n"
+            f"[cyan]hint:[/cyan] --save-path is the *parent* of the model directory; "
+            f"expected {expected}"
+        )
+        raise typer.Exit(2)
     ses = engine.make_session(
         listen=f"{bind}:{port}", allow_private_webseeds=allow_private_webseeds
     )
     handle = engine.add_torrent(ses, torrent_file, save_path, seed_mode=True)
+    real_port = engine.listening_port(ses)
+    if real_port and real_port != port:
+        console.print(
+            f"[yellow]⚠ port {port} was busy — libtorrent moved to {real_port}. "
+            f"Tell peers {bind}:{real_port}, or pick another --port.[/yellow]"
+        )
     console.print(
-        f"[green]✓[/green] Seeding [bold]{ti['name']}[/bold] on port {port} "
+        f"[green]✓[/green] Seeding [bold]{ti['name']}[/bold] on port {real_port or port} "
         f"({ti['totalSize'] / 1e9:.2f} GB) — Ctrl-C to stop"
     )
     try:
@@ -839,6 +923,12 @@ def get(
     timeout: float = typer.Option(1800, "--timeout", help="Seconds before giving up"),
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Permit loopback/private webseeds (testing)"
+    ),
+    no_dht: bool = typer.Option(
+        False,
+        "--no-dht",
+        help="Do not join the DHT; use only --peer, trackers and webseeds. "
+        "Ignored when a daemon runs the transfer.",
     ),
     catalog: str = typer.Option(
         None,
@@ -989,11 +1079,20 @@ def get(
         tid = res["id"]
 
         def _dp(t: dict) -> None:
+            pct = (t["progress"] or 0) * 100
+            if not sys.stderr.isatty():
+                bucket = int(pct // 10)
+                if bucket == _PROGRESS_BUCKET["pct"]:
+                    return
+                _PROGRESS_BUCKET["pct"] = bucket
+                sys.stderr.write(f"  {pct:5.1f}%  peers:{t['peers']}\n")
+                sys.stderr.flush()
+                return
             bar_len = 24
             filled = int((t["progress"] or 0) * bar_len)
             bar = "█" * filled + "░" * (bar_len - filled)
             sys.stderr.write(
-                f"\r  {bar} {t['progress'] * 100:5.1f}%  "
+                f"\r  {bar} {pct:5.1f}%  "
                 f"↓{t['downloadRate'] / 1e6:6.1f}MB/s ↑{t['uploadRate'] / 1e6:5.1f}MB/s  "
                 f"peers:{t['peers']:<3}"
             )
@@ -1011,7 +1110,7 @@ def get(
         if no_seed:
             dm._request(dm.daemon_url(daemon_url_opt), "POST", "/stop", {"id": tid})
     else:
-        ses = engine.make_session(allow_private_webseeds=allow_private_webseeds)
+        ses = engine.make_session(dht=not no_dht, allow_private_webseeds=allow_private_webseeds)
         peers = _parse_peers(peer)
         handle = engine.add_torrent(ses, source, dest, peers=peers)
         if source.startswith("magnet:"):
@@ -1050,6 +1149,33 @@ def get(
             err.print("[red]verification FAILED — files will not be installed[/red]")
             raise typer.Exit(1)
         console.print(f"[green]✓[/green] All {len(m['files'])} files verified")
+
+        # The rest of the suite, on the bytes that just landed. Signature and
+        # hashes are the trust root, not the whole claim: path safety, pickle
+        # refusal, format structure, declared sizes and the torrent binding are
+        # also checked. The webseed floor is left to `planula verify`, which
+        # probes the network without holding a finished download hostage.
+        from planula import checks as ck
+
+        with console.status("Running checks..."):
+            report = ck.run_checks(
+                m,
+                content_dir=dest,
+                torrent_file=str(src_path) if src_path and src_path.suffix == ".torrent" else None,
+                check_webseeds=False,
+                allow_private_webseeds=allow_private_webseeds,
+                tofu=True,
+                accept_new_key=accept_new_key,
+            )
+        failed = [c for c in report.checks if c.status == ck.FAIL]
+        if failed:
+            for c in failed:
+                err.print(f"[red]✗ {c.title}: {c.detail}[/red]")
+            err.print("[red]checks FAILED — files will not be installed[/red]")
+            raise typer.Exit(1)
+        cs = report.summary
+        warned = f", {cs.get('warn', 0)} warned" if cs.get("warn") else ""
+        console.print(f"[green]✓[/green] {cs.get('pass', 0)} checks passed{warned}")
 
         # community layer: endorsements by keys other than the publisher
         if min_endorsements > 0 and not m_was_from_catalog:
@@ -1160,11 +1286,9 @@ def info(source: Path = typer.Argument(..., help=".torrent file or manifest.json
 
 
 def main() -> None:
-    import click
-
     try:
         app()
-    except (click.exceptions.Exit, click.exceptions.Abort, SystemExit, KeyboardInterrupt):
+    except (typer.Exit, typer.Abort, SystemExit, KeyboardInterrupt):
         raise
     except (
         cat.CatalogError,

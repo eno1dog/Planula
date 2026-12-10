@@ -63,11 +63,11 @@ docs = [
 [project.urls]
 Homepage = "https://planula.dev"
 Documentation = "https://planula.dev/docs/"
-Repository = "https://github.com/planula-ai/planula"
-Changelog = "https://github.com/planula-ai/planula/blob/main/CHANGELOG.md"
-Issues = "https://github.com/planula-ai/planula/issues"
-Security = "https://github.com/planula-ai/planula/security/policy"
-"Research notes" = "https://github.com/planula-ai/planula/tree/main/docs/reference"
+Repository = "https://github.com/eno1dog/Planula"
+Changelog = "https://github.com/eno1dog/Planula/blob/main/CHANGELOG.md"
+Issues = "https://github.com/eno1dog/Planula/issues"
+Security = "https://github.com/eno1dog/Planula/security/policy"
+"Research notes" = "https://github.com/eno1dog/Planula/tree/main/docs/reference"
 
 [project.scripts]
 planula = "planula.cli:main"
@@ -122,6 +122,9 @@ include = [
     "/LICENSE-CATALOG",
     "/mkdocs.yml",
 ]
+# Screenshots are for the website, not for building the package. They are 1.5 MB
+# of the 1.8 MB sdist.
+exclude = ["/docs/assets/screenshots"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

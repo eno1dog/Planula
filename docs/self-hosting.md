@@ -37,6 +37,11 @@ a page you happen to visit cannot drive your node.
 
 Rule of thumb: swarm node → VPS; static mirror → R2; demo → app platform.
 
+The peer session starts with the process: `planula web` and `planula daemon` join
+the public DHT and the torrents' trackers as soon as they run, before anyone
+downloads. A static mirror does neither. On a host where that outbound traffic is
+not welcome, start the node with `--no-dht` and give clients a `--peer` address.
+
 ## Compose, the short path
 
 ```bash
