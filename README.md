@@ -651,13 +651,13 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula verify TARGET` | Run the 12-check suite on a catalog id, packed dir, or downloaded dir. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
-| `planula status [--url URL]` | Torrents, rates, peers, states. |
-| `planula stop ID [--remove]` | Pause a torrent and save fastresume. |
+| `planula status [--json]` | Torrents with ids, rates, peers, states. |
+| `planula stop ID [--remove]` | Pause a torrent; the id may be a unique prefix. |
 | `planula web [--catalog DIR] [--token T]` | Web UI + embedded daemon + catalog server on :8080. |
 | `planula webseed DIR [--port 7338]` | Range-capable BEP 19 webseed for self-hosting. |
 | `planula info PATH` | Torrent or manifest metadata as JSON. |
-| `planula doctor [--json]` | 15 installation checks. |
-| `planula catalog <init\|add\|verify\|revoke>` | Build, gate, and revoke in a catalog. |
+| `planula doctor [--json]` | 16 installation checks. |
+| `planula catalog <init\|add\|list\|verify\|revoke>` | Build, list, gate, and revoke in a catalog. |
 
 Flags that decide behaviour:
 

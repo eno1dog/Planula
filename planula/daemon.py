@@ -389,14 +389,46 @@ class Daemon:
             except Exception:  # noqa: BLE001 — enum name varies by version
                 continue
 
+    def _resolve_id(self, wanted: str) -> str:
+        """Accept an unambiguous id prefix.
+
+        The infohash is 40 (v1) or 64 (v2) hex characters, which nobody retypes
+        without a copy buffer. `status` shows the first 12 and `stop` takes that
+        or the full value; anything matching more than one torrent is refused
+        with the candidates rather than guessed.
+        """
+        wanted = (wanted or "").strip().lower()
+        if wanted in self.torrents:
+            return wanted
+        candidates = {tid for tid in self.torrents if tid.startswith(wanted)}
+        for handle in self.ses.get_torrents():
+            try:
+                if not handle.is_valid():
+                    continue
+                hashes = handle.info_hashes()
+                for full in (
+                    str(hashes.v1) if hashes.has_v1() else None,
+                    str(hashes.v2) if hashes.has_v2() else None,
+                ):
+                    if full and full.startswith(wanted):
+                        candidates.add(full)
+            except Exception:  # noqa: BLE001 — a stale handle must not break the scan
+                continue
+        if not candidates:
+            raise DaemonError(f"unknown torrent id: {wanted or '(empty)'}")
+        if len(candidates) > 1:
+            shown = ", ".join(sorted(c[:12] for c in candidates))
+            raise DaemonError(f"ambiguous torrent id prefix: {wanted} matches {shown}")
+        return next(iter(candidates))
+
     def stop(self, id: str, remove: bool = False) -> dict:  # noqa: A002 (wire name)
+        id = self._resolve_id(id)
         with self.lock:
             rec = self.torrents.pop(id, None)
         if rec is None:
             rec = self._find_in_session(id)
         if rec is None:
             raise DaemonError(f"unknown torrent id: {id}")
-        id = _canonical_tid(rec["handle"])
         handle = rec["handle"]
         if remove:
             self.ses.remove_torrent(handle)

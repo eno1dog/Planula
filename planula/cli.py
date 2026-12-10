@@ -232,13 +232,18 @@ def status(
     url: str = typer.Option(
         None, "--url", "--daemon-url", help="Daemon URL (default $PLANULA_DAEMON)"
     ),
+    json_out: bool = typer.Option(False, "--json", help="Print the daemon's JSON as-is"),
 ) -> None:
     """Show what the daemon is doing."""
     if dm.ping(url) is None:
         err.print("[yellow]no daemon running (start one with `planula daemon`)[/yellow]")
         raise typer.Exit(1)
     st = dm.status(url)
+    if json_out:
+        console.print_json(json.dumps(st))
+        return
     t = Table(title=f"planula daemon — up {st['uptime']:.0f}s, {st.get('dhtNodes') or 0} DHT nodes")
+    t.add_column("id", style="dim")
     t.add_column("model")
     t.add_column("progress", justify="right")
     t.add_column("peers", justify="right")
@@ -247,6 +252,7 @@ def status(
     t.add_column("state")
     for x in st["torrents"]:
         t.add_row(
+            str(x["id"])[:12],
             x["name"],
             f"{x['progress'] * 100:5.1f}%",
             str(x["peers"]),

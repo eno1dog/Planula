@@ -194,7 +194,7 @@ the new file.
 planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
                [--downloads DIR] [--allow-private-webseeds]
                [--token TOKEN | --no-token]
-planula status [--url http://127.0.0.1:7337]
+planula status [--json] [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
 
 `status` and `stop` take `--url`; `get` takes `--daemon-url`. Both commands
@@ -214,6 +214,11 @@ accept either spelling, so there is one way to point at a daemon on another port
 The control API binds to loopback by default. `--listen` is the peer interface
 and port. `stop` pauses and saves resume data; `--remove` drops it from the
 session. Fastresume data lives under `$PLANULA_HOME/resume/`.
+
+`status` prints the first 12 characters of each torrent id; `stop` accepts that
+prefix, because retyping 40 hex characters is not a thing anyone does. A prefix
+matching more than one torrent is refused with the candidates listed. `status
+--json` prints the daemon's response unchanged, for scripts.
 
 Asking for a torrent the node already has attaches to it: same id, same path,
 no second copy, and `planula get` says so. A `get` after `planula stop` resumes
