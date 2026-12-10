@@ -83,6 +83,9 @@ changes are called out explicitly.
 
 ### Fixed
 
+- A magnet with no manifest lands in `~/.planula/downloads/<torrent name>`. The
+  default destination used to be named after a `magnet-download` placeholder,
+  which put the payload one directory deeper than any other source.
 - `planula get 'magnet:?...'` works. The source check only looked at paths, so
   every magnet was refused with "no such file" even though the docs listed that
   form. A hybrid transfer added from a magnet is also re-keyed on its v1 hash

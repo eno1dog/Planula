@@ -107,7 +107,7 @@ planula get SOURCE [options]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--dest` | `~/.planula/downloads/<org>__<name>` | Download directory. |
+| `--dest` | `~/.planula/downloads/<org>__<name>` | Download directory. The id folder needs a manifest; a magnet has no id yet, so it lands in `~/.planula/downloads` under the torrent's own name. |
 | `--manifest` | inferred | Manifest to verify against. Inferred from the catalog or from `manifest.json` next to the torrent. |
 | `--peer` | none | Direct peer `host:port`. Repeatable. |
 | `--no-seed` | off | Exit after download instead of seeding. |

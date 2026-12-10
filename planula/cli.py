@@ -1229,9 +1229,13 @@ def get(
             )
             raise typer.Exit(2)
 
-    model_id = m["modelId"] if m else (src_path.stem if src_path else "magnet-download")
     if dest is None:
-        dest = DEFAULT_DOWNLOADS / model_id.replace("/", "__")
+        # With a manifest there is a model id to name the folder after. Without
+        # one — a magnet, or a bare .torrent — libtorrent already creates the
+        # torrent's own top-level directory inside the save path, so the root
+        # is the whole destination; naming it after `src_path.stem` (or the
+        # "magnet-download" placeholder) nested the payload twice.
+        dest = DEFAULT_DOWNLOADS / m["modelId"].replace("/", "__") if m else DEFAULT_DOWNLOADS
     # Absolute from here on. The daemon resolves `dest` (and a relative
     # .torrent path) against *its* working directory, so `--dest ./downloads`
     # used to land the files next to whatever directory the daemon was
