@@ -382,7 +382,7 @@
   <main>
     <div class="head">
       <h1 id="viewTitle">Catalog</h1>
-      <p id="viewSub">Signed manifests, not a hub. Pick a model to inspect it.</p>
+      <p id="viewSub">Every model carries a signed manifest. Open one to see its files and checks.</p>
       <span class="spacer"></span>
       <span class="live" id="conn"><span class="pip"></span><span id="connText">connecting…</span></span>
     </div>
@@ -426,7 +426,7 @@
       <div class="empty" id="dlEmpty">
         <span class="glyph" aria-hidden="true">≈</span>
         <h3>Nothing in flight</h3>
-        <p>Every download founds a reef. Start with the catalog.</p>
+        <p>Nothing is transferring. Pick a model from the catalog.</p>
         <button class="btn" id="dlBrowse">Browse models</button>
       </div>
     </section>
@@ -621,14 +621,28 @@ $("#tokenClear").onclick = () => {
   setAuth(config.authRequired);
   toast("token cleared");
 };
+$("#tokenInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    $("#tokenSave").click();
+  }
+});
 document.addEventListener("click", (e) => {
   const pop = $("#nodePop");
-  if (!pop.hidden && !pop.contains(e.target) && !$("#nodeBtn").contains(e.target)) openNodePop(false);
+  // The Unlock button lives in the auth bar, not the node chip. Without it in
+  // this list the click that opens the popover also closes it, so clicking
+  // Unlock appears to do nothing.
+  if (!pop.hidden && !e.target.closest("#nodePop, #nodeBtn, #authBarBtn")) openNodePop(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || $("#nodePop").hidden) return;
+  openNodePop(false);
+  $("#nodeBtn").focus();
 });
 
 // ---------- tabs ----------
 const TITLES = {
-  catalog: ["Catalog", "Signed manifests, not a hub. Pick a model to inspect it."],
+  catalog: ["Catalog", "Every model carries a signed manifest. Open one to see its files and checks."],
   downloads: ["Transfers", "Live swarm activity on this node. Downloads keep going after you close the tab."],
   publish: ["Publish", "Pack a local directory into a signed torrent and start seeding it."],
 };

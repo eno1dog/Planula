@@ -15,7 +15,7 @@ Planula is a Python package. It needs Python 3.11–3.13 and a platform with a
 Windows arm64, Linux armv7, and FreeBSD have no libtorrent wheels. They are not
 supported, and the packager will not pretend otherwise.
 
-## From source (works today)
+## From source
 
 `0.1.0` is not on PyPI yet, so this is the channel that cannot fail. It also
 gives you the docs site and the tests.
@@ -107,17 +107,6 @@ gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo eno1dog/Planula
 
 On macOS, an unsigned binary downloaded from the internet needs
 `xattr -d com.apple.quarantine ./planula`.
-
-## From source
-
-```bash
-git clone https://github.com/eno1dog/Planula
-cd Planula
-uv sync --locked
-uv run planula --help
-```
-
-`uv sync` installs the dev dependency group too, so you can run the tests.
 
 ## Channels we do not ship
 

@@ -14,24 +14,22 @@ planula init          # publisher key + local catalog, idempotent
 planula web           # UI on http://127.0.0.1:8080
 ```
 
+`planula` is not on PyPI yet. Until it is, [install from source](install.md#from-source).
+
 ## The problem it solves
 
-A 100 GB model is usually pulled from one host, over one HTTP connection, at the
+A 70 GB model is usually pulled from one host, over one HTTP connection, at the
 exact moment everyone else wants it. That is slow on release day, expensive for
 whoever pays the egress bill, and fragile when the host rate-limits, deplatforms,
 or disappears.
 
-Torrenting fixes the bandwidth and availability problems. Unlike media
-torrenting, **sharing open-weight models is legal** — Apache-2.0, MIT, BSD,
-Llama, Gemma, and Qwen licenses permit redistribution. Planula is built around
-that difference: open licenses are a first-class field, gated content is
-refused, and provenance is checked at every stage.
-
-The one-sentence pitch:
-
-> Discover and download open-weight models from a swarm of peers instead of one
-> server — with cryptographic proof you got the exact bytes the publisher
-> released.
+Torrenting fixes the bandwidth and availability problems. Redistribution is a
+licence question, not a piracy one: Apache-2.0, MIT and BSD allow it outright,
+and Llama, Gemma and Qwen allow it with conditions. Planula refuses licences
+that are not on an SPDX allowlist, and requires `--allow-restricted` plus the
+upstream LICENSE and NOTICE before it will pack a conditional one. The licence
+is a required manifest field, gated repos are refused, and twelve checks run
+between the swarm and your disk.
 
 ## What you get
 
@@ -41,9 +39,9 @@ The one-sentence pitch:
 | **BitTorrent v2 hybrid torrents** | Per-file SHA-256 Merkle trees verify every 16 KiB block; hybrid v1+v2 keeps Transmission and aria2 in the swarm. |
 | **A verified landing zone** | Zero-copy hardlinks into the Hugging Face cache, optional zero-copy Ollama import, plus llama.cpp and LM Studio paths. |
 | **Seeding by default** | `planula get` keeps seeding when it finishes. A daemon keeps transfers alive between commands and resumes from fastresume. |
-| **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirrors are equal citizens. |
+| **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirroring needs no permission and a mirror is as authoritative as the original. |
 | **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, torrent btih, webseed range probes. |
-| **Community endorsements** | Ed25519 signatures binding `{modelId, revision, checksDigest}` — the "is it actually good" layer beyond "was it signed". |
+| **Community endorsements** | Ed25519 signatures binding `{modelId, revision, checksDigest}`: a second key saying it ran the checks on these exact bytes. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
 
 ## How the pieces fit
 
@@ -63,7 +61,7 @@ BitTorrent v2 swarm ──► verified bytes ──► HF cache / Ollama / LM St
         └── webseed floor (R2 / S3 / nginx / planula webseed)
 ```
 
-Three planes, cleanly separated:
+Three parts, and you can replace any one of them:
 
 1. **Discovery** — the catalog. Centralized is fine; the data is a plain
    artifact anyone can mirror.

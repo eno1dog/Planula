@@ -18,9 +18,9 @@ use, and keep seeding so the next person has someone to download from.
 
 ![The Planula web UI: a catalog of verified models, served by your own node](docs/assets/screenshots/web-catalog.png)
 
-No hub decides who may publish. No single URL decides whether a model is
-reachable. The trust decision lives in an Ed25519 signature you can check
-offline, not in the TLS certificate of whoever happens to be hosting today.
+A hub decides who may publish today. One URL decides whether a model is
+reachable. Planula moves that decision into an Ed25519 signature you can check
+offline, so hosting no longer grants authority.
 
 ---
 
@@ -49,7 +49,7 @@ offline, not in the TLS certificate of whoever happens to be hosting today.
 
 ## Why this exists
 
-Model distribution has quietly re-centralised.
+Model distribution has re-centralised.
 
 - **One company decides who publishes.** A repo can be made private, gated
   behind an account, or removed, and every downstream mirror breaks at once.
@@ -63,19 +63,19 @@ Model distribution has quietly re-centralised.
   `transformers` all read files off disk. What is missing is a safe way to get
   those bytes.
 
-Planula is that missing layer, in one CLI:
+Planula is that safe way to get the bytes, as one CLI:
 
 | Layer | What Planula adds |
 |---|---|
 | Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
 | Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
 | Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
-| Safety | 12 checks: license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors structure, sizes, btih, webseed range |
+| Safety | 12 checks: signature, license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, chat template, btih, webseed range |
 | Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
 | Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
 
-It is not a new protocol. It is BitTorrent plus a signed manifest plus honest
-verification, packaged so that a person with a laptop can use it.
+It is not a new protocol. It is BitTorrent, a signed manifest, and checks that
+report what they could not run, packaged for one laptop.
 
 ## What one command does
 
@@ -93,21 +93,21 @@ verification, packaged so that a person with a laptop can use it.
    HF cache (hardlink) + Ollama (Modelfile) + raw path — and you keep seeding
 ```
 
-Three properties fall out of that shape:
+Three things follow from that design:
 
 1. **The signature is the trust root.** A webseed can serve you corrupted
    bytes; the per-file SHA-256 in the signed manifest catches it. A catalog can
    point at a swapped torrent; the btih check catches it. A host can disappear;
    the swarm does not care.
-2. **Every download makes the next one cheaper.** Seeding is on by default, so
+2. **Every downloader becomes an uploader.** Seeding is on by default, so
    popularity adds capacity instead of exhausting it.
 3. **Nothing is installed until it verifies.** A mismatch exits non-zero and
    leaves the bytes in the download directory, unlanded.
 
 ## Screenshots
 
-The web UI is the whole system behind a browser: catalog, transfers, and
-publishing. It also *serves* the catalog, so other people's CLIs can use your
+The web UI is the same catalog, transfers and publish flow the CLI uses, in a
+browser. It also *serves* the catalog, so other people's CLIs can use your
 node as their index.
 
 ![Model detail with checks, endorsements, and webseed health](docs/assets/screenshots/web-model-detail.png)
@@ -621,7 +621,7 @@ address families) and keep control APIs on loopback.
 | Fly.io / PaaS | Web UI demo | Egress pricing and ephemeral disks make it a poor seeder |
 
 Sizing: catalog and keys are megabytes; downloads are the models you keep.
-Seeding costs upload bandwidth, not disk — a 100 GB model at 20 Mbit/s moves
+Seeding costs upload bandwidth, not disk — a 70 GB model at 20 Mbit/s moves
 roughly 9 GB/hour at full tilt.
 
 Back up `$PLANULA_HOME/keys/publisher.json` (unrecoverable identity),

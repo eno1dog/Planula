@@ -147,7 +147,7 @@ them up unless you are the only seeder.
 - **Catalog + keys**: megabytes.
 - **Downloads**: the models you fetch, plus the HF cache. Hardlink landing
   means no duplicate bytes when both are on the same filesystem.
-- **Seeding**: upload bandwidth, not disk. A 100 GB model seeded at 20 Mbit/s
+- **Seeding**: upload bandwidth, not disk. A 70 GB model seeded at 20 Mbit/s
   moves roughly 9 GB/hour at full tilt.
 
 `planula doctor` warns below 5 GB free and tells you whether the HF cache is on

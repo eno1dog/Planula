@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Planula — every download founds a reef</title>
-<meta name="description" content="Planula moves open-weight AI models by BitTorrent swarm, verifies every byte against a signed publisher manifest, and lands them where your tools already look.">
+<meta name="description" content="Planula downloads open-weight AI models over BitTorrent v2, verifies every byte against a signed publisher manifest, and hardlinks them where your tools already look.">
 <meta name="theme-color" content="#06111b">
 <link rel="canonical" href="https://planula.dev/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Planula — every download founds a reef">
-<meta property="og:description" content="Open-weight models, moved by swarm. Signed manifests, verified bytes, zero-copy landing.">
+<meta property="og:description" content="Open-weight models over BitTorrent v2, checked against the publisher's signature before they land in your tools.">
 <meta property="og:url" content="https://planula.dev/">
 <meta property="og:site_name" content="Planula">
 <meta property="og:image" content="https://planula.dev/assets/og.png">
@@ -189,6 +189,11 @@
   }
   .term .p { color: var(--teal-dim); user-select: none; }
   .term .c { color: var(--mute); }
+  /* A phone cannot scroll a clipped command into view without guessing that it
+     can; wrap instead. */
+  @media (max-width: 560px) {
+    .term { white-space: pre-wrap; overflow-wrap: anywhere; }
+  }
 
   /* --- checks ---------------------------------------------------------- */
   .split { display: grid; grid-template-columns: .92fr 1.08fr; gap: 46px; align-items: start; margin-top: 34px; }
@@ -295,9 +300,9 @@
         <span class="eyebrow"><span class="dot"></span> open models · shared by swarm</span>
         <h1 id="hero-title">Every download<br>founds a <span class="reef">reef</span>.</h1>
         <p class="lede">
-          Planula moves open-weight models as BitTorrent v2 swarms, verifies every byte
-          against the publisher's <strong>signed manifest</strong>, lands it where your
-          tools already look — and keeps seeding.
+          Planula downloads open-weight models over BitTorrent v2 and checks each file
+          against the publisher's <strong>signed manifest</strong> before it lands in
+          your tools. Then it keeps seeding.
         </p>
 
         <div class="install">
@@ -306,7 +311,8 @@
           <button class="copy" type="button" data-copy="#install-cmd">copy</button>
         </div>
         <p class="under-install">
-          Not on PyPI yet? <a href="/docs/install/">Install from source</a> — it works today.
+          Not on PyPI yet. The <a href="/docs/install/#from-source">source install</a>
+          works now; this command starts working at the first release.
         </p>
 
         <div class="hero-actions">
@@ -330,7 +336,7 @@
     <p class="kicker">The problem</p>
     <h2 id="why-title">One host is a single point of failure.</h2>
     <p class="sub">
-      A 100 GB model usually comes down one HTTP connection, from one origin, at the exact
+      A 70 GB model usually comes down one HTTP connection, from one origin, at the exact
       moment everyone else wants it. That is slow on release day, expensive for whoever
       pays the egress bill, and fragile when the host rate-limits, deplatforms or disappears.
     </p>
@@ -340,8 +346,8 @@
         <span class="glyph" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="5" r="2.6"/><circle cx="5" cy="18" r="2.6"/><circle cx="19" cy="18" r="2.6"/><path d="M12 7.6 6.5 15.6M12 7.6l5.5 8"/></svg>
         </span>
-        <h3>Swarm, not server</h3>
-        <p>Peers share the pieces they already have, so release-day demand makes the download faster instead of slower. Webseeds cover the cold start; DHT finds peers without a tracker.</p>
+        <h3>Peers are the server</h3>
+        <p>Peers trade the pieces they already have, so more demand means more upload capacity rather than a hotter queue on one origin. Webseeds cover the cold start; DHT finds peers without a tracker.</p>
         <p class="fine">BEP 52 · hybrid v1+v2 · per-file Merkle trees</p>
       </article>
 
@@ -349,8 +355,8 @@
         <span class="glyph" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l7 3v5.5c0 4.2-2.9 7.7-7 9.5-4.1-1.8-7-5.3-7-9.5V6l7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
         </span>
-        <h3>Signed, not hosted</h3>
-        <p>The trust root is an Ed25519 signature over canonical JSON and a sha256sum payload — not whoever answers the request. A mirror, a peer and a USB stick verify identically.</p>
+        <h3>The signature is the trust root</h3>
+        <p>Trust comes from an Ed25519 signature over canonical JSON and a checksum file, not from the server that answered. A mirror, a peer and a USB stick all verify the same way.</p>
         <p class="fine">RFC 8785 JCS · TOFU pins that fail closed</p>
       </article>
 
@@ -358,8 +364,8 @@
         <span class="glyph" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h10M4 12h16M4 17h7"/><path d="m17 7 3 0M17 7l2-2M17 7l2 2"/></svg>
         </span>
-        <h3>Lands where tools look</h3>
-        <p>Verified files are hardlinked into the Hugging Face cache, imported into Ollama zero-copy, or left as a plain directory for llama.cpp and LM Studio. No second copy, no conversion step.</p>
+        <h3>Lands in the cache</h3>
+        <p>Verified files hardlink into the Hugging Face cache when it is on the same filesystem, import into Ollama without a re-encode, or stay put for llama.cpp and LM Studio. Cross-device, the cache gets a copy instead.</p>
         <p class="fine">hardlinks · zero-copy · keeps seeding</p>
       </article>
     </div>
@@ -369,14 +375,15 @@
     <p class="kicker">Five commands</p>
     <h2 id="start-title">From a directory to a verified download.</h2>
     <p class="sub">
-      Any static host can serve a catalog; <code>planula web</code> is one of them. Nothing
-      here needs an account, and nothing calls our servers — because there are none.
+      A catalog is a plain directory, so any static host can serve one.
+      <code>planula web</code> adds a UI and a transfer session on top. No account, and no
+      Planula service to depend on.
     </p>
 
     <div class="steps">
       <div class="step">
         <h3>Set up, pack and sign</h3>
-        <p>One key, one catalog, one signed release. Hash the payload, build a deterministic hybrid torrent.</p>
+        <p>Create a publisher key and a catalog, hash the payload, build a hybrid torrent, sign the manifest.</p>
         <pre class="term"><span class="p">$</span> planula init
 <span class="p">$</span> planula pack ./my-model \
     --license Apache-2.0
@@ -403,10 +410,11 @@
     <div class="split">
       <div>
         <p class="kicker">A gate, not a badge</p>
-        <h2 id="checks-title">Twelve checks,<br>none of them decorative.</h2>
+        <h2 id="checks-title">Twelve checks.<br>Eleven can fail a download.</h2>
         <p class="sub">
-          A check that cannot run is <code>skip</code>, never a silent pass. Format checks
-          follow the file's real extension, not the label an attacker wrote next to it.
+          The twelfth, <code>chat-template</code>, only warns. A check that cannot run is
+          <code>skip</code>, never a silent pass. Format checks follow the file's real
+          extension, not the label an attacker wrote next to it.
         </p>
         <div class="note">
           <strong>What a signature does not prove.</strong> It proves who published these
@@ -441,10 +449,10 @@
 
   <section class="wrap" aria-labelledby="look-title">
     <p class="kicker">The node</p>
-    <h2 id="look-title">Your catalog is the whole interface.</h2>
+    <h2 id="look-title">One page for the whole node.</h2>
     <p class="sub">
-      One small web UI over the same catalog other people fetch from. Paste a token to
-      write; reads stay public, because that is what makes a node useful.
+      A small web UI over the catalog other people fetch from. Paste a token to write;
+      reads stay public.
     </p>
     <div class="shots">
       <figure class="shot" style="margin:0">
@@ -491,15 +499,14 @@
         <summary>Does it work with the tools I already use?</summary>
         <p>Verified files are hardlinked into the Hugging Face cache (same layout
         <code>from_pretrained</code> expects), imported into Ollama without a
-        second copy, or left as a plain directory for llama.cpp and LM Studio.
-        Nothing is converted, so there is no second 100 GB to store.</p>
+        re-encode, or left as a plain directory for llama.cpp and LM Studio.
+        A hardlink needs the cache on the same filesystem; otherwise you get a copy.</p>
       </details>
       <details>
         <summary>Is my download private?</summary>
         <p>No. A swarm is public by design: peers see your IP, as they do in any
         BitTorrent client. Planula does not call home, run analytics, or need an
-        account — but public does not mean anonymous, and the docs say so
-        plainly.</p>
+        account. Public does not mean anonymous.</p>
       </details>
     </div>
   </section>
@@ -508,7 +515,7 @@
     <div class="cta">
       <div>
         <h2>Start a node. Or just fetch a model.</h2>
-        <p>Apache-2.0 code, CC0 catalog metadata. Mirror the catalog, fork the tool, run it on a laptop or a VPS.</p>
+        <p>Apache-2.0 code, CC0 catalog metadata. Mirror the catalog, or run a node on whatever machine you already have.</p>
       </div>
       <div class="hero-actions" style="margin:0">
         <a class="btn primary" href="/docs/install/">Install <span aria-hidden="true">→</span></a>

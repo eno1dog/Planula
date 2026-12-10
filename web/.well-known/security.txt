@@ -1,4 +1,5 @@
 Contact: mailto:security@planula.dev
+Contact: https://github.com/eno1dog/Planula/security/advisories/new
 Expires: 2027-12-31T00:00:00.000Z
 Canonical: https://planula.dev/.well-known/security.txt
 Policy: https://github.com/eno1dog/Planula/blob/main/SECURITY.md
