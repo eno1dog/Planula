@@ -1132,7 +1132,12 @@ def get(
     src_path = Path(source) if not source.startswith("magnet:") else None
 
     # --- resolve source -----------------------------------------------------
-    if src_path is not None and src_path.exists():
+    if source.startswith("magnet:"):
+        # Metadata (name, files) arrives from a peer or the DHT; there is no
+        # local file to stat. This used to fall through to "no such file"
+        # because only a path source was considered.
+        pass
+    elif src_path is not None and src_path.exists():
         pass  # a .torrent file
     elif src_path is not None and "/" in source:
         # looks like org/model -> catalog lookup

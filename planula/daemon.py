@@ -279,7 +279,10 @@ class Daemon:
                     handle.resume()
                 tid = _canonical_tid(handle)
                 with self.lock:
-                    self.torrents.setdefault(tid, prior)
+                    for key, rec in list(self.torrents.items()):
+                        if rec is prior and key != tid:
+                            self.torrents.pop(key, None)
+                    self.torrents[tid] = prior
                 return {"id": tid, "name": st.name or tid, "alreadyActive": True}
         try:
             handle = engine.add_torrent(
@@ -398,9 +401,11 @@ class Daemon:
         with the candidates rather than guessed.
         """
         wanted = (wanted or "").strip().lower()
-        if wanted in self.torrents:
-            return wanted
-        candidates = {tid for tid in self.torrents if tid.startswith(wanted)}
+        with self.lock:
+            if wanted in self.torrents:
+                return wanted
+            known = list(self.torrents)
+        candidates = {tid for tid in known if tid.startswith(wanted)}
         for handle in self.ses.get_torrents():
             try:
                 if not handle.is_valid():
@@ -492,6 +497,18 @@ class Daemon:
             if not h.is_valid():
                 continue
             st = h.status()
+            if getattr(st, "has_metadata", False):
+                # A magnet gives us only the infohash in its URI. Once metadata
+                # arrives a hybrid torrent has both, and the rest of the daemon
+                # (status, resume files, stop) keys on v1. Move the record so
+                # one transfer has one id.
+                canonical = _canonical_tid(h)
+                if canonical != tid:
+                    with self.lock:
+                        if self.torrents.get(tid) is rec:
+                            self.torrents.pop(tid, None)
+                        self.torrents.setdefault(canonical, rec)
+                    tid = canonical
             if st.is_seeding and not rec["settled"]:
                 try:
                     h.flush_cache()
