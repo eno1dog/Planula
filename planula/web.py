@@ -85,7 +85,8 @@ class WebUI:
         self.catalog_dir = Path(catalog_dir).expanduser()
         if not (self.catalog_dir / cat.INDEX_NAME).is_file():
             raise FileNotFoundError(
-                f"no catalog at {self.catalog_dir} — run `planula init {self.catalog_dir}`"
+                f"no catalog at {self.catalog_dir} — run `planula init` "
+                "to create one (or `planula init DIR` for another location)"
             )
         if token and no_token:
             raise ValueError("--token and --no-token contradict each other")

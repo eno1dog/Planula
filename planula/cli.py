@@ -336,10 +336,15 @@ def web(
     cat_dir = catalog_dir or os.environ.get("PLANULA_CATALOG") or (keys.DEFAULT_DIR / "catalog")
     cat_dir = Path(cat_dir).expanduser()
     if not (cat_dir / "index.json").is_file():
+        # The default location is what `planula init` creates, so the command in
+        # the hint should be the one a user can type without arguments.
+        init_cmd = (
+            "planula init" if cat_dir == keys.DEFAULT_DIR / "catalog" else f"planula init {cat_dir}"
+        )
         err.print(
             f"[red]no catalog at {cat_dir}[/red]\n"
-            f"[cyan]hint:[/cyan] `planula init {cat_dir}` creates one (publisher key "
-            f"+ catalog), then `planula catalog add <packed-dir>`"
+            f"[cyan]hint:[/cyan] `{init_cmd}` creates a publisher key and an empty "
+            "catalog; `planula catalog add <packed-dir>` indexes a model into it"
         )
         raise typer.Exit(2)
     dl_root = downloads or DEFAULT_DOWNLOADS
@@ -1278,24 +1283,37 @@ def get(
 
     # landing zones
     if m and "hf" in runners:
-        snapshot = hf_cache.install_to_hf_cache(m["modelId"], m, dest, torrent_name)
-        console.print(f"[green]✓[/green] Installed to HF cache: {snapshot}", soft_wrap=True)
-        ggufs = hf_cache.find_in_snapshot(snapshot, ".gguf")
-        if ggufs:
-            g = ggufs[0]
-            # soft_wrap: these are commands to copy, not prose to reflow.
-            console.print(f"  llama.cpp: {hf_cache.llamacpp_hint(g)}", soft_wrap=True)
+        # The bytes are downloaded and verified by now; a landing-zone problem
+        # must not turn that into a traceback. The web UI reports the same
+        # failure as a note, so the CLI does too.
+        try:
+            snapshot = hf_cache.install_to_hf_cache(m["modelId"], m, dest, torrent_name)
+        except (OSError, ValueError) as e:
             console.print(
-                f"  lmstudio: {hf_cache.lmstudio_import_hint(g, m['modelId'])}",
+                f"[yellow]⚠ could not install to the HF cache: {e}[/yellow]\n"
+                f"  the verified files are at {dest}; set HF_HOME to a writable "
+                "cache, or pass --runner none to skip landing.",
                 soft_wrap=True,
             )
-        console.print(
-            f"  load with transformers: from_pretrained({m['modelId']!r}, local_files_only=True)"
-        )
-        if "ollama" not in runners and ollama_runner.ollama_installed():
+        else:
+            console.print(f"[green]✓[/green] Installed to HF cache: {snapshot}", soft_wrap=True)
+            ggufs = hf_cache.find_in_snapshot(snapshot, ".gguf")
+            if ggufs:
+                g = ggufs[0]
+                # soft_wrap: these are commands to copy, not prose to reflow.
+                console.print(f"  llama.cpp: {hf_cache.llamacpp_hint(g)}", soft_wrap=True)
+                console.print(
+                    f"  lmstudio: {hf_cache.lmstudio_import_hint(g, m['modelId'])}",
+                    soft_wrap=True,
+                )
             console.print(
-                "  [dim]ollama:   re-run with --runner ollama to auto-import (zero-copy)[/dim]"
+                f"  load with transformers: from_pretrained({m['modelId']!r}, "
+                "local_files_only=True)"
             )
+            if "ollama" not in runners and ollama_runner.ollama_installed():
+                console.print(
+                    "  [dim]ollama:   re-run with --runner ollama to auto-import (zero-copy)[/dim]"
+                )
     if m and "ollama" in runners:
         try:
             created = ollama_runner.install_to_ollama(m, dest)
