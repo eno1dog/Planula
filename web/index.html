@@ -117,8 +117,11 @@
     overflow: hidden; max-width: 620px;
   }
   .install .sigil { display: grid; place-items: center; width: 40px; color: var(--teal-dim); border-right: 1px solid var(--line-soft); font: 500 13px/1 var(--mono); }
+  /* The command may wrap between "install" and the URL, never inside the URL:
+     a half-shown repository path reads as a broken link. */
   .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13px; color: #cfe6f2;
-    white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
+    white-space: normal; overflow-wrap: anywhere; }
+  .install code .url { white-space: nowrap; }
   .install code .p { color: var(--mute); }
   .copy {
     border: 0; border-left: 1px solid var(--line-soft); background: transparent;
@@ -195,6 +198,17 @@
   @media (max-width: 560px) {
     .term { white-space: pre-wrap; overflow-wrap: anywhere; }
     .install code { font-size: 12.5px; }
+    /* The copy button takes its own row rather than sitting over the URL. */
+    .install { flex-wrap: wrap; }
+    .install .copy { flex: 1 0 100%; border-left: 0; border-top: 1px solid var(--line-soft); padding: 9px 0; }
+  }
+  @media (max-width: 380px) {
+    /* 40 characters of mono still has to fit a 360px viewport. */
+    .install code { font-size: 11.5px; }
+  }
+  @media (max-width: 340px) {
+    /* Below this the URL cannot fit on one line; break it rather than clip it. */
+    .install code .url { white-space: normal; overflow-wrap: anywhere; }
   }
 
   /* --- checks ---------------------------------------------------------- */
@@ -309,7 +323,7 @@
 
         <div class="install">
           <span class="sigil" aria-hidden="true">$</span>
-          <code id="install-cmd"><span class="p">uv tool install</span> git+https://github.com/eno1dog/Planula</code>
+          <code id="install-cmd"><span class="p">uv tool install</span> <span class="url">git+https://github.com/eno1dog/Planula</span></code>
           <button class="copy" type="button" data-copy="#install-cmd">copy</button>
         </div>
         <p class="under-install">
