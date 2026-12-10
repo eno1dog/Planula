@@ -737,21 +737,25 @@ def init(
         except FileExistsError:  # another process won the O_EXCL race
             rec = keys.load_publisher()
         console.print(f"[green]✓[/green] publisher key: {rec['keyId']}")
-        console.print(f"  [dim]private: {keys.KEY_FILE} (back this up, keep it secret)[/dim]")
+        # soft_wrap: a path broken across lines cannot be copied out of the terminal.
+        console.print(
+            f"  [dim]private: {keys.KEY_FILE} (back this up, keep it secret)[/dim]",
+            soft_wrap=True,
+        )
 
     try:
         cat.init(directory)
     except (cat.CatalogError, OSError) as e:
         err.print(f"[red]cannot create the catalog at {directory}: {e}[/red]")
         raise typer.Exit(2) from e
-    console.print(f"[green]✓[/green] catalog at {directory}")
+    console.print(f"[green]✓[/green] catalog at {directory}", soft_wrap=True)
 
     default_catalog = Path(os.environ.get("PLANULA_CATALOG") or (keys.DEFAULT_DIR / "catalog"))
     web_hint = (
         "planula web" if directory == default_catalog else f"planula web --catalog {directory}"
     )
     console.print("\nnext:")
-    console.print(f"  [cyan]{web_hint}[/cyan]  # the UI, catalog and a daemon")
+    console.print(f"  [cyan]{web_hint}[/cyan]  # the UI, catalog and a daemon", soft_wrap=True)
     console.print(
         "  [cyan]planula pack DIR --name org/model --license Apache-2.0[/cyan]  # publish"
     )
@@ -766,7 +770,7 @@ def keygen() -> None:
         raise typer.Exit(1)
     rec = keys.keygen()
     console.print(f"[green]✓[/green] Publisher key: {rec['keyId']}")
-    console.print(f"  private: {keys.KEY_FILE} (keep secret)")
+    console.print(f"  private: {keys.KEY_FILE} (keep secret)", soft_wrap=True)
 
 
 @app.command()
@@ -779,7 +783,12 @@ def pack(
     base_model: str = typer.Option(None, "--base-model", help="Upstream base model id"),
     description: str = typer.Option("", "--description"),
     v2_only: bool = typer.Option(False, "--v2-only", help="Pure v2 torrent (smaller swarm)"),
-    allow_restricted: bool = typer.Option(False, "--allow-restricted"),
+    allow_restricted: bool = typer.Option(
+        False,
+        "--allow-restricted",
+        help="Pack a redistribution-restricted licence (Llama, Gemma, Qwen). "
+        "Requires the upstream LICENSE and NOTICE in the payload.",
+    ),
     allow_check_failures: bool = typer.Option(
         False,
         "--allow-check-failures",

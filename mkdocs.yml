@@ -92,7 +92,8 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      base_path: ["."]  # changelog page includes CHANGELOG.md from the repo root
   - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true

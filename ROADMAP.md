@@ -27,6 +27,9 @@ is the live version of this page. `good first issue` items are pulled from here.
       and index-diff checks
 - [ ] One-command VPS deploy (compose file is there; needs a documented path)
 - [ ] Manifest interop with Model Torrent / unmuzzle index formats
+- [ ] Docs toolchain: MkDocs Material reaches end of life on 2027-05-05 and
+      Zensical is its successor. Review the migration a release or two before
+      that, not after.
 
 ## Later — making it a network
 

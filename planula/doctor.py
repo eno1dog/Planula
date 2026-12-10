@@ -153,6 +153,21 @@ def _check_libtorrent_v2() -> Check:
     return Check("libtorrent-v2", "BitTorrent v2 support", OK, f"libtorrent {raw}")
 
 
+def _short(path: object) -> str:
+    """Home-relative path for display.
+
+    A deep `$PLANULA_HOME` used to fold mid-token in the table, which made the
+    path unreadable and uncopyable. `~` keeps it short and still exact.
+    """
+    text = str(path)
+    home = str(Path.home())
+    if text == home:
+        return "~"
+    if text.startswith(home + os.sep):
+        return "~" + text[len(home) :]
+    return text
+
+
 def _check_home() -> Check:
     from .keys import DEFAULT_DIR
 
@@ -168,10 +183,10 @@ def _check_home() -> Check:
             "home",
             "State directory",
             FAIL,
-            f"{home}: {e}",
+            f"{_short(home)}: {e}",
             "Set PLANULA_HOME to a writable directory.",
         )
-    return Check("home", "State directory", OK, str(home))
+    return Check("home", "State directory", OK, _short(home))
 
 
 def _check_disk() -> Check:
@@ -183,7 +198,7 @@ def _check_disk() -> Check:
         free = shutil.disk_usage(target).free
     except OSError as e:
         return Check("disk", "Free disk space", FAIL, str(e), "Choose a different PLANULA_HOME.")
-    human = f"{free / 1e9:.1f} GB free at {target}"
+    human = f"{_short(target)}: {free / 1e9:.1f} GB free"
     if free < MIN_FREE_BYTES:
         return Check(
             "disk",
@@ -207,7 +222,7 @@ def _check_hf_cache() -> Check:
             "hf-cache",
             "Hugging Face cache",
             FAIL,
-            f"{base}: {e}",
+            f"{_short(base)}: {e}",
             "Set HF_HOME to a writable directory; --runner hf needs it.",
         )
     same_fs = _same_filesystem(base)
@@ -216,7 +231,9 @@ def _check_hf_cache() -> Check:
         if same_fs
         else "different filesystem from PLANULA_HOME (landing will copy)"
     )
-    return Check("hf-cache", "Hugging Face cache", OK if same_fs else WARN, f"{base} — {note}")
+    return Check(
+        "hf-cache", "Hugging Face cache", OK if same_fs else WARN, f"{_short(base)} — {note}"
+    )
 
 
 def _same_filesystem(other: Path) -> bool:
@@ -274,21 +291,21 @@ def _check_publisher_key() -> Check:
                     "publisher-key",
                     "Publisher key",
                     WARN,
-                    f"{keys.KEY_FILE} ({rec.get('keyId')}, mode {mode})",
+                    f"{_short(keys.KEY_FILE)} ({rec.get('keyId')}, mode {mode})",
                     "Key is readable by others; `chmod 600` it.",
                 )
             return Check(
                 "publisher-key",
                 "Publisher key",
                 OK,
-                f"{rec.get('keyId')} at {keys.KEY_FILE}",
+                f"{rec.get('keyId')} at {_short(keys.KEY_FILE)}",
             )
         except Exception as e:  # noqa: BLE001
             return Check(
                 "publisher-key",
                 "Publisher key",
                 FAIL,
-                f"{keys.KEY_FILE}: {e}",
+                f"{_short(keys.KEY_FILE)}: {e}",
                 "Delete and re-run `planula keygen` if the file is corrupt.",
             )
     return Check(
@@ -312,14 +329,14 @@ def _check_catalog() -> Check:
             "catalog",
             "Catalog (optional)",
             WARN,
-            f"{source}: {e}",
+            f"{_short(source)}: {e}",
             "`planula init` creates one; downloading works with --catalog URL.",
         )
     return Check(
         "catalog",
         "Catalog (optional)",
         OK,
-        f"{len(index.get('models', []))} model(s) at {source}",
+        f"{len(index.get('models', []))} model(s) at {_short(source)}",
     )
 
 
