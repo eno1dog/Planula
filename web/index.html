@@ -388,13 +388,13 @@
         <p>Create a publisher key and a catalog, hash the payload, build a hybrid torrent, sign the manifest.</p>
         <pre class="term"><span class="p">$</span> planula init
 <span class="p">$</span> planula pack ./my-model \
-    --license Apache-2.0
-<span class="c"># manifest.json · SHA256SUMS · .torrent</span></pre>
+    --name acme/my-model --license Apache-2.0
+<span class="c"># acme__my-model.planula/{manifest.json, SHA256SUMS, .torrent}</span></pre>
       </div>
       <div class="step">
         <h3>Seed and index</h3>
         <p>Index the release in the catalog <code>init</code> made, then serve it.</p>
-        <pre class="term"><span class="p">$</span> planula catalog add ./my-model.planula
+        <pre class="term"><span class="p">$</span> planula catalog add ./acme__my-model.planula
 <span class="p">$</span> planula web --bind 0.0.0.0
 <span class="c"># UI on :8080 · peers on :6881</span></pre>
       </div>

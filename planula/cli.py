@@ -83,7 +83,10 @@ def _ensure_publisher() -> dict:
     except FileNotFoundError:
         with console.status("No publisher key found — generating one..."):
             rec = keys.keygen()
-        console.print(f"[green]✓[/green] Generated publisher key {rec['keyId']} at {keys.KEY_FILE}")
+        console.print(
+            f"[green]✓[/green] Generated publisher key {rec['keyId']} at {keys.KEY_FILE}",
+            soft_wrap=True,  # the path is the point; do not break it mid-token
+        )
         return rec
 
 
@@ -779,9 +782,13 @@ def init(
     console.print("\nnext:")
     console.print(f"  [cyan]{web_hint}[/cyan]  # the UI, catalog and a daemon", soft_wrap=True)
     console.print(
-        "  [cyan]planula pack DIR --name org/model --license Apache-2.0[/cyan]  # publish"
+        "  [cyan]planula pack DIR --name org/model --license Apache-2.0[/cyan]  # publish",
+        soft_wrap=True,
     )
-    console.print("  [cyan]planula get org/model --catalog URL[/cyan]                # download")
+    console.print(
+        "  [cyan]planula get org/model --catalog URL[/cyan]                # download",
+        soft_wrap=True,
+    )
 
 
 @app.command()
