@@ -116,6 +116,24 @@ def check(*, tag: str | None = None) -> list[str]:
     if f"version: {version}" not in citation:
         problems.append(f"CITATION.cff does not say version: {version}")
 
+    # RFC 9116: an Expires in the past means a reporter is told to ignore the
+    # file. Catch it here rather than on the day it lapses.
+    sec_txt = ROOT / "web" / ".well-known" / "security.txt"
+    if sec_txt.is_file():
+        import datetime as _dt
+
+        m = re.search(r"^Expires:\s*(\S+)", sec_txt.read_text(), re.MULTILINE)
+        if not m:
+            problems.append("web/.well-known/security.txt has no Expires field")
+        else:
+            try:
+                when = _dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+            except ValueError:
+                problems.append(f"security.txt Expires is not ISO 8601: {m.group(1)!r}")
+            else:
+                if when <= _dt.datetime.now(_dt.UTC):
+                    problems.append("web/.well-known/security.txt has expired — update Expires")
+
     for name in _foreign_org_files():
         problems.append(f"{name} mentions the nonexistent second org")
 

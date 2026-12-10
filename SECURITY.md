@@ -25,9 +25,10 @@ Use either channel:
 
 1. **GitHub private vulnerability reporting** (preferred) —
    <https://github.com/eno1dog/Planula/security/advisories/new>
-2. **Email** — `security@planula.dev`. Encrypt with the maintainer key
-   fingerprint published at <https://planula.dev/.well-known/security.txt> if
-   the report contains exploit details you would rather not send in cleartext.
+2. **Email** — `security@planula.dev`, once the domain is live. There is no
+   publishing key yet, so the address is for reports you are comfortable
+   sending in cleartext; if yours is not, use channel 1. When a key exists its
+   fingerprint goes in <https://planula.dev/.well-known/security.txt>.
 
 A useful report includes: affected version (`planula --version`), platform and
 Python version, the command or code path involved, a minimal reproduction, and
