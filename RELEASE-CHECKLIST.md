@@ -23,7 +23,7 @@ These are account and repository settings, not files. They only need doing once.
 | TestPyPI | project `planula` | Separate account, separate publisher record. |
 | GitHub | `eno1dog/Planula` | Change every URL in the repo if you use a different owner. |
 | GHCR | `ghcr.io/eno1dog/planula` | Created automatically on first push. |
-| Domain | `planula.dev`, `planula.org` | `planula.dev` is served by Cloudflare Pages, not GitHub Pages (`scripts/deploy_site.sh`); it is referenced in the README, SECURITY.md, and CITATION.cff. |
+| Domain | `planula.dev`, `planula.org` | `planula.dev` is served by Cloudflare Pages, not GitHub Pages (`scripts/deploy_site.sh`); it is referenced in the README, SECURITY.md, and CITATION.cff. Attaching the custom domain does **not** create the DNS record — add `CNAME planula.dev -> planula-dev.pages.dev`, proxied, in the zone's DNS tab. Without it the deployment is reachable only at `*.pages.dev`. |
 | Email | `security@`, `conduct@` | Must actually deliver before SECURITY.md and CODE_OF_CONDUCT.md go public. A dead address is worse than none. |
 
 ### 0.2 PyPI trusted publishers
