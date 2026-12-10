@@ -17,10 +17,8 @@ Checks are honest about what they could not run: unavailable inputs become
 from __future__ import annotations
 
 import json
-import os
-import stat
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import rfc8785
@@ -48,8 +46,7 @@ class Check:
     detail: str = ""
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "title": self.title,
-                "status": self.status, "detail": self.detail}
+        return {"id": self.id, "title": self.title, "status": self.status, "detail": self.detail}
 
 
 @dataclass
@@ -105,8 +102,9 @@ def check_gguf_file(path: Path) -> tuple[str, str]:
     tensors = int.from_bytes(head[8:16], "little")
     kv = int.from_bytes(head[16:24], "little")
     if tensors > MAX_GGUF_TENSORS or kv > MAX_GGUF_KEYS:
-        return FAIL, (f"pathological metadata ({tensors} tensors, {kv} keys) — "
-                      "corrupt or hostile file")
+        return FAIL, (
+            f"pathological metadata ({tensors} tensors, {kv} keys) — corrupt or hostile file"
+        )
     return PASS, f"GGUF v{version}, {tensors} tensors, {kv} metadata keys"
 
 
@@ -124,8 +122,9 @@ def check_safetensors_file(path: Path) -> tuple[str, str]:
         if hlen == 0 or hlen > MAX_ST_HEADER:
             return FAIL, f"absurd header length {hlen}"
         if 8 + hlen > size:
-            return FAIL, (f"header claims {hlen} bytes but file is only "
-                          f"{size} — truncated or hostile")
+            return FAIL, (
+                f"header claims {hlen} bytes but file is only {size} — truncated or hostile"
+            )
         with open(path, "rb") as f:
             f.seek(8)
             try:
@@ -148,12 +147,13 @@ def check_safetensors_file(path: Path) -> tuple[str, str]:
         except (TypeError, ValueError) as er:
             return FAIL, f"tensor {key!r} bad data_offsets: {er}"
         if not (0 <= s <= e <= size - data_start):
-            return FAIL, (f"tensor {key!r} region [{s}, {e}) exceeds data area "
-                          f"(0, {size - data_start}]")
+            return FAIL, (
+                f"tensor {key!r} region [{s}, {e}) exceeds data area (0, {size - data_start}]"
+            )
         regions.append((s, e))
         tensors += 1
     regions.sort()
-    for (s1, e1), (s2, _e2) in zip(regions, regions[1:]):
+    for (_s1, e1), (s2, _e2) in zip(regions, regions[1:], strict=True):
         if s2 < e1:
             return FAIL, "overlapping tensor regions — hostile header"
     return PASS, f"{tensors} tensors, regions within bounds"
@@ -178,8 +178,7 @@ def _check_payload_paths(files: list[dict], content_dir: Path | None) -> Check:
     for f in files:
         p = f.get("path", "")
         parts = Path(p).parts
-        if (p.startswith("/") or "\\" in p or ".." in parts or "\x00" in p
-                or not p.strip()):
+        if p.startswith("/") or "\\" in p or ".." in parts or "\x00" in p or not p.strip():
             c.status = FAIL
             c.detail = f"unsafe path in manifest: {p!r}"
             return c
@@ -208,8 +207,10 @@ def _check_exec_risk(manifest: dict) -> Check:
         if risk or f.get("execRisk"):
             risky.append(f["path"])
     if risky:
-        c.status, c.detail = FAIL, (
-            "pickle-family formats execute code on load: " + ", ".join(risky[:5]))
+        c.status, c.detail = (
+            FAIL,
+            ("pickle-family formats execute code on load: " + ", ".join(risky[:5])),
+        )
     else:
         c.status, c.detail = PASS, "no pickle-family formats"
     return c
@@ -303,8 +304,8 @@ def _check_chat_template(files: list[dict], content_dir: Path | None) -> Check:
         c.status, c.detail = SKIP, "content not on disk"
         return c
     tok_cfg = Path(content_dir) / next(
-        (f["path"] for f in files if Path(f["path"]).name == "tokenizer_config.json"),
-        "")
+        (f["path"] for f in files if Path(f["path"]).name == "tokenizer_config.json"), ""
+    )
     if tok_cfg and str(tok_cfg) != str(content_dir):
         try:
             cfg = json.loads(tok_cfg.read_text())
@@ -333,6 +334,7 @@ def probe_webseed(root: str, file_path: str, expected_size: int | None = None) -
     it reports must match the manifest (catches wrong-root / stale mirrors)."""
     import re
     import urllib.request
+
     url = root.rstrip("/") + "/" + file_path.lstrip("/")
     req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
     try:
@@ -345,12 +347,16 @@ def probe_webseed(root: str, file_path: str, expected_size: int | None = None) -
     if code == 206:
         mo = re.match(r"bytes 0-0/(\d+)$", cr.strip())
         if mo and expected_size is not None and int(mo.group(1)) != expected_size:
-            return FAIL, (f"serves {int(mo.group(1))} bytes, manifest says "
-                          f"{expected_size} — wrong root or stale mirror")
+            return FAIL, (
+                f"serves {int(mo.group(1))} bytes, manifest says "
+                f"{expected_size} — wrong root or stale mirror"
+            )
         return PASS, f"range ok (206, {cr or 'no size reported'})"
     if code == 200:
-        return FAIL, "no Range support (HTTP 200 to a range request) — " \
-                     "v2/hybrid webseeds must serve 206s"
+        return (
+            FAIL,
+            "no Range support (HTTP 200 to a range request) — v2/hybrid webseeds must serve 206s",
+        )
     return FAIL, f"HTTP {code}"
 
 
@@ -367,15 +373,15 @@ def run_checks(
 ) -> Report:
     """Run the full check suite. Available inputs decide depth:
 
-      content_dir   deep per-file checks (formats, sizes, symlinks)
-      torrent_file  btih cross-check against the signed manifest
-      check_webseeds live range/size probes of the availability floor
+    content_dir   deep per-file checks (formats, sizes, symlinks)
+    torrent_file  btih cross-check against the signed manifest
+    check_webseeds live range/size probes of the availability floor
     """
     files = manifest.get("files", [])
     report = Report(
         model_id=manifest.get("modelId", "?"),
         revision=manifest.get("revision", "?"),
-        generated_at=datetime.now(timezone.utc).isoformat(),
+        generated_at=datetime.now(UTC).isoformat(),
     )
 
     # 1. signature — the trust root
@@ -411,6 +417,7 @@ def run_checks(
     else:
         try:
             from .catalog import verify_torrent_matches
+
             verify_torrent_matches(str(torrent_file), manifest)
             c.status, c.detail = PASS, "btih matches signed magnet"
         except Exception as e:  # noqa: BLE001
@@ -442,13 +449,18 @@ def checks_digest(report: Report | dict) -> str:
     checks = report.as_dict()["checks"] if isinstance(report, Report) else report["checks"]
     pairs = sorted((c["id"], c["status"]) for c in checks)
     import hashlib
-    return hashlib.sha256(rfc8785.dumps(
-        [{"id": i, "status": s} for i, s in pairs])).hexdigest()[:16]
+
+    return hashlib.sha256(rfc8785.dumps([{"id": i, "status": s} for i, s in pairs])).hexdigest()[
+        :16
+    ]
 
 
 def report_from_dict(d: dict) -> Report:
-    r = Report(model_id=d.get("modelId", "?"), revision=d.get("revision", "?"),
-               generated_at=d.get("generatedAt", ""))
+    r = Report(
+        model_id=d.get("modelId", "?"),
+        revision=d.get("revision", "?"),
+        generated_at=d.get("generatedAt", ""),
+    )
     for c in d.get("checks", []):
         r.checks.append(Check(**c))
     return r
@@ -459,7 +471,4 @@ def is_symlink_free(path: Path) -> bool:
     path = Path(path)
     if path.is_file():
         return not path.is_symlink()
-    for p in path.rglob("*"):
-        if p.is_symlink():
-            return False
-    return True
+    return all(not p.is_symlink() for p in path.rglob("*"))

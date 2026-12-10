@@ -41,6 +41,7 @@ class DaemonError(Exception):
 
 def daemon_url(explicit: str | None = None) -> str:
     import os
+
     return explicit or os.environ.get("PLANULA_DAEMON", DEFAULT_URL)
 
 
@@ -48,8 +49,11 @@ def daemon_url(explicit: str | None = None) -> str:
 
 
 STATE_NAMES = {
-    1: "checking", 2: "fetching-metadata", 3: "downloading",
-    4: "finished", 5: "seeding",
+    1: "checking",
+    2: "fetching-metadata",
+    3: "downloading",
+    4: "finished",
+    5: "seeding",
 }
 
 
@@ -88,10 +92,13 @@ class Daemon:
         save_path.mkdir(parents=True, exist_ok=True)
         peer_list = [(p.split(":")[0], int(p.split(":")[1])) for p in peers or []]
         handle = engine.add_torrent(
-            self.ses, source, save_path,
-            seed_mode=seed, peers=peer_list, resume_base=self.resume_base,
+            self.ses,
+            source,
+            save_path,
+            seed_mode=seed,
+            peers=peer_list,
+            resume_base=self.resume_base,
         )
-        st = handle.status()
         ih = handle.info_hashes()
         tid = str(ih.v1) if ih.has_v1() else str(ih.v2)
         with self.lock:
@@ -107,28 +114,32 @@ class Daemon:
             if not h.is_valid():
                 continue
             st = h.status()
-            out.append({
-                "id": tid,
-                "name": st.name,
-                "state": STATE_NAMES.get(int(st.state), str(st.state)),
-                "progress": st.progress,
-                "isSeeding": st.is_seeding,
-                "settled": rec["settled"],
-                "hasMetadata": st.has_metadata,
-                "peers": st.num_peers,
-                "downloadRate": st.download_rate,
-                "uploadRate": st.upload_rate,
-                "totalWanted": st.total_wanted,
-                "totalDone": st.total_wanted_done,
-                "savePath": st.save_path,
-                "infoHashV1": (str(ih.v1) if (ih := h.info_hashes()).has_v1() else None),
-                "infoHashV2": (str(ih.v2) if (ih := h.info_hashes()).has_v2() else None),
-            })
+            out.append(
+                {
+                    "id": tid,
+                    "name": st.name,
+                    "state": STATE_NAMES.get(int(st.state), str(st.state)),
+                    "progress": st.progress,
+                    "isSeeding": st.is_seeding,
+                    "settled": rec["settled"],
+                    "hasMetadata": st.has_metadata,
+                    "peers": st.num_peers,
+                    "downloadRate": st.download_rate,
+                    "uploadRate": st.upload_rate,
+                    "totalWanted": st.total_wanted,
+                    "totalDone": st.total_wanted_done,
+                    "savePath": st.save_path,
+                    "infoHashV1": (str(ih.v1) if (ih := h.info_hashes()).has_v1() else None),
+                    "infoHashV2": (str(ih.v2) if (ih := h.info_hashes()).has_v2() else None),
+                }
+            )
         return {
             "ok": True,
             "version": __version__,
             "uptime": round(time.time() - self.started, 1),
-            "dhtNodes": self.ses.status().dht_nodes if hasattr(self.ses.status(), "dht_nodes") else None,
+            "dhtNodes": self.ses.status().dht_nodes
+            if hasattr(self.ses.status(), "dht_nodes")
+            else None,
             "torrents": out,
         }
 
@@ -192,8 +203,7 @@ class Daemon:
             elif isinstance(a, lt.save_resume_data_failed_alert):
                 try:
                     ih = a.handle.info_hashes()
-                    self._resume_requested.pop(
-                        str(ih.v1) if ih.has_v1() else str(ih.v2), None)
+                    self._resume_requested.pop(str(ih.v1) if ih.has_v1() else str(ih.v2), None)
                 except Exception:  # noqa: BLE001
                     pass
         with self.lock:
@@ -226,8 +236,8 @@ class Daemon:
             fs = ti.files()
             save = Path(handle.save_path())
             return all(
-                (save / fs.file_path(i)).is_file() and
-                (save / fs.file_path(i)).stat().st_size == fs.file_size(i)
+                (save / fs.file_path(i)).is_file()
+                and (save / fs.file_path(i)).stat().st_size == fs.file_size(i)
                 for i in range(ti.num_files())
                 if not fs.file_flags(i) & lt.file_flags_t.flag_pad_file
             )
@@ -256,8 +266,14 @@ class Daemon:
                 try:
                     path = urlparse(self.path).path
                     if path == "/ping":
-                        self._json(200, {"ok": True, "version": __version__,
-                                          "uptime": round(time.time() - daemon.started, 1)})
+                        self._json(
+                            200,
+                            {
+                                "ok": True,
+                                "version": __version__,
+                                "uptime": round(time.time() - daemon.started, 1),
+                            },
+                        )
                     elif path == "/status":
                         self._json(200, daemon.status())
                     else:
@@ -289,8 +305,10 @@ class Daemon:
         server = http.server.ThreadingHTTPServer((host, port), Handler)
         bound = server.server_address[1]
         self.http_port = bound
-        print(f"planula daemon {__version__} listening on http://{host}:{bound} "
-              f"(ctrl-c to stop)", flush=True)
+        print(
+            f"planula daemon {__version__} listening on http://{host}:{bound} (ctrl-c to stop)",
+            flush=True,
+        )
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
         try:
@@ -308,12 +326,16 @@ class Daemon:
 # --- client (used by the CLI) --------------------------------------------------
 
 
-def _request(base_url: str, method: str, path: str, body: dict | None = None, timeout: float = 10.0):
+def _request(
+    base_url: str, method: str, path: str, body: dict | None = None, timeout: float = 10.0
+):
     import urllib.request
+
     url = base_url.rstrip("/") + path
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"Content-Type": "application/json"} if data else {})
+    req = urllib.request.Request(
+        url, data=data, method=method, headers={"Content-Type": "application/json"} if data else {}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
@@ -326,18 +348,24 @@ def ping(base_url: str | None = None) -> dict | None:
         return None
 
 
-def add(base_url: str | None, source: str, dest: str, peers: list[str] | None = None,
-        seed: bool = False) -> dict:
-    return _request(daemon_url(base_url), "POST", "/add",
-                    {"source": source, "dest": dest, "peers": peers, "seed": seed})
+def add(
+    base_url: str | None, source: str, dest: str, peers: list[str] | None = None, seed: bool = False
+) -> dict:
+    return _request(
+        daemon_url(base_url),
+        "POST",
+        "/add",
+        {"source": source, "dest": dest, "peers": peers, "seed": seed},
+    )
 
 
 def status(base_url: str | None = None) -> dict:
     return _request(daemon_url(base_url), "GET", "/status")
 
 
-def wait_until_settled(base_url: str | None, tid: str, timeout: float = 1800.0,
-                       progress=None) -> dict:
+def wait_until_settled(
+    base_url: str | None, tid: str, timeout: float = 1800.0, progress=None
+) -> dict:
     """Poll the daemon until torrent tid is complete AND files are on disk."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

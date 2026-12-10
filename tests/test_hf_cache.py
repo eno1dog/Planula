@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from planula import hf_cache, manifest as mf
+from planula import hf_cache
+from planula import manifest as mf
 
 
 def test_install_to_hf_cache(tmp_path):
@@ -40,6 +39,7 @@ def test_install_to_hf_cache(tmp_path):
     assert (root / "refs" / "main").read_text() == m["revision"]
     # blob link is relative (relocatable cache)
     import os
+
     assert not os.path.isabs(os.readlink(snapshot / "config.json"))
 
 

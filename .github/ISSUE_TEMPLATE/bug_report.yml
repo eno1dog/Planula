@@ -1,0 +1,137 @@
+name: Bug report
+description: Something behaved incorrectly — a crash, a wrong result, a hang.
+title: "bug: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Before filing:
+
+        - Search existing issues — duplicate reports split the fix.
+        - If this is a **security** problem (signature bypass, path traversal,
+          SSRF, parser denial-of-service, key compromise), **stop and use
+          [private reporting](../security/advisories/new) instead.**
+        - Run `planula doctor --json` and paste the output below; it answers
+          half the questions we would otherwise ask.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: This is not a security vulnerability (those go to private reporting).
+          required: true
+        - label: I am running a release from PyPI or a current `main`, not a stale fork.
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Planula version
+      description: Output of `planula --version`.
+      placeholder: "planula 0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - uv tool install / uvx
+        - pipx
+        - pip inside a venv
+        - Docker image
+        - Homebrew
+        - Release binary
+        - From source (git clone)
+        - Other (say so below)
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python and platform
+      description: Output of `python -V` and your OS/arch.
+      placeholder: "3.13.4 on macOS 15.2 arm64"
+    validations:
+      required: true
+
+  - type: input
+    id: libtorrent
+    attributes:
+      label: libtorrent version
+      description: "`python -c \"import libtorrent; print(libtorrent.__version__)\"`, or the relevant line from `planula doctor`."
+      placeholder: "2.1.3"
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: planula doctor output
+      description: Paste `planula doctor --json`. Redact paths and IPs if you like.
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The actual behaviour. Include the full command you ran.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: |
+        The smallest reliable sequence. If it needs a specific manifest, magnet
+        URI, or catalog entry, include it — a redacted but structurally
+        identical one is fine.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and traceback
+      description: Redact local paths, IP addresses, and anything you consider private.
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: network
+    attributes:
+      label: Network conditions
+      description: VPN, CGNAT, symmetric NAT, corporate proxy, IPv6-only — these change swarm behaviour a lot.
+      placeholder: "home NAT, no VPN"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: coc
+    attributes:
+      label: Code of Conduct
+      options:
+        - label: I agree to follow this project's [Code of Conduct](../blob/main/CODE_OF_CONDUCT.md).
+          required: true

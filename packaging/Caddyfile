@@ -1,0 +1,51 @@
+# Caddy in front of `planula web`.
+#
+#   caddy run --config packaging/Caddyfile
+#
+# Replace the hostname and email. Caddy gets and renews TLS automatically.
+# The web UI sets its own security headers where it can; these cover the
+# static catalog responses too.
+
+{
+	email admin@example.com
+}
+
+planula.example.com {
+	encode zstd gzip
+
+	# Catalog files are content-addressed and signed; a short cache is fine.
+	@catalog path /catalog/*
+	header @catalog Cache-Control "public, max-age=300"
+	header @catalog X-Content-Type-Options "nosniff"
+
+	# Do not let a browser sniff the JSON index into something executable.
+	header /catalog/*.json Content-Type "application/json; charset=utf-8"
+
+	# The web UI is a single page; no framing, no referrer leakage.
+	header {
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		-Server
+	}
+
+	# Write endpoints are token-protected in the app; TLS is the other half.
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Forwarded-Proto {scheme}
+		flush_interval -1
+	}
+
+	log {
+		output file /var/log/caddy/planula-web.log
+		format json
+	}
+}
+
+# Optional: serve the payloads yourself instead of an object store.
+# models.example.com {
+# 	root * /srv/planula/models
+# 	file_server browse
+# 	header Cache-Control "public, max-age=31536000, immutable"
+# 	# Range requests are required for v2 webseeds; Caddy supports them.
+# }

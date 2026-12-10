@@ -1,0 +1,29 @@
+[Unit]
+Description=Planula range-capable webseed (BEP 19)
+Documentation=https://planula.dev/docs/self-hosting/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=planula
+Group=planula
+Environment=PLANULA_HOME=/var/lib/planula
+# The directory layout must mirror the webseed URLs in the manifests:
+#   <webseed-root>/<torrent-name>/<path-inside-torrent>
+ExecStart=/usr/local/bin/planula webseed /srv/planula/models --bind 127.0.0.1 --port 7338
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/planula/models
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

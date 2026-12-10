@@ -1,0 +1,247 @@
+# Troubleshooting
+
+Run `planula doctor` first. It checks the things that account for most failures:
+Python version, libtorrent and v2 support, PyNaCl, RFC 8785, disk space, the HF
+cache filesystem, keys, catalog, daemon, Ollama, and the default ports.
+
+```bash
+planula doctor
+planula doctor --json | jq
+```
+
+Exit code `1` means at least one check failed. Warnings are optional components
+and do not stop a download.
+
+## Install fails on Python 3.14
+
+libtorrent does not publish cp314 wheels or a source distribution, so the
+resolver fails. Planula declares `>=3.11,<3.14` for exactly this reason.
+
+Use Python 3.13:
+
+```bash
+uv python install 3.13
+uv tool install --python 3.13 planula
+```
+
+Do not pin Python to an older version on the project's behalf unless you know
+the platform has wheels. Windows arm64 and Linux armv7 also have no libtorrent
+wheels.
+
+## `No module named libtorrent`
+
+The wheel did not install, or you are running a different interpreter than the
+one that has it.
+
+```bash
+python -c "import libtorrent, sys; print(libtorrent.__version__, sys.executable)"
+planula doctor
+```
+
+If you installed with `uv tool`, the tool's environment is separate from your
+project venv. Reinstall the tool:
+
+```bash
+uv tool install --force --python 3.13 planula
+```
+
+## Zero peers, forever
+
+Zero peers is usually reachability, not a dead swarm.
+
+1. **Check the torrent is alive.** Does `planula status` show any peers? Is a
+   seeder or webseed configured?
+2. **Check the port.** The default is `6881` TCP and UDP. Forward it on your
+   router if you want incoming peers. A node behind CGNAT or a corporate
+   firewall may only make outgoing connections, which still works if a seeder
+   or webseed is reachable.
+3. **Try a direct peer.** On a LAN, bypass discovery and DHT:
+
+   ```bash
+   planula get model.torrent --peer 192.168.1.10:6881
+   ```
+
+4. **Check the webseed.** A magnet cannot fetch metadata from a webseed; BEP 19
+   serves pieces. Use the `.torrent` from the catalog, or pass the file
+   directly.
+
+If a public tracker is unreachable, DHT and PEX may still find peers. A swarm
+with only a webseed needs the `.torrent`; that is why catalogs serve both.
+
+## Webseed returns 403, 404, or ignores Range
+
+BEP 19 requires HTTP Range support. A host that returns the whole file for a
+`Range` request is not usable as a webseed, and Planula's probe will fail.
+
+- Check the URL root. It must be the directory that contains the torrent's
+  top-level name, not the model directory itself:
+
+  ```
+  https://cdn.example.com/models/my-model/weights.gguf
+  ```
+
+- Test it directly:
+
+  ```bash
+  curl -r 0-1023 -o /dev/null -w '%{http_code} %{size_download}\n' \
+    https://cdn.example.com/models/my-model/weights.gguf
+  ```
+
+  Expect `206` and `1024`. A `200` with the full size means Range is ignored.
+
+- Object stores need the right content type and public read policy. Some CDNs
+  cache a full response and then answer Range from cache incorrectly; purge it.
+
+Use `planula verify --no-webseed-check` only when you deliberately do not care
+about the webseed, for example offline CI.
+
+## `publisher key mismatch`
+
+A manifest is signed by a different key than the one pinned for that publisher.
+This is the TOFU check doing its job.
+
+- If the publisher really rotated keys, confirm it out of band (a signed
+  announcement, a release note, a fingerprint on their site) before accepting.
+- If this is a brand-new publisher and you trust the source, pass
+  `--accept-new-key`.
+- If you did not expect a change, stop. Do not delete
+  `known_publishers.json` to make the error go away; that discards the evidence.
+
+The pin store is `$PLANULA_HOME/known_publishers.json`. Back it up.
+
+## `publisher key revoked`
+
+The catalog's `revoked.json` contains the key that signed this manifest. `get`
+and `verify` refuse. There is no override by design. Use a catalog that has a
+valid, newer release, or contact the publisher.
+
+## `refusing exec-risk file`
+
+The payload contains a pickle-family file (`.bin`, `.pt`, `.pkl`, …), which can
+execute code when loaded. Planula refuses by default. `--allow-pickle` exists
+for people who understand the payload; it is not a fix for a model you do not
+trust.
+
+Prefer a safetensors or GGUF release. If none exists, treat the download as
+running untrusted code.
+
+## `verification FAILED`
+
+A file is missing, the size is wrong, or the SHA-256 does not match the signed
+manifest. The bytes are not installed.
+
+- Re-run `planula verify <dir> --manifest <manifest.json>` to see which file.
+- Delete the bad file and resume. Fastresume checks existing pieces, so a
+  re-`get` is not necessarily a full re-download.
+- If it fails again from multiple sources, the manifest or the payload is wrong.
+  Report it; that is a supply-chain issue, not a slow download.
+
+## Web UI returns 401 or refuses to publish
+
+`planula web --token` (or `PLANULA_TOKEN`) requires the token on POST actions:
+
+```bash
+curl -X POST http://127.0.0.1:8080/... \
+  -H "X-Planula-Token: $PLANULA_TOKEN"
+```
+
+The browser UI asks for it once and stores it in the page session. Catalog reads
+are public. If you did not set `--token`, actions are open, which is fine on
+loopback and a bad idea on a LAN.
+
+## Port already in use
+
+`doctor` checks `7337`, `7338`, and `8080`. Common causes:
+
+- a previous `planula web` still running;
+- a daemon on `7337` and a web node trying to start its own;
+- another service on `8080`.
+
+```bash
+lsof -nP -iTCP:8080 -sTCP:LISTEN
+```
+
+Run `web` and `daemon` one at a time; both want the peer port. Give a second
+seeder a different `--port`.
+
+## HF cache landing warns about a different filesystem
+
+Hardlink landing needs `PLANULA_HOME` and the HF cache on the same filesystem.
+Otherwise Planula copies, which doubles disk use. Move one, or accept the copy.
+
+```bash
+PLANULA_HOME=/data/planula HF_HOME=/data/hf planula get ...
+```
+
+Hardlinks also fail on exFAT/FAT32, SMB/NFS/FUSE mounts, cloud-sync folders
+(Dropbox, OneDrive, iCloud Drive), WSL2's `/mnt/c`, and Docker bind mounts from a
+macOS or Windows host. Named Docker volumes and native Linux filesystems work.
+On Windows, NTFS hardlinks need no admin rights — only symlinks do.
+
+## Ollama import leaves a blob the daemon cannot see
+
+Ollama's store is `$OLLAMA_MODELS` if set, else
+`/usr/share/ollama/.ollama/models` on a packaged Linux install, else
+`~/.ollama/models`. Planula picks a writable system store first, then the user
+store. If you run Ollama as a service and Planula as your own user, point both at
+the same place:
+
+```bash
+export OLLAMA_MODELS=/srv/ollama/models
+planula get org/model --runner ollama
+```
+
+Or run the CLI as the user that owns the store.
+
+## Disk full during a download
+
+`doctor` warns below 5 GB. A model needs its full size plus headroom for partial
+pieces and, if the cache is on another filesystem, a second copy.
+
+Delete stale downloads under `$PLANULA_HOME/downloads`, or point `--dest` at a
+larger volume. Do not delete the `.torrent` or manifest of a model you are still
+seeding.
+
+## `no catalog at ...`
+
+`planula web` and catalog lookups need `index.json`. Create one or point at the
+right directory:
+
+```bash
+planula catalog init ./catalog
+planula catalog add ./acme__mymodel.planula --catalog ./catalog
+planula get acme/mymodel --catalog ./catalog
+```
+
+`PLANULA_CATALOG` changes the default. The URL form must point at the directory
+that serves `index.json`, with a trailing slash if it is a prefix.
+
+## Windows: long paths and firewall prompts
+
+The HF cache path is deep
+(`models--org--name/snapshots/<40-hex>/<filename>.gguf`). Enable long paths
+(`LongPathsEnabled=1`) or set `HF_HOME` to a short root such as `C:\hf`.
+The first `--listen` triggers a Windows Firewall prompt; allow it or peers
+cannot reach you. Outbound transfers and DHT still work behind CGNAT, but no
+one can connect inbound.
+
+## The daemon is not reachable
+
+```bash
+planula status
+```
+
+No daemon means `get` runs inline and exits after verification unless you leave
+it seeding. Start one with `planula daemon`, or let `planula web` own it. Check
+`PLANULA_DAEMON` if you run it on another port. The control API has no
+authentication; keep it on loopback.
+
+## Where to get more detail
+
+- `planula --help`, and `planula <command> --help`.
+- [CLI reference](cli.md).
+- [Trust model](trust-model.md).
+- Logs: run the command in the foreground. The daemon and web UI log to their
+  own stdout/stderr; under systemd, use `journalctl -u planula-web -f`.
+- Bugs: open an issue with `planula doctor --json` and the failing command.
+  Security problems go to private reporting, never a public issue.

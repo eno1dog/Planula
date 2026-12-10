@@ -5,17 +5,15 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__
+from . import __version__, engine, hf_cache, keys, ollama_runner, publish, webseed_server
 from . import catalog as cat
 from . import daemon as dm
-from . import engine, hf_cache, keys, ollama_runner, publish, webseed_server
 from . import manifest as mf
 from . import torrent as tr
 from .web import WebUI
@@ -25,12 +23,26 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
 )
-catalog_app = typer.Typer(help="Build and verify a model catalog (discovery; trust stays in manifests)")
+catalog_app = typer.Typer(
+    help="Build and verify a model catalog (discovery; trust stays in manifests)"
+)
 app.add_typer(catalog_app, name="catalog")
 console = Console()
 err = Console(stderr=True)
 
 DEFAULT_DOWNLOADS = Path.home() / ".planula" / "downloads"
+
+
+@app.callback(invoke_without_command=True)
+def _root(
+    version: bool = typer.Option(
+        False, "--version", "-V", is_eager=True, help="Show the version and exit."
+    ),
+) -> None:
+    """Open-weight AI models, distributed by swarm. Every download founds a reef."""
+    if version:
+        console.print(f"planula {__version__}")
+        raise typer.Exit()
 
 
 def _ensure_publisher() -> dict:
@@ -39,10 +51,7 @@ def _ensure_publisher() -> dict:
     except FileNotFoundError:
         with console.status("No publisher key found — generating one..."):
             rec = keys.keygen()
-        console.print(
-            f"[green]✓[/green] Generated publisher key {rec['keyId']} "
-            f"at {keys.KEY_FILE}"
-        )
+        console.print(f"[green]✓[/green] Generated publisher key {rec['keyId']} at {keys.KEY_FILE}")
         return rec
 
 
@@ -59,14 +68,18 @@ def _parse_peers(peers: list[str] | None) -> list[tuple[str, int]]:
 
 def _progress_line(st) -> None:
     state = {
-        1: "checking", 2: "meta", 3: "downloading", 4: "finished", 5: "seeding",
+        1: "checking",
+        2: "meta",
+        3: "downloading",
+        4: "finished",
+        5: "seeding",
     }.get(int(st.state), str(st.state))
     bar_len = 24
     filled = int((st.progress or 0) * bar_len)
     bar = "█" * filled + "░" * (bar_len - filled)
     line = (
-        f"\r  {bar} {st.progress*100:5.1f}%  ↓{st.download_rate/1e6:6.1f}MB/s "
-        f"↑{st.upload_rate/1e6:5.1f}MB/s  peers:{st.num_peers:<3} {state:<12}"
+        f"\r  {bar} {st.progress * 100:5.1f}%  ↓{st.download_rate / 1e6:6.1f}MB/s "
+        f"↑{st.upload_rate / 1e6:5.1f}MB/s  peers:{st.num_peers:<3} {state:<12}"
     )
     sys.stderr.write(line)
     sys.stderr.flush()
@@ -76,11 +89,50 @@ def _progress_line(st) -> None:
 
 
 @app.command()
+def doctor(
+    json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
+) -> None:
+    """Check this installation: libraries, disk, HF cache, keys, daemon, ports."""
+    from planula import doctor as doc
+
+    report = doc.run_checks()
+    if json_out:
+        console.print_json(report.to_json())
+    else:
+        t = Table(title=f"planula {__version__} — install check", title_style="bold")
+        t.add_column("check")
+        t.add_column("status")
+        t.add_column("detail", overflow="fold")
+        icon = {
+            doc.OK: "[green]✓ ok[/green]",
+            doc.WARN: "[yellow]⚠ warn[/yellow]",
+            doc.FAIL: "[red]✗ fail[/red]",
+        }
+        for c in report.checks:
+            detail = c.detail
+            if c.hint and c.status != doc.OK:
+                detail = f"{detail}\n[dim]{c.hint}[/dim]"
+            t.add_row(c.title, icon[c.status], detail)
+        console.print(t)
+        s = report.summary
+        console.print(
+            f"[bold]{s[doc.OK]} ok[/bold], [yellow]{s[doc.WARN]} warnings[/yellow], "
+            f"[red]{s[doc.FAIL]} failures[/red]"
+        )
+        if not report.ok():
+            console.print("[cyan]hint:[/cyan] docs/troubleshooting.md")
+    if not report.ok():
+        raise typer.Exit(1)
+
+
+@app.command()
 def daemon(
     port: int = typer.Option(7337, "--port", help="Control API port"),
     bind: str = typer.Option("127.0.0.1", "--bind", help="Control API bind address"),
     listen: str = typer.Option("0.0.0.0:0", "--listen", help="BitTorrent listen interface:port"),
-    allow_private_webseeds: bool = typer.Option(False, "--allow-private-webseeds", help="Testing only"),
+    allow_private_webseeds: bool = typer.Option(
+        False, "--allow-private-webseeds", help="Testing only"
+    ),
 ) -> None:
     """Run a persistent transfer session (downloads survive CLI exit, DHT
     stays warm, seeding continues). Ctrl-C to stop."""
@@ -92,15 +144,15 @@ def daemon(
 
 
 @app.command()
-def status(url: str = typer.Option(None, "--url", help="Daemon URL (default $PLANULA_DAEMON)")) -> None:
+def status(
+    url: str = typer.Option(None, "--url", help="Daemon URL (default $PLANULA_DAEMON)"),
+) -> None:
     """Show what the daemon is doing."""
     if dm.ping(url) is None:
-        err.print("[yellow]no daemon running "
-                  f"(start one with `planula daemon`)[/yellow]")
+        err.print("[yellow]no daemon running (start one with `planula daemon`)[/yellow]")
         raise typer.Exit(1)
     st = dm.status(url)
-    t = Table(title=f"planula daemon — up {st['uptime']:.0f}s, "
-                   f"{st.get('dhtNodes') or 0} DHT nodes")
+    t = Table(title=f"planula daemon — up {st['uptime']:.0f}s, {st.get('dhtNodes') or 0} DHT nodes")
     t.add_column("model")
     t.add_column("progress", justify="right")
     t.add_column("peers", justify="right")
@@ -109,8 +161,11 @@ def status(url: str = typer.Option(None, "--url", help="Daemon URL (default $PLA
     t.add_column("state")
     for x in st["torrents"]:
         t.add_row(
-            x["name"], f"{x['progress']*100:5.1f}%", str(x["peers"]),
-            f"{x['downloadRate']/1e6:6.1f}", f"{x['uploadRate']/1e6:6.1f}",
+            x["name"],
+            f"{x['progress'] * 100:5.1f}%",
+            str(x["peers"]),
+            f"{x['downloadRate'] / 1e6:6.1f}",
+            f"{x['uploadRate'] / 1e6:6.1f}",
             "seeding" if x["isSeeding"] else ("settling" if x["settled"] else x["state"]),
         )
     console.print(t)
@@ -124,10 +179,12 @@ def stop(
 ) -> None:
     """Pause (and save resume data for) a daemon torrent."""
     import urllib.request
+
     req = urllib.request.Request(
         dm.daemon_url(url).rstrip("/") + "/stop",
         data=json.dumps({"id": torrent_id, "remove": remove}).encode(),
-        headers={"Content-Type": "application/json"}, method="POST",
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -135,7 +192,7 @@ def stop(
         console.print(f"[green]✓[/green] stopped {torrent_id[:12]}…")
     except Exception as e:  # noqa: BLE001
         err.print(f"[red]failed: {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 @app.command()
@@ -150,8 +207,10 @@ def webseed(
     if not directory.is_dir():
         err.print(f"[red]not a directory: {directory}[/red]")
         raise typer.Exit(2)
-    console.print(f"[green]✓[/green] webseed serving [bold]{directory}[/bold] "
-                  f"on http://{bind}:{port}/ — Ctrl-C to stop")
+    console.print(
+        f"[green]✓[/green] webseed serving [bold]{directory}[/bold] "
+        f"on http://{bind}:{port}/ — Ctrl-C to stop"
+    )
     try:
         webseed_server.serve_forever(directory, host=bind, port=port)
     except KeyboardInterrupt:
@@ -161,13 +220,16 @@ def webseed(
 @app.command()
 def web(
     catalog_dir: Path = typer.Option(
-        None, "--catalog",
+        None,
+        "--catalog",
         help="Catalog dir to serve (default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
     port: int = typer.Option(8080, "--port"),
     bind: str = typer.Option("127.0.0.1", "--bind", help="0.0.0.0 to share on your LAN"),
     token: str = typer.Option(
-        None, "--token",
+        None,
+        "--token",
+        envvar="PLANULA_TOKEN",
         help="Require this token on POSTs (get/publish) — set it before sharing on a LAN",
     ),
     allow_private_webseeds: bool = typer.Option(
@@ -185,9 +247,7 @@ def web(
     """
     import os
 
-    cat_dir = catalog_dir or os.environ.get("PLANULA_CATALOG") or (
-        keys.DEFAULT_DIR / "catalog"
-    )
+    cat_dir = catalog_dir or os.environ.get("PLANULA_CATALOG") or (keys.DEFAULT_DIR / "catalog")
     cat_dir = Path(cat_dir).expanduser()
     if not (cat_dir / "index.json").is_file():
         err.print(
@@ -207,10 +267,9 @@ def web(
         )
     except FileNotFoundError as e:
         err.print(f"[red]{e}[/red]")
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
     if token:
-        console.print("[yellow]⚠ POST actions require X-Planula-Token: "
-                      "<your token>[/yellow]")
+        console.print("[yellow]⚠ POST actions require X-Planula-Token: <your token>[/yellow]")
     try:
         ui.run(host=bind, port=port)
     except KeyboardInterrupt:
@@ -222,20 +281,23 @@ def web(
 
 @app.command()
 def verify(
-    target: str = typer.Argument(
-        ..., help="org/model from a catalog, or a packed/downloaded dir"),
+    target: str = typer.Argument(..., help="org/model from a catalog, or a packed/downloaded dir"),
     catalog_opt: str = typer.Option(
-        None, "--catalog",
+        None,
+        "--catalog",
         help="Catalog dir or index.json URL (default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
     manifest_path: Path = typer.Option(
-        None, "--manifest", help="manifest.json (when target is a content dir)"),
+        None, "--manifest", help="manifest.json (when target is a content dir)"
+    ),
     content_dir: Path = typer.Option(
-        None, "--content", help="Content dir for deep checks (default: infer)"),
+        None, "--content", help="Content dir for deep checks (default: infer)"
+    ),
     json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
     no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
     accept_new_key: bool = typer.Option(
-        False, "--accept-new-key", help="TOFU-pin the publisher key on first sight"),
+        False, "--accept-new-key", help="TOFU-pin the publisher key on first sight"
+    ),
 ) -> None:
     """Run the verification suite on a model: signature, license, payload
     safety, file formats (GGUF/safetensors), torrent btih, webseed floor.
@@ -263,8 +325,9 @@ def verify(
             err.print(f"[red]{tpath} has no manifest.json — pass --manifest[/red]")
             raise typer.Exit(2)
     elif "/" in target and not target.startswith((".", "/")):
-        cat_source = catalog_opt or os.environ.get("PLANULA_CATALOG") or str(
-            keys.DEFAULT_DIR / "catalog")
+        cat_source = (
+            catalog_opt or os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
+        )
         try:
             m, entry, revoked = cat.resolve_manifest(cat_source, target)
             cat.check_not_revoked(m, revoked)
@@ -272,11 +335,12 @@ def verify(
             # deep checks if this model was downloaded here
             guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
             if guess.is_dir():
-                inferred_content = guess / (m["files"][0]["path"].split("/")[0]
-                                             if "/" in m["files"][0]["path"] else "")
+                inferred_content = guess / (
+                    m["files"][0]["path"].split("/")[0] if "/" in m["files"][0]["path"] else ""
+                )
         except cat.CatalogError as e:
             err.print(f"[red]{e}[/red]")
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
     else:
         err.print(f"[red]no such target: {target}[/red]")
         raise typer.Exit(2)
@@ -289,20 +353,28 @@ def verify(
         content = None
 
     report = ck.run_checks(
-        m, content_dir=content, torrent_file=torrent_file,
-        check_webseeds=not no_webseed_check, tofu=accept_new_key,
+        m,
+        content_dir=content,
+        torrent_file=torrent_file,
+        check_webseeds=not no_webseed_check,
+        tofu=accept_new_key,
     )
 
     if json_out:
         console.print_json(json.dumps(report.as_dict()))
     else:
-        t = Table(title=f"verification — {m['modelId']} rev {m['revision'][:8]}",
-                  title_style="bold")
+        t = Table(
+            title=f"verification — {m['modelId']} rev {m['revision'][:8]}", title_style="bold"
+        )
         t.add_column("check")
         t.add_column("status")
         t.add_column("detail", overflow="fold")
-        icon = {ck.PASS: "[green]✓ pass[/green]", ck.WARN: "[yellow]⚠ warn[/yellow]",
-                ck.FAIL: "[red]✗ fail[/red]", ck.SKIP: "[dim]– skip[/dim]"}
+        icon = {
+            ck.PASS: "[green]✓ pass[/green]",
+            ck.WARN: "[yellow]⚠ warn[/yellow]",
+            ck.FAIL: "[red]✗ fail[/red]",
+            ck.SKIP: "[dim]– skip[/dim]",
+        }
         for c in report.checks:
             t.add_row(c.title, icon[c.status], c.detail)
         console.print(t)
@@ -317,14 +389,17 @@ def verify(
     # endorsements (when resolvable via a catalog)
     if "/" in target:
         try:
-            cat_source = catalog_opt or os.environ.get("PLANULA_CATALOG") or str(
-                keys.DEFAULT_DIR / "catalog")
+            cat_source = (
+                catalog_opt
+                or os.environ.get("PLANULA_CATALOG")
+                or str(keys.DEFAULT_DIR / "catalog")
+            )
             from planula import endorse as en
+
             count, valid, problems = en.count_endorsements(m, cat_source)
             if count:
                 orgs = ", ".join(sorted({e.get("org", "?") for e in valid}))
-                console.print(f"[green]◈[/green] endorsed by {count} community "
-                              f"verifier(s): {orgs}")
+                console.print(f"[green]◈[/green] endorsed by {count} community verifier(s): {orgs}")
             for p in problems[:3]:
                 console.print(f"  [dim]· {p}[/dim]")
         except Exception:  # noqa: BLE001 — endorsements are advisory
@@ -338,13 +413,16 @@ def verify(
 def endorse(
     target: str = typer.Argument(..., help="org/model from a catalog"),
     catalog_opt: str = typer.Option(
-        None, "--catalog",
+        None,
+        "--catalog",
         help="Catalog dir to vouch into (default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
     content_dir: Path = typer.Option(
-        None, "--content",
+        None,
+        "--content",
         help="Your verified download dir — enables deep checks (you vouch "
-             "for bytes you actually ran)"),
+        "for bytes you actually ran)",
+    ),
     org: str = typer.Option("community", "--org", help="Your org/community name"),
     note: str = typer.Option("", "--note", help="e.g. 'ran on M3 Max, outputs sane'"),
     no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
@@ -357,8 +435,9 @@ def endorse(
 
     from planula import endorse as en
 
-    cat_source = catalog_opt or os.environ.get("PLANULA_CATALOG") or str(
-        keys.DEFAULT_DIR / "catalog")
+    cat_source = (
+        catalog_opt or os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
+    )
     content = content_dir
     if content is None:
         guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
@@ -367,23 +446,32 @@ def endorse(
             console.print(f"[dim]using local download {guess} for deep checks[/dim]")
     try:
         endorsement, report = en.endorse(
-            target, cat_source, content_dir=content, org=org, note=note,
+            target,
+            cat_source,
+            content_dir=content,
+            org=org,
+            note=note,
             check_webseeds=not no_webseed_check,
         )
     except en.EndorsementError as e:
         err.print(f"[red]{e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     s = report.summary
-    console.print(f"[green]✓[/green] endorsed [bold]{endorsement['modelId']}[/bold] "
-                  f"rev {endorsement['revision'][:8]} "
-                  f"({s.get('pass', 0)} checks passed) as [bold]{org}[/bold]")
+    console.print(
+        f"[green]✓[/green] endorsed [bold]{endorsement['modelId']}[/bold] "
+        f"rev {endorsement['revision'][:8]} "
+        f"({s.get('pass', 0)} checks passed) as [bold]{org}[/bold]"
+    )
     if not cat._is_url(cat_source):
-        console.print(f"  stored: {Path(cat_source) / 'endorsements'} "
-                      f"(PR it to a shared catalog to count for others)")
+        console.print(
+            f"  stored: {Path(cat_source) / 'endorsements'} "
+            f"(PR it to a shared catalog to count for others)"
+        )
     console.print(f"  key: {endorsement['keyId']}")
 
 
 # --- catalog ------------------------------------------------------------------
+
 
 @catalog_app.command("init")
 def catalog_init(
@@ -396,14 +484,18 @@ def catalog_init(
 
 @catalog_app.command("add")
 def catalog_add(
-    packed: Path = typer.Argument(..., help="Output dir of `planula pack` (contains manifest.json)"),
+    packed: Path = typer.Argument(
+        ..., help="Output dir of `planula pack` (contains manifest.json)"
+    ),
     catalog_dir: Path = typer.Option(..., "--catalog", help="Catalog directory"),
 ) -> None:
     """Add a packed model to a local catalog."""
     entry = cat.add(catalog_dir, packed)
-    console.print(f"[green]✓[/green] indexed [bold]{entry['modelId']}[/bold] "
-                  f"(revision {entry['revision']}, "
-                  f"{entry['totalSize'] / 1e9:.2f} GB)")
+    console.print(
+        f"[green]✓[/green] indexed [bold]{entry['modelId']}[/bold] "
+        f"(revision {entry['revision']}, "
+        f"{entry['totalSize'] / 1e9:.2f} GB)"
+    )
 
 
 @catalog_app.command("verify")
@@ -423,12 +515,17 @@ def catalog_verify(
                 bad_ws = [w for w in r["webseeds"] if not w["ok"]]
                 ws = f", {len(r['webseeds']) - len(bad_ws)}/{len(r['webseeds'])} webseeds ok"
             endorsers = r.get("endorsements") or 0
-            endorse_s = f", [cyan]◈{endorsers}[/cyan] endorsement" + \
-                ("s" if endorsers != 1 else "") if endorsers else ""
-            console.print(f"[green]✓[/green] {r['modelId']} rev {r['revision'][:8]} "
-                          f"({r['files']} files, {r['totalSize'] / 1e9:.2f} GB{ws})"
-                          f" [dim]checks: {c.get('pass', 0)}✓/"
-                          f"{c.get('warn', 0)}⚠/{c.get('fail', 0)}✗[/dim]{endorse_s}")
+            endorse_s = (
+                f", [cyan]◈{endorsers}[/cyan] endorsement" + ("s" if endorsers != 1 else "")
+                if endorsers
+                else ""
+            )
+            console.print(
+                f"[green]✓[/green] {r['modelId']} rev {r['revision'][:8]} "
+                f"({r['files']} files, {r['totalSize'] / 1e9:.2f} GB{ws})"
+                f" [dim]checks: {c.get('pass', 0)}✓/"
+                f"{c.get('warn', 0)}⚠/{c.get('fail', 0)}✗[/dim]{endorse_s}"
+            )
         else:
             failures += 1
             err.print(f"[red]✗ {r['modelId']}: {r['error']}[/red]")
@@ -510,7 +607,7 @@ def pack(
     except publish.PublishError as e:
         spinner.stop()
         err.print(f"[red]{e}[/red]")
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
     spinner.stop()
 
     creation = result.creation
@@ -521,10 +618,12 @@ def pack(
                 "(pickle format — loads execute code)[/yellow]"
             )
 
-    console.print(f"[green]✓[/green] Packed [bold]{name}[/bold] "
-                  f"({creation.total_size / 1e9:.2f} GB, "
-                  f"{creation.piece_size >> 20} MiB pieces, "
-                  f"{result.elapsed:.0f}s)")
+    console.print(
+        f"[green]✓[/green] Packed [bold]{name}[/bold] "
+        f"({creation.total_size / 1e9:.2f} GB, "
+        f"{creation.piece_size >> 20} MiB pieces, "
+        f"{result.elapsed:.0f}s)"
+    )
     t = Table(show_header=False, box=None)
     t.add_row("torrent", str(result.torrent_path))
     t.add_row("manifest", str(result.manifest_path))
@@ -538,11 +637,18 @@ def pack(
 @app.command()
 def seed(
     torrent_file: Path = typer.Argument(..., help=".torrent file to seed"),
-    save_path: Path = typer.Option(Path("."), "--save-path", help="Dir containing the torrent's files"),
+    save_path: Path = typer.Option(
+        Path("."), "--save-path", help="Dir containing the torrent's files"
+    ),
     port: int = typer.Option(6881, "--port", help="Listen port"),
-    bind: str = typer.Option("0.0.0.0", "--bind", help="Listen interface (use 127.0.0.1 to avoid firewall prompts when testing locally)"),
+    bind: str = typer.Option(
+        "0.0.0.0",
+        "--bind",
+        help="Listen interface (use 127.0.0.1 to avoid firewall prompts when testing locally)",
+    ),
     allow_private_webseeds: bool = typer.Option(
-        False, "--allow-private-webseeds",
+        False,
+        "--allow-private-webseeds",
         help="Also permit loopback/private trackers and webseeds (local testing only)",
     ),
 ) -> None:
@@ -568,13 +674,16 @@ def seed(
 
 @app.command()
 def get(
-    source: str = typer.Argument(..., help="org/model from a catalog, a .torrent file, or a magnet URI"),
+    source: str = typer.Argument(
+        ..., help="org/model from a catalog, a .torrent file, or a magnet URI"
+    ),
     dest: Path = typer.Option(None, "--dest", help="Download dir"),
     manifest_path: Path = typer.Option(None, "--manifest", help="manifest.json to verify against"),
     peer: list[str] = typer.Option(None, "--peer", help="Direct peer host:port (repeatable)"),
     no_seed: bool = typer.Option(False, "--no-seed", help="Exit after download instead of seeding"),
     runner: str = typer.Option(
-        "hf", "--runner",
+        "hf",
+        "--runner",
         help="Landing zone(s), comma-separated: hf | ollama | hf,ollama | none",
     ),
     accept_new_key: bool = typer.Option(False, "--accept-new-key"),
@@ -584,18 +693,18 @@ def get(
         False, "--allow-private-webseeds", help="Permit loopback/private webseeds (testing)"
     ),
     catalog: str = typer.Option(
-        None, "--catalog",
+        None,
+        "--catalog",
         help="Catalog dir or index.json URL for org/model lookup "
-             "(default: $PLANULA_CATALOG or ~/.planula/catalog)",
+        "(default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
-    no_daemon: bool = typer.Option(
-        False, "--no-daemon", help="Run inline even if a daemon is up"
-    ),
+    no_daemon: bool = typer.Option(False, "--no-daemon", help="Run inline even if a daemon is up"),
     daemon_url_opt: str = typer.Option(None, "--daemon-url", help="Daemon URL"),
     min_endorsements: int = typer.Option(
-        0, "--min-endorsements",
+        0,
+        "--min-endorsements",
         help="Require N community endorsements (valid signatures, matching "
-             "revision, non-revoked endorsers) before installing",
+        "revision, non-revoked endorsers) before installing",
     ),
 ) -> None:
     """Download a model, verify it against its signed manifest, land it, and
@@ -603,9 +712,7 @@ def get(
     command exiting)."""
     m = None
     m_was_from_catalog = False
-    cat_source = catalog or os.environ.get("PLANULA_CATALOG") or str(
-        keys.DEFAULT_DIR / "catalog"
-    )
+    cat_source = catalog or os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
     src_path = Path(source) if not source.startswith("magnet:") else None
 
     # --- resolve source -----------------------------------------------------
@@ -628,7 +735,7 @@ def get(
             console.print(f"[dim]resolved {m['modelId']} via catalog[/dim]")
         except FileNotFoundError:
             err.print(f"[red]no such file: {src_path}[/red]")
-            raise typer.Exit(2)
+            raise typer.Exit(2) from None
         except cat.CatalogError as e:
             if "not in catalog" in str(e) or "no such file" in str(e):
                 err.print(
@@ -637,7 +744,7 @@ def get(
                 )
             else:
                 err.print(f"[red]{e}[/red]")
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
     else:
         err.print(f"[red]no such file: {src_path or source}[/red]")
         raise typer.Exit(2)
@@ -666,8 +773,9 @@ def get(
     # --- transfer: daemon if available, else inline ---------------------------
     alive = None if no_daemon else dm.ping(daemon_url_opt)
     if alive is not None:
-        console.print("[dim]using daemon (transfer survives this command; "
-                      "`planula status` to watch)[/dim]")
+        console.print(
+            "[dim]using daemon (transfer survives this command; `planula status` to watch)[/dim]"
+        )
         res = dm.add(daemon_url_opt, source, str(dest), peers=peer, seed=not no_seed)
         tid = res["id"]
 
@@ -676,8 +784,8 @@ def get(
             filled = int((t["progress"] or 0) * bar_len)
             bar = "█" * filled + "░" * (bar_len - filled)
             sys.stderr.write(
-                f"\r  {bar} {t['progress']*100:5.1f}%  "
-                f"↓{t['downloadRate']/1e6:6.1f}MB/s ↑{t['uploadRate']/1e6:5.1f}MB/s  "
+                f"\r  {bar} {t['progress'] * 100:5.1f}%  "
+                f"↓{t['downloadRate'] / 1e6:6.1f}MB/s ↑{t['uploadRate'] / 1e6:5.1f}MB/s  "
                 f"peers:{t['peers']:<3}"
             )
             sys.stderr.flush()
@@ -686,7 +794,7 @@ def get(
             t = dm.wait_until_settled(daemon_url_opt, tid, timeout=timeout, progress=_dp)
         except TimeoutError as e:
             err.print(f"\n[red]{e}[/red]")
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         sys.stderr.write("\n")
         torrent_name = t["name"]
         size_gb = (t["totalWanted"] or 0) / 1e9
@@ -714,9 +822,7 @@ def get(
     if m:
         with console.status("Verifying signature..."):
             res = mf.verify_manifest(m, accept_new_key=accept_new_key)
-        console.print(
-            f"[green]✓[/green] Signed by {res['publisher']} ({res['keyId']})"
-        )
+        console.print(f"[green]✓[/green] Signed by {res['publisher']} ({res['keyId']})")
         with console.status("Verifying file hashes..."):
             bad = mf.verify_directory(dest, m)
         if bad:
@@ -729,14 +835,14 @@ def get(
         # community layer: endorsements by keys other than the publisher
         if min_endorsements > 0 or m_was_from_catalog:
             from planula import endorse as en
+
             try:
                 count, valid, problems = en.count_endorsements(m, cat_source)
             except Exception as eo:  # noqa: BLE001 — advisory, never blocks silently
                 count, valid, problems = 0, [], [str(eo)]
             if count:
                 orgs = ", ".join(sorted({e.get("org", "?") for e in valid}))
-                console.print(f"[green]◈[/green] Endorsed by {count} community "
-                              f"verifier(s): {orgs}")
+                console.print(f"[green]◈[/green] Endorsed by {count} community verifier(s): {orgs}")
             for p in problems[:3]:
                 console.print(f"  [dim]· {p}[/dim]")
             if count < min_endorsements:
@@ -748,7 +854,9 @@ def get(
                 )
                 raise typer.Exit(1)
     else:
-        console.print("[yellow]⚠ no manifest found — downloaded without publisher verification[/yellow]")
+        console.print(
+            "[yellow]⚠ no manifest found — downloaded without publisher verification[/yellow]"
+        )
 
     # landing zones
     runners = [r.strip() for r in runner.split(",") if r.strip()]
@@ -757,18 +865,20 @@ def get(
         err.print(f"[red]unknown --runner value(s): {', '.join(bad)}[/red]")
         raise typer.Exit(2)
     if m and "hf" in runners:
-        snapshot = hf_cache.install_to_hf_cache(
-            m["modelId"], m, dest, torrent_name
-        )
+        snapshot = hf_cache.install_to_hf_cache(m["modelId"], m, dest, torrent_name)
         console.print(f"[green]✓[/green] Installed to HF cache: {snapshot}")
         ggufs = hf_cache.find_in_snapshot(snapshot, ".gguf")
         if ggufs:
             g = ggufs[0]
             console.print(f"  llama.cpp: {hf_cache.llamacpp_hint(g)}")
             console.print(f"  lmstudio: {hf_cache.lmstudio_import_hint(g, m['modelId'])}")
-        console.print(f"  load with transformers: from_pretrained({m['modelId']!r}, local_files_only=True)")
+        console.print(
+            f"  load with transformers: from_pretrained({m['modelId']!r}, local_files_only=True)"
+        )
         if "ollama" not in runners and ollama_runner.ollama_installed():
-            console.print("  [dim]ollama:   re-run with --runner ollama to auto-import (zero-copy)[/dim]")
+            console.print(
+                "  [dim]ollama:   re-run with --runner ollama to auto-import (zero-copy)[/dim]"
+            )
     if m and "ollama" in runners:
         try:
             created = ollama_runner.install_to_ollama(m, dest)
@@ -790,14 +900,16 @@ def get(
             )
         except ollama_runner.OllamaError as e:
             err.print(f"[red]ollama import failed: {e}[/red]")
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
 
     if alive is not None:
         if no_seed:
             console.print("[bold]done.[/bold] (paused in daemon — not seeding)")
         else:
-            console.print("[bold]seeding in the daemon[/bold] — every download founds a reef. "
-                          "(`planula status` to watch, `planula stop <id>` to pause)")
+            console.print(
+                "[bold]seeding in the daemon[/bold] — every download founds a reef. "
+                "(`planula status` to watch, `planula stop <id>` to pause)"
+            )
         return
     if no_seed:
         console.print("[bold]done.[/bold] (not seeding — one-shot download)")

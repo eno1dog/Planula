@@ -11,7 +11,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import keys, manifest as mf, torrent as tr
+from . import keys
+from . import manifest as mf
+from . import torrent as tr
 
 
 class PublishError(Exception):
@@ -61,8 +63,7 @@ def pack_model(
     org, _ = name.split("/", 1)
     if license_spdx in mf.RESTRICTED_LICENSES and not allow_restricted:
         raise PublishError(
-            f"{license_spdx} requires --allow-restricted and LICENSE/NOTICE "
-            "files in the payload"
+            f"{license_spdx} requires --allow-restricted and LICENSE/NOTICE files in the payload"
         )
 
     content = Path(content).expanduser().resolve()
@@ -86,7 +87,10 @@ def pack_model(
 
     start = time.time()
     creation = tr.create_torrent(
-        content, model_id=name, webseeds=webseeds, v2_only=v2_only,
+        content,
+        model_id=name,
+        webseeds=webseeds,
+        v2_only=v2_only,
         progress=progress,
     )
     torrent_path = out / f"{creation.name}.torrent"
@@ -114,9 +118,13 @@ def pack_model(
     # torrent-relative (<name>/<file>), so the content root for path
     # resolution is the content's parent.
     from . import checks as ck
+
     report = ck.run_checks(
-        m, content_dir=content.parent, torrent_file=torrent_path,
-        check_webseeds=False, tofu=False,
+        m,
+        content_dir=content.parent,
+        torrent_file=torrent_path,
+        check_webseeds=False,
+        tofu=False,
     )
     (out / "verification.json").write_text(json.dumps(report.as_dict(), indent=2) + "\n")
 

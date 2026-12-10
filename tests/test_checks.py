@@ -12,11 +12,9 @@ from __future__ import annotations
 import base64
 import json
 import struct
-from pathlib import Path
 
 import nacl.signing
 import pytest
-
 from planula import catalog as cat
 from planula import checks as ck
 from planula import endorse as en
@@ -30,10 +28,12 @@ def _gguf_bytes(n_bytes: int = 4096, magic: bytes = b"GGUF", version: int = 2) -
 
 
 def _safetensors_bytes(tensor_bytes: int = 64) -> bytes:
-    header = json.dumps({
-        "tok": {"dtype": "I32", "shape": [2], "data_offsets": [0, 8]},
-        "emb": {"dtype": "I32", "shape": [2], "data_offsets": [8, tensor_bytes]},
-    }).encode()
+    header = json.dumps(
+        {
+            "tok": {"dtype": "I32", "shape": [2], "data_offsets": [0, 8]},
+            "emb": {"dtype": "I32", "shape": [2], "data_offsets": [8, tensor_bytes]},
+        }
+    ).encode()
     return struct.pack("<Q", len(header)) + header + b"\x00" * tensor_bytes
 
 
@@ -55,10 +55,12 @@ def publisher_key():
 @pytest.fixture()
 def packed(tmp_path, good_content, publisher_key):
     return publish.pack_model(
-        good_content, name="acme/goodmodel", license_spdx="Apache-2.0",
-        webseeds=["http://127.0.0.1:1/"], out=tmp_path / "packed",
-        publisher={"public": base64.b64encode(
-            bytes(publisher_key.verify_key)).decode()},
+        good_content,
+        name="acme/goodmodel",
+        license_spdx="Apache-2.0",
+        webseeds=["http://127.0.0.1:1/"],
+        out=tmp_path / "packed",
+        publisher={"public": base64.b64encode(bytes(publisher_key.verify_key)).decode()},
         signing_key=publisher_key,
     )
 
@@ -72,8 +74,11 @@ def _by_id(report, cid):
 
 def test_good_pack_passes(packed, good_content, tmp_path):
     report = ck.run_checks(
-        packed.manifest, content_dir=tmp_path,  # manifest paths are torrent-relative
-        torrent_file=packed.torrent_path, check_webseeds=False)
+        packed.manifest,
+        content_dir=tmp_path,  # manifest paths are torrent-relative
+        torrent_file=packed.torrent_path,
+        check_webseeds=False,
+    )
     assert report.ok(), [(c.id, c.status, c.detail) for c in report.checks]
     s = report.summary
     assert s[ck.PASS] >= 8
@@ -90,8 +95,13 @@ def test_bad_gguf_magic_fails(tmp_path, good_content):
     bad.mkdir()
     (bad / "model.gguf").write_bytes(b"JUNK" + b"\x00" * 4000)
     files = mf.build_file_entries(bad, torrent_name="bad")
-    m = {"modelId": "x/y", "revision": "aa" * 8, "files": files,
-         "license": {"spdx": "Apache-2.0"}, "webseeds": ["http://x/"]}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": files,
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
     report = ck.run_checks(m, content_dir=tmp_path)
     c = _by_id(report, "gguf-format")
     assert c.status == ck.FAIL and "magic" in c.detail
@@ -101,13 +111,18 @@ def test_hostile_safetensors_header_fails(tmp_path):
     bad = tmp_path / "bad"
     bad.mkdir()
     # header claims regions far beyond the file
-    header = json.dumps({"t": {"dtype": "I32", "shape": [1],
-                               "data_offsets": [0, 999999999]}}).encode()
-    (bad / "model.safetensors").write_bytes(
-        struct.pack("<Q", len(header)) + header + b"\x00" * 16)
+    header = json.dumps(
+        {"t": {"dtype": "I32", "shape": [1], "data_offsets": [0, 999999999]}}
+    ).encode()
+    (bad / "model.safetensors").write_bytes(struct.pack("<Q", len(header)) + header + b"\x00" * 16)
     files = mf.build_file_entries(bad, torrent_name="bad")
-    m = {"modelId": "x/y", "revision": "aa" * 8, "files": files,
-         "license": {"spdx": "Apache-2.0"}, "webseeds": ["http://x/"]}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": files,
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
     report = ck.run_checks(m, content_dir=tmp_path)
     assert _by_id(report, "safetensors-format").status == ck.FAIL
 
@@ -117,8 +132,13 @@ def test_pickle_exec_risk_fails(tmp_path):
     bad.mkdir()
     (bad / "pytorch_model.bin").write_bytes(b"\x80\x04 pickle")
     files = mf.build_file_entries(bad, torrent_name="bad")
-    m = {"modelId": "x/y", "revision": "aa" * 8, "files": files,
-         "license": {"spdx": "Apache-2.0"}, "webseeds": ["http://x/"]}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": files,
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
     report = ck.run_checks(m, content_dir=tmp_path)
     c = _by_id(report, "exec-risk")
     assert c.status == ck.FAIL and "pytorch_model.bin" in c.detail
@@ -126,47 +146,96 @@ def test_pickle_exec_risk_fails(tmp_path):
 
 def test_manifest_lying_about_exec_risk_still_fails():
     """The manifest says execRisk=false; paths say otherwise."""
-    m = {"modelId": "x/y", "revision": "aa" * 8,
-         "files": [{"path": "m/evil.pkl", "size": 10, "sha256": "0" * 64,
-                    "format": "pickle", "execRisk": False}],
-         "license": {"spdx": "Apache-2.0"}, "webseeds": []}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": [
+            {
+                "path": "m/evil.pkl",
+                "size": 10,
+                "sha256": "0" * 64,
+                "format": "pickle",
+                "execRisk": False,
+            }
+        ],
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": [],
+    }
     assert _by_id(ck.run_checks(m), "exec-risk").status == ck.FAIL
 
 
 def test_path_traversal_fails():
     for evil in ("/etc/passwd", "../escape.gguf", "m\\backslash.bin"):
-        m = {"modelId": "x/y", "revision": "aa" * 8,
-             "files": [{"path": evil, "size": 1, "sha256": "0" * 64,
-                        "format": "gguf", "execRisk": False}],
-             "license": {"spdx": "Apache-2.0"}, "webseeds": ["http://x/"]}
+        m = {
+            "modelId": "x/y",
+            "revision": "aa" * 8,
+            "files": [
+                {"path": evil, "size": 1, "sha256": "0" * 64, "format": "gguf", "execRisk": False}
+            ],
+            "license": {"spdx": "Apache-2.0"},
+            "webseeds": ["http://x/"],
+        }
         report = ck.run_checks(m)
         assert _by_id(report, "payload-paths").status == ck.FAIL, evil
 
 
 def test_skips_are_honest():
     """No content dir -> deep checks skip, never silently pass."""
-    m = {"modelId": "x/y", "revision": "aa" * 8,
-         "files": [{"path": "m/model.gguf", "size": 1, "sha256": "0" * 64,
-                    "format": "gguf", "execRisk": False}],
-         "license": {"spdx": "Apache-2.0"}, "webseeds": ["http://x/"]}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": [
+            {
+                "path": "m/model.gguf",
+                "size": 1,
+                "sha256": "0" * 64,
+                "format": "gguf",
+                "execRisk": False,
+            }
+        ],
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
     report = ck.run_checks(m, check_webseeds=False)
     assert _by_id(report, "gguf-format").status == ck.SKIP
     assert _by_id(report, "file-sizes").status == ck.SKIP
 
 
 def test_missing_webseed_floor_fails():
-    m = {"modelId": "x/y", "revision": "aa" * 8,
-         "files": [{"path": "m/model.gguf", "size": 1, "sha256": "0" * 64,
-                    "format": "gguf", "execRisk": False}],
-         "license": {"spdx": "Apache-2.0"}, "webseeds": []}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": [
+            {
+                "path": "m/model.gguf",
+                "size": 1,
+                "sha256": "0" * 64,
+                "format": "gguf",
+                "execRisk": False,
+            }
+        ],
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": [],
+    }
     assert _by_id(ck.run_checks(m), "webseed-floor").status == ck.FAIL
 
 
 def test_checks_digest_binds_outcomes():
-    m = {"modelId": "x/y", "revision": "aa" * 8,
-         "files": [{"path": "m/model.gguf", "size": 1, "sha256": "0" * 64,
-                    "format": "gguf", "execRisk": False}],
-         "license": {"spdx": "Apache-2.0"}, "webseeds": ["http://x/"]}
+    m = {
+        "modelId": "x/y",
+        "revision": "aa" * 8,
+        "files": [
+            {
+                "path": "m/model.gguf",
+                "size": 1,
+                "sha256": "0" * 64,
+                "format": "gguf",
+                "execRisk": False,
+            }
+        ],
+        "license": {"spdx": "Apache-2.0"},
+        "webseeds": ["http://x/"],
+    }
     r1 = ck.run_checks(m, check_webseeds=False)
     r2 = ck.run_checks(m, check_webseeds=False)
     assert ck.checks_digest(r1) == ck.checks_digest(r2)
@@ -221,25 +290,38 @@ def test_endorse_flow_counts_and_gates(tmp_path, catalog_dir, packed):
     assert count == 0
 
     e, _report = en.endorse(
-        packed.manifest, str(catalog_dir), signing_key=verifier,
-        org="reef-guild", check_webseeds=False)
+        packed.manifest,
+        str(catalog_dir),
+        signing_key=verifier,
+        org="reef-guild",
+        check_webseeds=False,
+    )
     assert e["org"] == "reef-guild"
 
-    count, valid, problems = en.count_endorsements(
-        packed.manifest, str(catalog_dir))
+    count, valid, problems = en.count_endorsements(packed.manifest, str(catalog_dir))
     assert count == 1 and not problems
     assert valid[0]["keyId"] == e["keyId"]
 
     # re-endorse by the same key replaces (no double counting)
-    en.endorse(packed.manifest, str(catalog_dir), signing_key=verifier,
-               org="reef-guild", check_webseeds=False)
+    en.endorse(
+        packed.manifest,
+        str(catalog_dir),
+        signing_key=verifier,
+        org="reef-guild",
+        check_webseeds=False,
+    )
     count, _v, _p = en.count_endorsements(packed.manifest, str(catalog_dir))
     assert count == 1
 
     # a second, different verifier counts as 2
     verifier2 = nacl.signing.SigningKey.generate()
-    en.endorse(packed.manifest, str(catalog_dir), signing_key=verifier2,
-               org="another-guild", check_webseeds=False)
+    en.endorse(
+        packed.manifest,
+        str(catalog_dir),
+        signing_key=verifier2,
+        org="another-guild",
+        check_webseeds=False,
+    )
     count, _v, _p = en.count_endorsements(packed.manifest, str(catalog_dir))
     assert count == 2
 
@@ -255,8 +337,7 @@ def test_publisher_self_endorsement_not_counted(tmp_path, packed, publisher_key)
     cdir = tmp_path / "catalog"
     cat.add(cdir, packed.out_dir)
     # endorse with the publisher's own key
-    e, _r = en.endorse(packed.manifest, str(cdir), signing_key=publisher_key,
-                       check_webseeds=False)
+    e, _r = en.endorse(packed.manifest, str(cdir), signing_key=publisher_key, check_webseeds=False)
     assert e is not None
     count, _v, problems = en.count_endorsements(packed.manifest, str(cdir))
     assert count == 0
@@ -276,8 +357,13 @@ def test_failing_report_cannot_be_endorsed(packed):
 
 def test_catalog_verify_includes_checks_and_endorsements(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
-    en.endorse(packed.manifest, str(catalog_dir), signing_key=verifier,
-               org="reef-guild", check_webseeds=False)
+    en.endorse(
+        packed.manifest,
+        str(catalog_dir),
+        signing_key=verifier,
+        org="reef-guild",
+        check_webseeds=False,
+    )
     report = cat.verify(str(catalog_dir), check_webseeds=False)
     assert report[0]["ok"], report[0]
     assert report[0]["checks"][ck.FAIL] == 0

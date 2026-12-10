@@ -21,5 +21,8 @@ downloads/
 models/
 *.planula/
 
+# Docs build output
+site/
+
 # OS
 .DS_Store

@@ -4,10 +4,9 @@ miniature (no tracker, no DHT, no webseed: pure peer transfer)."""
 
 from __future__ import annotations
 
-import libtorrent as lt
 import pytest
-
-from planula import engine, torrent as tr
+from planula import engine
+from planula import torrent as tr
 
 
 @pytest.fixture()
@@ -27,28 +26,20 @@ def test_two_session_transfer(content, tmp_path):
     torrent_path.write_bytes(creation.torrent_bytes)
 
     # 2. seeder session (seed_mode: files already on disk)
-    seed_ses = engine.make_session(
-        listen="127.0.0.1:21671", dht=False, allow_private_webseeds=True
-    )
+    seed_ses = engine.make_session(listen="127.0.0.1:21671", dht=False, allow_private_webseeds=True)
     seed_dir = tmp_path / "seeder"
     seed_dir.mkdir()
     # libtorrent expects the torrent's files under save_path/<name>/
     import shutil
 
     shutil.copytree(content, seed_dir / content.name)
-    seed_handle = engine.add_torrent(
-        seed_ses, torrent_path, seed_dir, seed_mode=True
-    )
+    seed_handle = engine.add_torrent(seed_ses, torrent_path, seed_dir, seed_mode=True)
 
     # 3. downloader session on a different port, direct peer = the seeder
-    dl_ses = engine.make_session(
-        listen="127.0.0.1:21672", dht=False, allow_private_webseeds=True
-    )
+    dl_ses = engine.make_session(listen="127.0.0.1:21672", dht=False, allow_private_webseeds=True)
     dl_dir = tmp_path / "downloader"
     dl_dir.mkdir()
-    dl_handle = engine.add_torrent(
-        dl_ses, torrent_path, dl_dir, peers=[("127.0.0.1", 21671)]
-    )
+    dl_handle = engine.add_torrent(dl_ses, torrent_path, dl_dir, peers=[("127.0.0.1", 21671)])
 
     engine.run_until_complete(dl_ses, dl_handle, timeout=120)
 
@@ -119,14 +110,18 @@ def test_webseed_floor(content, tmp_path):
 
     try:
         creation = tr.create_torrent(
-            content, model_id="test/webseed", trackers=[],
+            content,
+            model_id="test/webseed",
+            trackers=[],
             webseeds=[f"http://127.0.0.1:{port}/"],
         )
         torrent_path = tmp_path / "webseed.torrent"
         torrent_path.write_bytes(creation.torrent_bytes)
 
         dl_ses = engine.make_session(
-            listen="127.0.0.1:0", dht=False, allow_private_webseeds=True,
+            listen="127.0.0.1:0",
+            dht=False,
+            allow_private_webseeds=True,
         )
         dl_dir = tmp_path / "ws-downloader"
         dl_dir.mkdir()

@@ -1,0 +1,106 @@
+# A self-hosted Planula node: browser UI + embedded daemon + catalog, with an
+# optional range-capable webseed and an optional headless seeder.
+#
+#   export PLANULA_TOKEN="$(openssl rand -hex 16)"
+#   docker compose up -d                 # web node -> http://localhost:8080
+#   docker compose --profile seed up -d  # add a BEP 19 webseed on :7338
+#   docker compose up -d daemon          # headless daemon instead of web
+#
+# Anyone can then use your node as their catalog:
+#   planula get org/model --catalog http://your-host:8080/catalog/
+#
+# Put TLS in front (see packaging/Caddyfile) before exposing this to the
+# internet. The token only protects write actions; reads are public.
+#
+# Only one process may own the peer port 6881: run either `web` or `daemon`.
+
+name: planula
+
+x-common: &common
+  image: ghcr.io/planula-ai/planula:${PLANULA_TAG:-latest}
+  build: .
+  init: true                      # reap libtorrent's threads/children
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
+  stop_grace_period: 45s          # let fastresume flush on SIGTERM
+  environment: &env
+    PLANULA_HOME: /data
+    HF_HOME: /data/hf
+    PLANULA_CATALOG: /data/catalog
+
+services:
+  web:
+    <<: *common
+    command:
+      - web
+      - --bind
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --catalog
+      - /data/catalog
+      - --downloads
+      - /data/downloads
+      - --listen
+      - 0.0.0.0:6881
+    environment:
+      <<: *env
+      PLANULA_TOKEN: ${PLANULA_TOKEN:?set PLANULA_TOKEN (e.g. openssl rand -hex 16)}
+      PLANULA_HEALTH_URL: http://127.0.0.1:8080/
+    ports:
+      - "8080:8080"          # web UI + catalog
+      - "6881:6881/tcp"      # peer port
+      - "6881:6881/udp"      # uTP
+    volumes:
+      - planula-data:/data
+      - planula-models:/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request,sys; sys.exit(0 if urllib.request.urlopen(os.environ['PLANULA_HEALTH_URL'], timeout=4).status < 400 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Optional: serve a directory of packed payloads as a BEP 19 webseed so the
+  # swarm has a floor at zero peers.
+  webseed:
+    <<: *common
+    profiles: ["seed"]
+    command: ["webseed", "/models", "--bind", "0.0.0.0", "--port", "7338"]
+    ports:
+      - "7338:7338"
+    volumes:
+      - planula-models:/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7338/', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional: a headless seeder that owns the transfers, for boxes without the
+  # web UI. Start it explicitly (`docker compose up -d daemon`) and do not run
+  # `web` at the same time: both want port 6881.
+  daemon:
+    <<: *common
+    profiles: ["daemon"]
+    command: ["daemon", "--bind", "127.0.0.1", "--port", "7337", "--listen", "0.0.0.0:6881"]
+    environment:
+      <<: *env
+    ports:
+      - "6881:6881/tcp"
+      - "6881:6881/udp"
+    volumes:
+      - planula-data:/data
+    healthcheck:
+      test: ["CMD", "planula", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  planula-data:
+  planula-models:

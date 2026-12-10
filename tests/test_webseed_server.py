@@ -8,8 +8,8 @@ import threading
 import urllib.request
 
 import pytest
-
-from planula import engine, torrent as tr, webseed_server
+from planula import engine, webseed_server
+from planula import torrent as tr
 
 
 @pytest.fixture()
@@ -40,7 +40,7 @@ def test_range_requests(server, content):
     req = urllib.request.Request(base, headers={"Range": "bytes=100-199"})
     with urllib.request.urlopen(req, timeout=10) as r:
         assert r.status == 206
-        assert r.headers["Content-Range"] == f"bytes 100-199/900_000".replace("_", "")
+        assert r.headers["Content-Range"] == "bytes 100-199/900_000".replace("_", "")
         assert len(r.read()) == 100
     # HEAD works (used by probes)
     req = urllib.request.Request(base, method="HEAD")
@@ -58,7 +58,9 @@ def test_webseed_server_as_availability_floor(content, tmp_path, server):
     """Zero peers: the shipped server alone completes a hybrid torrent."""
     _srv, port = server
     creation = tr.create_torrent(
-        content, model_id="test/ws-server", trackers=[],
+        content,
+        model_id="test/ws-server",
+        trackers=[],
         webseeds=[f"http://127.0.0.1:{port}/"],
     )
     torrent_path = tmp_path / "ws.torrent"
@@ -66,8 +68,7 @@ def test_webseed_server_as_availability_floor(content, tmp_path, server):
 
     dl_dir = tmp_path / "dl"
     dl_dir.mkdir()
-    ses = engine.make_session(listen="127.0.0.1:0", dht=False,
-                              allow_private_webseeds=True)
+    ses = engine.make_session(listen="127.0.0.1:0", dht=False, allow_private_webseeds=True)
     handle = engine.add_torrent(ses, torrent_path, dl_dir)
     engine.run_until_complete(ses, handle, timeout=120)
 

@@ -1,0 +1,42 @@
+[Unit]
+Description=Planula seeder for %i
+Documentation=https://planula.dev/docs/self-hosting/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=planula
+Group=planula
+Environment=PLANULA_HOME=/var/lib/planula
+Environment=HF_HOME=/var/lib/planula/hf
+# %i is the torrent file name, looked up in the catalog's torrents/ dir.
+ExecStart=/usr/local/bin/planula seed /var/lib/planula/catalog/torrents/%i --save-path /srv/planula/models --port 6881
+Restart=always
+RestartSec=15
+TimeoutStopSec=45
+
+StateDirectory=planula
+ReadOnlyPaths=/srv/planula/models
+ReadWritePaths=/var/lib/planula
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+UMask=0077
+
+LimitNOFILE=65536
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
+
+# Usage:
+#   systemctl enable --now planula-seed@acme__mymodel.torrent.service
+#
+# Only one seeder can own port 6881; if you run many, give each its own port
+# and drop --port, or run the daemon and add torrents through its API instead.

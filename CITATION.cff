@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use Planula in research or ship it as part of a product, please cite it as below. If you use a specific model, cite that model's own paper too."
+title: Planula
+abstract: >-
+  A command-line tool and self-hostable catalog for distributing open-weight AI
+  models over BitTorrent v2 swarms, with Ed25519-signed manifests, per-block
+  integrity verification, zero-copy landing into Hugging Face, Ollama, LM Studio
+  and llama.cpp, and seeding enabled by default.
+type: software
+version: 0.1.0
+date-released: "2026-11-15"
+license: Apache-2.0
+repository-code: https://github.com/planula-ai/planula
+url: https://planula.dev
+documentation: https://planula.dev/docs/
+keywords:
+  - open-weight models
+  - BitTorrent
+  - BitTorrent v2
+  - peer-to-peer
+  - model distribution
+  - signed manifests
+  - reproducible downloads
+  - GGUF
+  - safetensors
+authors:
+  - name: Planula contributors

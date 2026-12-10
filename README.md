@@ -1,5 +1,13 @@
 # Planula
 
+[![CI](https://github.com/planula-ai/planula/actions/workflows/ci.yml/badge.svg)](https://github.com/planula-ai/planula/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/planula-ai/planula/actions/workflows/codeql.yml/badge.svg)](https://github.com/planula-ai/planula/actions/workflows/codeql.yml)
+[![PyPI](https://img.shields.io/pypi/v/planula.svg)](https://pypi.org/project/planula/)
+[![Python versions](https://img.shields.io/pypi/pyversions/planula.svg)](https://pypi.org/project/planula/)
+[![License: Apache-2.0](https://img.shields.io/badge/code-Apache--2.0-blue.svg)](LICENSE)
+[![Catalog: CC0-1.0](https://img.shields.io/badge/catalog-CC0--1.0-lightgrey.svg)](LICENSE-CATALOG)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/planula-ai/planula/badge)](https://scorecard.dev/viewer/?uri=github.com/planula-ai/planula)
+
 **Open-weight AI models, distributed by swarm. Every download founds a reef.**
 
 A planula is the tiny free-swimming coral larva that lands somewhere new and
@@ -8,11 +16,48 @@ models: download them over BitTorrent v2 swarms, verify them against signed
 publisher manifests, land them in the tools you already use, and keep
 seeding so the swarm grows with every download.
 
+New here? Start with **[the quickstart](docs/quickstart.md)** or run
+`planula doctor` after installing.
+
 ## Install
 
 ```bash
-uv tool install planula   # or: pip install planula
+uv tool install planula   # or: pipx install planula   # or: pip install planula
+planula doctor            # checks libtorrent, disk, HF cache, ports — 2 seconds
 ```
+
+Requires Python 3.11–3.13. `libtorrent` ships binary wheels for Linux, macOS,
+and Windows on those versions; there is no compiler step.
+
+<details>
+<summary>Other ways to install</summary>
+
+**Docker (CLI in a container):**
+
+```bash
+docker run --rm -it -v planula-data:/data -v "$PWD:/models" \
+  ghcr.io/planula-ai/planula:latest --help
+```
+
+**Homebrew (macOS):**
+
+```bash
+brew tap planula-ai/tap && brew install planula
+```
+
+**From a release binary** — each GitHub Release carries
+`planula-v<version>-<os>-<arch>.zip` for Linux, macOS, and Windows, plus
+`SHA256SUMS.txt` and build provenance; no Python needed. See
+[install](docs/install.md#release-binary).
+
+**From source:**
+
+```bash
+git clone https://github.com/planula-ai/planula && cd planula
+uv sync && uv run planula --help
+```
+
+</details>
 
 ## Quick start
 
@@ -162,8 +207,28 @@ verifier list in the model detail, and an Endorse button.
 
 ## Reference documentation
 
-See `docs/reference/` for the full research set (protocol internals, trust
-design, competitive landscape, legal analysis, seeding economics, and the
-build plan).
+User docs live in [`docs/`](docs/) and build with `mkdocs serve`:
+install, quickstart, publishing models, self-hosting a node, the trust model,
+CLI reference, and troubleshooting.
 
-License: Apache-2.0 (code). Catalog metadata: CC0-1.0.
+The design record lives in [`docs/reference/`](docs/reference/) — protocol
+internals, trust design, competitive landscape, legal analysis, seeding
+economics, and the build plan.
+
+## Contributing
+
+Planula uses the DCO, not a CLA. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+dev setup, the catalog-PR flow, and what gets merged. Security reports go to
+[SECURITY.md](SECURITY.md), never a public issue.
+
+## License
+
+- **Code** — [Apache-2.0](LICENSE), with [NOTICE](NOTICE).
+- **Catalog metadata** (manifests, index, revocations, endorsements) —
+  [CC0-1.0](LICENSE-CATALOG).
+- **Docs** — [Apache-2.0](LICENSE), same as the code.
+- **Model weights** — the model's own license, recorded as `license.spdx` in
+  its manifest. Planula never relicenses weights; the packer refuses anything
+  off the allowlist without `--allow-restricted` plus the license files in the
+  payload.
+

@@ -1,0 +1,24 @@
+* text=auto eol=lf
+
+*.py     text eol=lf diff=python
+*.md     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.toml   text eol=lf
+*.json   text eol=lf
+*.html   text eol=lf
+
+# Never text-normalise these.
+*.gguf       binary
+*.safetensors binary
+*.torrent    binary
+*.bin        binary
+*.png        binary
+*.jpg        binary
+*.ico        binary
+*.woff2      binary
+
+# Keep generated artifacts out of GitHub's language stats.
+uv.lock linguist-generated=true
+dist/*  linguist-generated=true
+site/*  linguist-generated=true

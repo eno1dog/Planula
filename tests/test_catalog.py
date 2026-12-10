@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import json
 import threading
-from pathlib import Path
 
-import http.server
 import nacl.signing
 import pytest
-
 from planula import catalog as cat
 from planula import manifest as mf
 
@@ -17,6 +14,7 @@ from planula import manifest as mf
 def _gguf_bytes(n: int = 200_000) -> bytes:
     """Minimal structurally-valid GGUF (magic, version, counts)."""
     import struct
+
     head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 3, 2)
     return head + b"\x11" * (n - len(head))
 
@@ -30,12 +28,14 @@ def signing_key():
 def packed(tmp_path, signing_key):
     """A `planula pack`-style output dir (torrent + signed manifest)."""
     import base64
+
     content = tmp_path / "catmodel"
     content.mkdir()
     (content / "config.json").write_text("{}")
     (content / "model.gguf").write_bytes(_gguf_bytes())
 
     from planula import torrent as tr
+
     creation = tr.create_torrent(content, model_id="acme/catmodel", trackers=[])
     out = tmp_path / "catmodel.planula"
     out.mkdir()
@@ -43,7 +43,9 @@ def packed(tmp_path, signing_key):
 
     files = mf.build_file_entries(content, torrent_name="catmodel")
     m = mf.build_manifest(
-        model_id="acme/catmodel", files=files, license_spdx="Apache-2.0",
+        model_id="acme/catmodel",
+        files=files,
+        license_spdx="Apache-2.0",
         magnet=creation.magnet,
         webseeds=["http://127.0.0.1:1/"],  # floor present; not probed here
         publisher_pubkey_b64=base64.b64encode(bytes(signing_key.verify_key)).decode(),
@@ -96,7 +98,6 @@ def test_verify_catches_tampered_manifest(packed, tmp_path):
 
 
 def test_revocation_blocks(packed, tmp_path, signing_key):
-    import base64
     cdir = tmp_path / "catalog"
     cat.add(cdir, packed)
     m = json.loads((packed / "manifest.json").read_text())
@@ -122,7 +123,6 @@ def test_revocation_blocks(packed, tmp_path, signing_key):
 
 def test_verify_catches_license_violation(packed, tmp_path, signing_key):
     """An index/manifest claiming a non-allowlist license fails the gate."""
-    import base64
     cdir = tmp_path / "catalog"
     cat.add(cdir, packed)
     mfile = cdir / "manifests" / "acme__catmodel.json"
@@ -143,6 +143,7 @@ def test_webseed_probe(packed, tmp_path, signing_key):
 
     # serve the content parent with the shipped webseed server
     from planula import webseed_server
+
     srv = webseed_server.make_server(tmp_path)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()

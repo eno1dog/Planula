@@ -1,0 +1,60 @@
+name: Catalog entry problem
+description: A catalog entry is wrong — bad license, dead webseed, wrong size, misrepresented model.
+title: "catalog: "
+labels: ["catalog", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for metadata problems. If the bytes you received did not match
+        the manifest, that is a **security** issue — use
+        [private reporting](../security/advisories/new) instead.
+
+  - type: input
+    id: model
+    attributes:
+      label: Model id
+      description: The `org/name` from the catalog.
+      placeholder: "acme/mymodel"
+    validations:
+      required: true
+
+  - type: input
+    id: revision
+    attributes:
+      label: Revision
+      description: From `planula info` or the catalog card, if you have it.
+      placeholder: "a1b2c3d4e5f6a7b8"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What is wrong?
+      options:
+        - Wrong or missing license
+        - Webseed is dead or does not support ranges
+        - File size or hash mismatch in the listing
+        - Model is not what the card claims
+        - Duplicate / fragmented swarm
+        - Gated or non-redistributable content
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: detail
+    attributes:
+      label: Details
+      description: Links, commands you ran, and what you saw.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I am reporting a metadata problem, not a vulnerability.
+          required: true

@@ -79,11 +79,14 @@ class RangeStaticHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):  # default: quiet unless PLANULA_DEBUG
         import os
+
         if os.environ.get("PLANULA_DEBUG"):
             super().log_message(fmt, *args)
 
 
-def make_server(directory: Path, host: str = "127.0.0.1", port: int = 0) -> http.server.ThreadingHTTPServer:
+def make_server(
+    directory: Path, host: str = "127.0.0.1", port: int = 0
+) -> http.server.ThreadingHTTPServer:
     """Construct (but don't start) the server — for tests and embedding."""
     directory = Path(directory).resolve()
     if not directory.is_dir():

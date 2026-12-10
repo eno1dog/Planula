@@ -17,8 +17,6 @@ import os
 import shutil
 from pathlib import Path
 
-from .manifest import sha256_file
-
 
 def hf_hub_cache_dir() -> Path:
     if v := os.environ.get("HF_HUB_CACHE"):
@@ -92,9 +90,7 @@ def write_modelfile(gguf_path: Path, dest: Path, *, name: str | None = None) -> 
 
 
 def lmstudio_import_hint(gguf_path: Path, repo_id: str) -> str:
-    return (
-        f"lms import {gguf_path} --symbolic-link --user-repo {repo_id}"
-    )
+    return f"lms import {gguf_path} --symbolic-link --user-repo {repo_id}"
 
 
 def llamacpp_hint(gguf_path: Path) -> str:

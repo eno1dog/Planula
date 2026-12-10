@@ -17,7 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import rfc8785
@@ -29,19 +29,35 @@ from .keys import KeyMismatchError, key_id, verify_or_pin  # noqa: F401 (re-expo
 # --- file classification ----------------------------------------------------
 
 EXEC_RISK_EXTENSIONS = {
-    ".bin", ".pt", ".ckpt", ".pth", ".pkl", ".pickle", ".joblib", ".msgpack", ".h5",
+    ".bin",
+    ".pt",
+    ".ckpt",
+    ".pth",
+    ".pkl",
+    ".pickle",
+    ".joblib",
+    ".msgpack",
+    ".h5",
 }
 
 # Protocol-level license gate (reference: docs/reference/02 §4, mt PROTOCOL.md)
 SPDX_ALLOWLIST = {
-    "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
-    "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "OpenRAIL-permissive",
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC-BY-4.0",
+    "CC-BY-SA-4.0",
+    "CC0-1.0",
+    "OpenRAIL-permissive",
 }
 # Redistributable subject to mechanical conditions (license copy + notice file
 # in payload). Requires --allow-restricted at pack time.
 RESTRICTED_LICENSES = {
-    "Llama-Community-License", "Llama-2-Community-License",
-    "Gemma-Terms-of-Use", "Qwen-License",
+    "Llama-Community-License",
+    "Llama-2-Community-License",
+    "Gemma-Terms-of-Use",
+    "Qwen-License",
 }
 
 
@@ -63,7 +79,9 @@ def classify_file(path: str) -> tuple[str, bool]:
     if ext == ".json":
         return "json", False
     if ext in {".md", ".txt", ".license", ".notice"} or path.upper() in {
-        "LICENSE", "NOTICE", "README"
+        "LICENSE",
+        "NOTICE",
+        "README",
     }:
         return "text", False
     if ext in EXEC_RISK_EXTENSIONS:
@@ -104,15 +122,17 @@ def build_file_entries(content: Path, torrent_name: str) -> list[dict]:
         paths = scan_files(content)
         rels = [Path(torrent_name) / p.relative_to(content) for p in paths]
     entries = []
-    for rel, p in zip(rels, paths):
+    for rel, p in zip(rels, paths, strict=True):
         fmt, risk = classify_file(rel.name)
-        entries.append({
-            "path": str(rel),
-            "size": p.stat().st_size,
-            "sha256": sha256_file(p),
-            "format": fmt,
-            "execRisk": risk,
-        })
+        entries.append(
+            {
+                "path": str(rel),
+                "size": p.stat().st_size,
+                "sha256": sha256_file(p),
+                "format": fmt,
+                "execRisk": risk,
+            }
+        )
     return entries
 
 
@@ -149,7 +169,7 @@ def build_manifest(
                 "included in the payload."
             )
         raise ManifestError(f"license {license_spdx!r} is not on the allowlist")
-    manifest = {
+    return {
         "schemaVersion": 1,
         "modelId": model_id,
         "revision": revision_for(files),
@@ -165,12 +185,12 @@ def build_manifest(
             "keyId": key_id(publisher_pubkey_b64) if publisher_pubkey_b64 else None,
             "pubkey": publisher_pubkey_b64,
         },
-        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "createdAt": datetime.now(UTC).isoformat(),
     }
-    return manifest
 
 
 # --- signing & verification -------------------------------------------------
+
 
 def _canonical_bytes(manifest: dict) -> bytes:
     payload = {k: v for k, v in manifest.items() if k != "signatures"}
@@ -232,8 +252,7 @@ def verify_manifest(
     expected = key_id(pubkey_b64)
     if publisher.get("keyId") and publisher["keyId"] != expected:
         raise VerificationError(
-            f"keyId mismatch: manifest says {publisher['keyId']}, "
-            f"pubkey hashes to {expected}"
+            f"keyId mismatch: manifest says {publisher['keyId']}, pubkey hashes to {expected}"
         )
     return {"verified": True, "publisher": publisher.get("org"), "keyId": expected}
 

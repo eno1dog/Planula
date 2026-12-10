@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Release gate: fail fast when version metadata disagrees with itself.
+
+Run locally before tagging, and in CI on every tag:
+
+    uv run python scripts/check_release.py            # consistency only
+    uv run python scripts/check_release.py --tag v0.1.0
+
+Exits 0 when everything lines up, 1 with a list of problems otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - Python 3.10 only
+    print("error: Python 3.11+ required (tomllib)", file=sys.stderr)
+    raise SystemExit(2) from None
+
+ROOT = Path(__file__).resolve().parent.parent
+SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$")
+
+
+def _pyproject() -> dict:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
+def _init_version() -> str:
+    text = (ROOT / "planula" / "__init__.py").read_text()
+    m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not m:
+        raise SystemExit("planula/__init__.py has no __version__ assignment")
+    return m.group(1)
+
+
+def check(*, tag: str | None = None) -> list[str]:
+    problems: list[str] = []
+    project = _pyproject()["project"]
+    version = project["version"]
+    init_version = _init_version()
+
+    if version != init_version:
+        problems.append(
+            f"version mismatch: pyproject.toml has {version}, "
+            f"planula/__init__.py has {init_version}"
+        )
+
+    if not SEMVER.match(version):
+        problems.append(f"version {version!r} is not SemVer (MAJOR.MINOR.PATCH)")
+
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    if f"## [{version}]" not in changelog:
+        problems.append(f"CHANGELOG.md has no '## [{version}]' section")
+
+    if tag is not None:
+        expected = f"v{version}"
+        if tag != expected:
+            problems.append(f"git tag {tag!r} != expected {expected!r}")
+
+        formula = ROOT / "packaging" / "homebrew" / "planula.rb"
+        if formula.is_file():
+            text = formula.read_text()
+            if f"/download/v{version}/planula-{version}.tar.gz" not in text:
+                problems.append(
+                    f"packaging/homebrew/planula.rb does not point at v{version}'s sdist"
+                )
+            if 'sha256 "0000000000000000000000000000000000000000000000000000000000000000"' in text:
+                problems.append(
+                    "packaging/homebrew/planula.rb still has the placeholder sha256; "
+                    "fill it from dist/planula-*.tar.gz before tagging"
+                )
+
+    licence = project.get("license")
+    if isinstance(licence, dict):
+        problems.append(
+            "license uses the deprecated table form; use a PEP 639 expression "
+            '(license = "Apache-2.0")'
+        )
+    for name in ("LICENSE", "NOTICE", "LICENSE-CATALOG"):
+        if not (ROOT / name).is_file():
+            problems.append(f"missing {name}")
+    if "license-files" not in project:
+        problems.append("pyproject.toml is missing license-files (PEP 639)")
+
+    html = ROOT / "planula" / "webui.html"
+    if not html.is_file():
+        problems.append("planula/webui.html is missing (the wheel would break `planula web`)")
+
+    citation = (ROOT / "CITATION.cff").read_text()
+    if f"version: {version}" not in citation:
+        problems.append(f"CITATION.cff does not say version: {version}")
+
+    readme = (ROOT / "README.md").read_text()
+    if version not in readme and "badge" not in readme:
+        problems.append("README.md does not show the current version or a badge")
+
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--tag", help="Git tag being released, e.g. v0.1.0")
+    args = ap.parse_args(argv)
+
+    problems = check(tag=args.tag)
+    if problems:
+        print("release check FAILED:", file=sys.stderr)
+        for p in problems:
+            print(f"  ✗ {p}", file=sys.stderr)
+        return 1
+    print(f"release check OK — {_pyproject()['project']['version']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,52 @@
+[Unit]
+Description=Planula transfer daemon (downloads + seeding)
+Documentation=https://planula.dev/docs/self-hosting/
+After=network-online.target
+Wants=network-online.target
+# Restart forever: a seeder that gives up is a dead swarm.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=planula
+Group=planula
+Environment=PLANULA_HOME=/var/lib/planula
+Environment=HF_HOME=/var/lib/planula/hf
+Environment=PYTHONUNBUFFERED=1
+# Control API stays on loopback; only the peer port is public.
+ExecStart=/usr/local/bin/planula daemon --bind 127.0.0.1 --port 7337 --listen 0.0.0.0:6881
+Restart=always
+RestartSec=10
+TimeoutStopSec=45
+
+# State: keys, fastresume, downloads, catalog.
+StateDirectory=planula
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/planula
+
+# Hardening. Planula needs to read/write its state dir and open sockets;
+# nothing else.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+# Not MemoryDenyWriteExecute: libtorrent and cffi/libsodium dlopen and JIT
+# native code, which that sandbox flag breaks. Test before adding it.
+SystemCallArchitectures=native
+UMask=0077
+
+# Modest limits: P2P is bursty but should never starve the box.
+LimitNOFILE=65536
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

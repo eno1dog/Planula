@@ -32,6 +32,7 @@ def resume_dir(base: Path | None = None) -> Path:
     if base is not None:
         return Path(base)
     import os
+
     home = Path(os.environ.get("PLANULA_HOME", Path.home() / ".planula"))
     return home / "resume"
 
@@ -61,7 +62,9 @@ def find_resume(source: str | Path, base: Path | None = None) -> bytes | None:
     return None
 
 
-def save_resume(ses: lt.session, handle, base: Path | None = None, timeout: float = 10.0) -> Path | None:
+def save_resume(
+    ses: lt.session, handle, base: Path | None = None, timeout: float = 10.0
+) -> Path | None:
     """Request resume data for a handle and block until it is written.
 
     Returns the fastresume path, or None on failure/timeout. Resume data
@@ -222,15 +225,10 @@ def _wait_for_files_on_disk(ses: lt.session, handle, timeout: float = 60.0) -> N
     while pending and time.monotonic() < deadline:
         ses.wait_for_alert(100)
         ses.pop_alerts()
-        pending = [
-            (p, sz) for p, sz in pending
-            if not (p.is_file() and p.stat().st_size == sz)
-        ]
+        pending = [(p, sz) for p, sz in pending if not (p.is_file() and p.stat().st_size == sz)]
     if pending:
         missing = ", ".join(str(p) for p, _ in pending[:3])
-        raise EngineError(
-            f"torrent reports complete but files did not materialize: {missing}"
-        )
+        raise EngineError(f"torrent reports complete but files did not materialize: {missing}")
 
 
 def run_until_complete(

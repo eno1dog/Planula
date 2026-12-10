@@ -25,15 +25,14 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import rfc8785
 from nacl.signing import SigningKey, VerifyKey
 
-from . import checks as ck
 from . import catalog as cat
-from . import manifest as mf
+from . import checks as ck
 from .keys import key_id
 
 ENDORSEMENTS_DIR = "endorsements"
@@ -58,7 +57,8 @@ def build_endorsement(
     """Sign a verdict binding (modelId, revision, checksDigest) to a key."""
     if not report.ok():
         raise EndorsementError(
-            "refusing to endorse a failing report — fix the model, not the verdict")
+            "refusing to endorse a failing report — fix the model, not the verdict"
+        )
     pub = base64.b64encode(bytes(signing_key.verify_key)).decode()
     body = {
         "schemaVersion": 1,
@@ -70,7 +70,7 @@ def build_endorsement(
         "note": note,
         "keyId": key_id(pub),
         "pubkey": pub,
-        "signedAt": datetime.now(timezone.utc).isoformat(),
+        "signedAt": datetime.now(UTC).isoformat(),
     }
     sig = signing_key.sign(_canonical(body)).signature
     return body | {"signature": base64.b64encode(sig).decode()}
@@ -95,29 +95,28 @@ def verify_endorsement(
         raise EndorsementError(f"endorsement signature invalid: {e}") from e
     expected = key_id(endorsement["pubkey"])
     if endorsement.get("keyId") and endorsement["keyId"] != expected:
+        raise EndorsementError(f"keyId mismatch: says {endorsement['keyId']}, hashes to {expected}")
+    if manifest is not None and (
+        endorsement["modelId"] != manifest.get("modelId")
+        or endorsement["revision"] != manifest.get("revision")
+    ):
         raise EndorsementError(
-            f"keyId mismatch: says {endorsement['keyId']}, hashes to {expected}")
-    if manifest is not None:
-        if endorsement["modelId"] != manifest.get("modelId") or \
-                endorsement["revision"] != manifest.get("revision"):
-            raise EndorsementError(
-                f"endorsement is for {endorsement['modelId']}@"
-                f"{endorsement['revision'][:8]}, not {manifest.get('modelId')}@"
-                f"{str(manifest.get('revision'))[:8]}")
+            f"endorsement is for {endorsement['modelId']}@"
+            f"{endorsement['revision'][:8]}, not {manifest.get('modelId')}@"
+            f"{str(manifest.get('revision'))[:8]}"
+        )
     if revoked:
         hit = cat.is_revoked(expected, revoked)
         if hit:
             raise EndorsementError(f"endorser key is REVOKED ({hit.get('reason')})")
-    return {"verified": True, "keyId": expected,
-            "org": endorsement.get("org", "community")}
+    return {"verified": True, "keyId": expected, "org": endorsement.get("org", "community")}
 
 
 # --- catalog storage -----------------------------------------------------------
 
 
 def _endorsements_path(catalog_dir: Path, model_id: str) -> Path:
-    return Path(catalog_dir) / ENDORSEMENTS_DIR / \
-        f"{model_id.replace('/', '__')}.json"
+    return Path(catalog_dir) / ENDORSEMENTS_DIR / f"{model_id.replace('/', '__')}.json"
 
 
 def add_endorsement(catalog_dir: Path, endorsement: dict) -> dict:
@@ -199,6 +198,7 @@ def endorse(
     """The endorser flow: resolve the model, run checks (deep if content is
     on disk), sign the verdict, store it in the catalog."""
     from .keys import load_signing_key
+
     if isinstance(model_id_or_manifest, dict):
         manifest = model_id_or_manifest
     else:
@@ -206,6 +206,7 @@ def endorse(
         cat.check_not_revoked(manifest, revoked)
     if signing_key is None:
         from .keys import keygen
+
         try:
             signing_key = load_signing_key()
         except FileNotFoundError:
@@ -222,13 +223,16 @@ def endorse(
         torrent_file = None
 
     report = ck.run_checks(
-        manifest, content_dir=content_dir, torrent_file=torrent_file,
+        manifest,
+        content_dir=content_dir,
+        torrent_file=torrent_file,
         check_webseeds=check_webseeds,
     )
     if not report.ok():
         raise EndorsementError(
             "checks failed — not endorsing. "
-            + "; ".join(c.detail for c in report.checks if c.status == ck.FAIL))
+            + "; ".join(c.detail for c in report.checks if c.status == ck.FAIL)
+        )
     endorsement = build_endorsement(manifest, report, signing_key, org=org, note=note)
     if not cat._is_url(catalog_source):
         add_endorsement(Path(catalog_source), endorsement)

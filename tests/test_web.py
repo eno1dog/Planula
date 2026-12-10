@@ -11,8 +11,8 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-
-from planula import catalog as cat, webseed_server
+from planula import catalog as cat
+from planula import webseed_server
 from planula.web import WebUI
 
 
@@ -22,6 +22,7 @@ def content(tmp_path):
     d.mkdir()
     (d / "config.json").write_text("{}")
     import struct
+
     head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 3, 2)
     payload = head + b"\x77" * (1_200_000 - len(head))
     (d / "model.gguf").write_bytes(payload)
@@ -47,8 +48,7 @@ def ui(tmp_path, webseed):
         allow_private_webseeds=True,
         listen="127.0.0.1:21890",
     )
-    t = threading.Thread(target=ui.run, kwargs={"host": "127.0.0.1", "port": 0},
-                         daemon=True)
+    t = threading.Thread(target=ui.run, kwargs={"host": "127.0.0.1", "port": 0}, daemon=True)
     t.start()
     deadline = time.monotonic() + 10
     while not hasattr(ui, "http_port") and time.monotonic() < deadline:
@@ -65,8 +65,11 @@ def _get(base, path):
 
 def _post(base, path, body, headers=None):
     req = urllib.request.Request(
-        base + path, data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
+        base + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", **(headers or {})},
+        method="POST",
+    )
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             return r.status, json.loads(r.read())
@@ -90,13 +93,17 @@ def test_publish_browse_get_verify(ui, content, webseed):
     _ui, base = ui
 
     # 1. publish via the API (isolated PLANULA_HOME keygens a publisher key)
-    code, res = _post(base, "/api/publish", {
-        "content": str(content),
-        "name": "acme/sharemodel",
-        "license": "Apache-2.0",
-        "webseeds": webseed,
-        "description": "web ui test model",
-    })
+    code, res = _post(
+        base,
+        "/api/publish",
+        {
+            "content": str(content),
+            "name": "acme/sharemodel",
+            "license": "Apache-2.0",
+            "webseeds": webseed,
+            "description": "web ui test model",
+        },
+    )
     assert code == 200, res
     jid = res["id"]
 
@@ -127,7 +134,8 @@ def test_publish_browse_get_verify(ui, content, webseed):
 
     # catalog mount serves the .torrent for remote CLI users
     with urllib.request.urlopen(
-            base + "/catalog/torrents/acme__sharemodel.torrent", timeout=10) as r:
+        base + "/catalog/torrents/acme__sharemodel.torrent", timeout=10
+    ) as r:
         assert r.status == 200
         assert r.headers["Content-Type"] == "application/x-bittorrent"
 
@@ -157,15 +165,21 @@ def test_publish_browse_get_verify(ui, content, webseed):
     assert res["alreadyActive"] is True
 
     # 4. exec-risk / license gates still apply over the wire
-    code, res = _post(base, "/api/publish", {
-        "content": str(content), "name": "acme/bad-license",
-        "license": "CC-BY-NC-4.0", "webseeds": webseed})
+    code, res = _post(
+        base,
+        "/api/publish",
+        {
+            "content": str(content),
+            "name": "acme/bad-license",
+            "license": "CC-BY-NC-4.0",
+            "webseeds": webseed,
+        },
+    )
     assert code == 400 and "allowlisted" in res["error"]
 
     # 5. community endorsement: vouching with the publisher's own key is a
     #    self-endorsement — stored but not counted (that's the point)
-    code, res = _post(base, "/api/endorse", {"modelId": "acme/sharemodel",
-                                             "org": "publisher-self"})
+    code, res = _post(base, "/api/endorse", {"modelId": "acme/sharemodel", "org": "publisher-self"})
     assert code == 200 and res["endorsement"]["checks"]["fail"] == 0, res
     code, listing = _get(base, "/api/catalog")
     m = next(m for m in listing["models"] if m["modelId"] == "acme/sharemodel")
@@ -173,7 +187,9 @@ def test_publish_browse_get_verify(ui, content, webseed):
 
     # 6. an endorsement from a *different* key counts
     import nacl.signing
-    from planula import checks as ck, endorse as en2
+    from planula import checks as ck
+    from planula import endorse as en2
+
     verifier = nacl.signing.SigningKey.generate()
     manifest = _ui.downloads[tid]["manifest"]
     report = ck.run_checks(manifest, check_webseeds=False)
@@ -189,9 +205,11 @@ def test_publish_browse_get_verify(ui, content, webseed):
 def test_publish_rejects_missing_webseed(ui, content):
     """No webseed floor = rejected: zero-peer swarms would be dead on arrival."""
     _ui, base = ui
-    code, res = _post(base, "/api/publish", {
-        "content": str(content), "name": "acme/nofloor",
-        "license": "Apache-2.0", "webseeds": ""})
+    code, res = _post(
+        base,
+        "/api/publish",
+        {"content": str(content), "name": "acme/nofloor", "license": "Apache-2.0", "webseeds": ""},
+    )
     assert code == 400 and "webseed" in res["error"].lower()
 
 
@@ -199,10 +217,14 @@ def test_token_gate(tmp_path, webseed):
     """--token protects POSTs; GETs stay open for browsing."""
     cat_dir = tmp_path / "catalog"
     cat.init(cat_dir)
-    ui = WebUI(cat_dir, download_root=tmp_path / "dl", token="sekrit",
-               allow_private_webseeds=True, listen="127.0.0.1:21891")
-    t = threading.Thread(target=ui.run, kwargs={"host": "127.0.0.1", "port": 0},
-                         daemon=True)
+    ui = WebUI(
+        cat_dir,
+        download_root=tmp_path / "dl",
+        token="sekrit",
+        allow_private_webseeds=True,
+        listen="127.0.0.1:21891",
+    )
+    t = threading.Thread(target=ui.run, kwargs={"host": "127.0.0.1", "port": 0}, daemon=True)
     t.start()
     deadline = time.monotonic() + 10
     while not hasattr(ui, "http_port") and time.monotonic() < deadline:
@@ -216,12 +238,14 @@ def test_token_gate(tmp_path, webseed):
         code, res = _post(base, "/api/get", {"modelId": "acme/x"})
         assert code == 401 and "token" in res["error"]
         # POST with wrong token -> 401
-        code, res = _post(base, "/api/get", {"modelId": "acme/x"},
-                          headers={"X-Planula-Token": "wrong"})
+        code, res = _post(
+            base, "/api/get", {"modelId": "acme/x"}, headers={"X-Planula-Token": "wrong"}
+        )
         assert code == 401
         # POST with the right token passes auth (fails on unknown model: 404)
-        code, res = _post(base, "/api/get", {"modelId": "acme/x"},
-                          headers={"X-Planula-Token": "sekrit"})
+        code, res = _post(
+            base, "/api/get", {"modelId": "acme/x"}, headers={"X-Planula-Token": "sekrit"}
+        )
         assert code == 404 and "not in catalog" in res["error"]
     finally:
         ui.stopping.set()

@@ -5,10 +5,8 @@ M1 smoke run instead)."""
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import pytest
-
 from planula import ollama_runner as orun
 
 
@@ -67,8 +65,7 @@ def test_prelink_blob_copy_fallback(tmp_path, monkeypatch):
 
 def test_install_requires_binary(tmp_path, monkeypatch):
     monkeypatch.setattr(orun.shutil, "which", lambda _: None)
-    gguf = {"path": "m/model.gguf", "format": "gguf",
-            "sha256": "ef" * 32, "size": 1}
+    gguf = {"path": "m/model.gguf", "format": "gguf", "sha256": "ef" * 32, "size": 1}
     m = _manifest([gguf])
     (tmp_path / "m").mkdir()
     (tmp_path / "m" / "model.gguf").write_bytes(b"x")

@@ -1,0 +1,167 @@
+# Install
+
+Planula is a Python package. It needs Python 3.11–3.13 and a platform with a
+`libtorrent` wheel. There is no compiler step on supported platforms.
+
+## Requirements
+
+| | |
+|---|---|
+| Python | 3.11, 3.12, or 3.13. **3.14+ is not supported yet** — libtorrent does not publish cp314 wheels, so the install would fail confusingly. |
+| OS | Linux x86_64 / aarch64, macOS 15+ (arm64 or x86_64), Windows x86 / x86_64 |
+| Disk | Model-dependent. `planula doctor` warns below 5 GB free. |
+| Network | Outbound TCP/UDP for DHT and peers; outbound HTTPS for catalogs and webseeds |
+
+Windows arm64, Linux armv7, and FreeBSD have no libtorrent wheels. They are not
+supported, and the packager will not pretend otherwise.
+
+## uv (recommended)
+
+```bash
+uv tool install planula
+planula doctor
+```
+
+Upgrade later with `uv tool upgrade planula`, or
+`uv tool install --force planula`.
+
+## pipx
+
+```bash
+pipx install planula
+planula doctor
+```
+
+## pip
+
+```bash
+python -m venv ~/.venvs/planula
+~/.venvs/planula/bin/pip install planula
+~/.venvs/planula/bin/planula doctor
+```
+
+Prefer a virtual environment. A system `pip install` works but fights your
+distribution's packaging.
+
+## Docker
+
+```bash
+docker run --rm -it \
+  -v planula-data:/data \
+  -v "$PWD:/models" \
+  ghcr.io/planula-ai/planula:latest --help
+```
+
+`/data` holds keys, downloads, the HF cache, and fastresume; mount it or lose
+state between runs. For a long-lived node, use the compose file in
+[self-hosting](self-hosting.md).
+
+## Homebrew (macOS)
+
+```bash
+brew tap planula-ai/tap
+brew install planula
+```
+
+The formula installs into its own virtualenv and pins CPython 3.13 plus the
+`libtorrent` macOS wheel. It runs `planula doctor` as its test, so a platform
+where the engine cannot load fails at brew time rather than at first download.
+Linux users should use `uv`, `pipx`, or the container; the tap is macOS-only.
+
+## Release binary
+
+Each GitHub Release carries standalone archives for Linux x86_64/arm64, macOS
+arm64/x86_64, and Windows x86_64, plus `SHA256SUMS.txt`. These embed Python, so
+no interpreter is needed:
+
+```bash
+# pick the archive for your platform, e.g.
+#   planula-v0.1.0-linux-x86_64.zip
+unzip planula-v0.1.0-linux-x86_64.zip
+./planula/planula doctor
+```
+
+Verify the download before running it:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+gh attestation verify planula-v0.1.0-linux-x86_64.zip --repo planula-ai/planula
+```
+
+On macOS, an unsigned binary downloaded from the internet needs
+`xattr -d com.apple.quarantine ./planula`.
+
+## From source
+
+```bash
+git clone https://github.com/planula-ai/planula
+cd planula
+uv sync --locked
+uv run planula --help
+```
+
+`uv sync` installs the dev dependency group too, so you can run the tests.
+
+## Channels we do not ship
+
+There is no `.deb`, `.rpm`, AUR package, Scoop manifest, WinGet manifest, or
+Nix flake yet. If you want one, the release archives under
+[release binary](#release-binary) are the input, and a package that simply
+wraps them is welcome — open an issue first so the name and version scheme stay
+consistent. Do not publish a channel that claims to be official unless this
+repository points at it.
+
+## Verify the install
+
+```bash
+planula --version
+planula doctor
+```
+
+`doctor` checks the Python version, libtorrent (including v2 support), PyNaCl,
+RFC 8785, disk space, the HF cache location and whether it is on the same
+filesystem as `PLANULA_HOME` (hardlinks vs copies), your publisher key, a catalog,
+a running daemon, Ollama, and the default ports.
+
+Exit code `0` means nothing is broken. Warnings are optional pieces — a missing
+daemon or no catalog is normal on a fresh install.
+
+## Where state lives
+
+| Path | Contents | Override |
+|---|---|---|
+| `~/.planula/` | keys, catalog, downloads, torrent cache, TOFU pins | `PLANULA_HOME` |
+| `~/.planula/keys/publisher.json` | your Ed25519 secret key (mode `600`) | `PLANULA_HOME` |
+| `~/.planula/known_publishers.json` | pinned publisher keys (TOFU) | `PLANULA_HOME` |
+| `~/.planula/catalog/` | a local catalog, if you keep one | `PLANULA_CATALOG` |
+| `~/.planula/downloads/` | default `planula get` destination | `--dest` |
+| `~/.cache/huggingface/hub/` | HF cache landing zone | `HF_HOME` |
+| `~/.planula/daemon/` | fastresume data | — |
+
+Put `PLANULA_HOME` and the HF cache on the same filesystem if you want the
+zero-copy hardlink landing; otherwise Planula copies and `doctor` warns.
+
+## Verifying a release artifact
+
+Releases are built in CI, attested, and published with trusted publishing.
+
+```bash
+# PyPI publish attestation (PEP 740), no auth needed
+curl -s "https://pypi.org/integrity/planula/0.1.0/planula-0.1.0-py3-none-any.whl/provenance" | jq .
+
+# GitHub build provenance for a release asset
+gh attestation verify planula-0.1.0-py3-none-any.whl --repo planula-ai/planula
+```
+
+The provenance should name this repository, `.github/workflows/release.yml`, and
+environment `pypi`. If it names anything else, stop.
+
+## Uninstall
+
+```bash
+uv tool uninstall planula     # or: pipx uninstall planula
+rm -rf ~/.planula             # state: keys, catalog, downloads, pins
+```
+
+`~/.planula/keys/publisher.json` is not recoverable. If you published models
+with that key, export it before deleting anything.

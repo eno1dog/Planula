@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -37,6 +37,7 @@ class RevokedKeyError(CatalogError):
 
 
 # --- loading -----------------------------------------------------------------
+
 
 def _is_url(source: str) -> bool:
     return source.startswith(("http://", "https://"))
@@ -64,8 +65,11 @@ def _resolve_path(catalog_source: str, rel: str) -> str:
 
 def load_index(catalog_source: str) -> dict:
     if _is_url(catalog_source):
-        text = _read(catalog_source if catalog_source.endswith(INDEX_NAME) else
-                     catalog_source.rstrip("/") + "/" + INDEX_NAME)
+        text = _read(
+            catalog_source
+            if catalog_source.endswith(INDEX_NAME)
+            else catalog_source.rstrip("/") + "/" + INDEX_NAME
+        )
     else:
         p = Path(catalog_source).expanduser()
         path = p if p.name == INDEX_NAME else p / INDEX_NAME
@@ -79,8 +83,11 @@ def load_index(catalog_source: str) -> dict:
 def load_revoked(catalog_source: str) -> list[dict]:
     try:
         if _is_url(catalog_source):
-            base = catalog_source if catalog_source.endswith(INDEX_NAME) else \
-                catalog_source.rstrip("/") + "/"
+            base = (
+                catalog_source
+                if catalog_source.endswith(INDEX_NAME)
+                else catalog_source.rstrip("/") + "/"
+            )
             text = _read(urljoin(base, REVOKED_NAME))
         else:
             p = Path(catalog_source).expanduser()
@@ -100,7 +107,10 @@ def is_revoked(key_id_value: str, revoked: list[dict]) -> dict | None:
 
 # --- resolution ----------------------------------------------------------------
 
-def resolve_torrent_file(catalog_source: str, entry: dict, cache_dir: Path | None = None) -> str | None:
+
+def resolve_torrent_file(
+    catalog_source: str, entry: dict, cache_dir: Path | None = None
+) -> str | None:
     """Local path to the catalog's copy of the .torrent (downloading it if
     the catalog is remote). None if the entry has no torrentPath."""
     rel = entry.get("torrentPath")
@@ -110,6 +120,7 @@ def resolve_torrent_file(catalog_source: str, entry: dict, cache_dir: Path | Non
     if not _is_url(resolved):
         return resolved if Path(resolved).is_file() else None
     from .keys import DEFAULT_DIR
+
     cache = Path(cache_dir) if cache_dir else DEFAULT_DIR / "torrents"
     cache.mkdir(parents=True, exist_ok=True)
     name = rel.rsplit("/", 1)[-1]
@@ -125,12 +136,14 @@ def verify_torrent_matches(torrent_file: str, manifest: dict) -> None:
     magnet (btih). A tampered catalog could swap the torrent file; this fails
     fast instead of after a full download."""
     import re
+
     magnet = manifest.get("magnet") or ""
     mo = re.search(r"btih:([0-9a-f]{40})", magnet)
     if not mo:
         return  # v2-only magnet: file hashes still verify post-download
     btih = mo.group(1)
     import libtorrent as lt
+
     ti = lt.torrent_info(str(torrent_file))
     ih = ti.info_hashes()
     v1 = str(ih.v1) if ih.has_v1() else None
@@ -145,8 +158,9 @@ def find_entry(index: dict, model_id: str) -> dict:
     for e in index.get("models", []):
         if e.get("modelId") == model_id:
             return e
-    raise CatalogError(f"model {model_id!r} not in catalog "
-                       f"({len(index.get('models', []))} models indexed)")
+    raise CatalogError(
+        f"model {model_id!r} not in catalog ({len(index.get('models', []))} models indexed)"
+    )
 
 
 def resolve_manifest(catalog_source: str, model_id: str) -> tuple[dict, dict, list[dict]]:
@@ -175,17 +189,16 @@ def check_not_revoked(manifest: dict, revoked: list[dict]) -> None:
 
 # --- building a catalog ----------------------------------------------------------
 
+
 def init(catalog_dir: Path) -> Path:
     catalog_dir = Path(catalog_dir).expanduser()
     (catalog_dir / "manifests").mkdir(parents=True, exist_ok=True)
     index_path = catalog_dir / INDEX_NAME
     if not index_path.exists():
-        index_path.write_text(json.dumps(
-            {"schemaVersion": 1, "models": []}, indent=2) + "\n")
+        index_path.write_text(json.dumps({"schemaVersion": 1, "models": []}, indent=2) + "\n")
     revoked_path = catalog_dir / REVOKED_NAME
     if not revoked_path.exists():
-        revoked_path.write_text(json.dumps(
-            {"schemaVersion": 1, "revoked": []}, indent=2) + "\n")
+        revoked_path.write_text(json.dumps({"schemaVersion": 1, "revoked": []}, indent=2) + "\n")
     return catalog_dir
 
 
@@ -206,7 +219,7 @@ def add(catalog_dir: Path, packed_dir: Path) -> dict:
         "torrentPath": f"torrents/{safe_name}.torrent",
         "publisher": (m.get("publisher") or {}).get("org"),
         "keyId": (m.get("publisher") or {}).get("keyId"),
-        "addedAt": datetime.now(timezone.utc).isoformat(),
+        "addedAt": datetime.now(UTC).isoformat(),
     }
     dest = catalog_dir / entry["manifestPath"]
     if dest.exists() and json.loads(dest.read_text()).get("revision") != m["revision"]:
@@ -252,7 +265,7 @@ def revoke(catalog_dir: Path, key_id_value: str, reason: str) -> dict:
     entry = {
         "keyId": key_id_value,
         "reason": reason,
-        "revokedAt": datetime.now(timezone.utc).isoformat(),
+        "revokedAt": datetime.now(UTC).isoformat(),
     }
     revoked.append(entry)
     data["revoked"] = revoked
@@ -261,6 +274,7 @@ def revoke(catalog_dir: Path, key_id_value: str, reason: str) -> dict:
 
 
 # --- verification (the CI gate) ----------------------------------------------------
+
 
 def _probe_webseed(webseed_root: str, first_file_path: str) -> tuple[bool, str]:
     """A webseed is usable iff it serves torrent-relative paths with Range
@@ -271,7 +285,8 @@ def _probe_webseed(webseed_root: str, first_file_path: str) -> tuple[bool, str]:
         with urllib.request.urlopen(req, timeout=15) as resp:
             code = resp.getcode()
             accepts = resp.headers.get("Accept-Ranges") or (
-                "content-range" in {k.lower() for k in resp.headers.keys()})
+                "content-range" in {k.lower() for k in resp.headers}
+            )
             resp.read(1)
             if code in (200, 206):
                 if code == 206 or accepts:
@@ -303,7 +318,8 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
             # consistency with the index
             if m.get("modelId") != model_id:
                 raise CatalogError(
-                    f"modelId mismatch: index says {model_id}, manifest says {m.get('modelId')}")
+                    f"modelId mismatch: index says {model_id}, manifest says {m.get('modelId')}"
+                )
             if entry.get("revision") and entry.get("revision") != m.get("revision"):
                 raise CatalogError("revision mismatch between index and manifest")
             if entry.get("keyId") and entry.get("keyId") != (m.get("publisher") or {}).get("keyId"):
@@ -314,36 +330,47 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
             # webseed floor with size match, torrent btih)
             torrent_file = resolve_torrent_file(catalog_source, entry)
             r = ck.run_checks(
-                m, torrent_file=torrent_file, check_webseeds=check_webseeds,
+                m,
+                torrent_file=torrent_file,
+                check_webseeds=check_webseeds,
                 tofu=False,
             )
             failed = [c for c in r.checks if c.status == ck.FAIL]
             if failed:
                 raise CatalogError(
-                    "checks failed: " + "; ".join(
-                        f"[{c.id}] {c.detail}" for c in failed))
+                    "checks failed: " + "; ".join(f"[{c.id}] {c.detail}" for c in failed)
+                )
 
             # community endorsements (revocation-aware, revision-bound)
             try:
-                count, _valid, problems = en.count_endorsements(
-                    m, catalog_source, revoked=revoked)
+                count, _valid, problems = en.count_endorsements(m, catalog_source, revoked=revoked)
             except Exception as e:  # noqa: BLE001
                 count, problems = 0, [str(e)]
 
-            report.append({
-                "modelId": model_id, "revision": m["revision"], "ok": True,
-                "files": len(m["files"]),
-                "totalSize": sum(f["size"] for f in m["files"]),
-                "checks": r.summary,
-                "endorsements": count,
-                "endorsementProblems": problems,
-                "webseeds": [
-                    {"url": ws, "ok": True,
-                     "note": next((c.detail for c in r.checks
-                                   if c.id == "webseed-floor"), "")}
-                    for ws in m.get("webseeds") or []
-                ] if check_webseeds else [],
-            })
+            report.append(
+                {
+                    "modelId": model_id,
+                    "revision": m["revision"],
+                    "ok": True,
+                    "files": len(m["files"]),
+                    "totalSize": sum(f["size"] for f in m["files"]),
+                    "checks": r.summary,
+                    "endorsements": count,
+                    "endorsementProblems": problems,
+                    "webseeds": [
+                        {
+                            "url": ws,
+                            "ok": True,
+                            "note": next(
+                                (c.detail for c in r.checks if c.id == "webseed-floor"), ""
+                            ),
+                        }
+                        for ws in m.get("webseeds") or []
+                    ]
+                    if check_webseeds
+                    else [],
+                }
+            )
         except Exception as e:  # noqa: BLE001
             report.append({"modelId": model_id, "ok": False, "error": str(e)})
     return report

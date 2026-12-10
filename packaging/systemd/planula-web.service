@@ -1,0 +1,57 @@
+[Unit]
+Description=Planula web UI + catalog node
+Documentation=https://planula.dev/docs/self-hosting/
+After=network-online.target planula-daemon.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=planula
+Group=planula
+Environment=PLANULA_HOME=/var/lib/planula
+Environment=HF_HOME=/var/lib/planula/hf
+Environment=PLANULA_CATALOG=/var/lib/planula/catalog
+# The token lives in a root-owned env file, not in the unit:
+#   /etc/planula/web.env  ->  PLANULA_TOKEN=<openssl rand -hex 16>
+EnvironmentFile=-/etc/planula/web.env
+# Bind to loopback and put Caddy/nginx in front (see packaging/Caddyfile).
+# If you must expose it directly, keep PLANULA_TOKEN set and serve TLS yourself.
+ExecStart=/usr/local/bin/planula web \
+    --bind 127.0.0.1 \
+    --port 8080 \
+    --catalog /var/lib/planula/catalog \
+    --downloads /var/lib/planula/downloads \
+    --listen 0.0.0.0:6881
+# The token comes from PLANULA_TOKEN in /etc/planula/web.env (mode 600).
+Restart=always
+RestartSec=10
+TimeoutStopSec=45
+
+StateDirectory=planula
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/planula
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+# Not MemoryDenyWriteExecute: libtorrent and cffi/libsodium dlopen and JIT
+# native code, which that sandbox flag breaks. Test before adding it.
+SystemCallArchitectures=native
+UMask=0077
+
+LimitNOFILE=65536
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

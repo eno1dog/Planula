@@ -6,8 +6,8 @@ import json
 
 import nacl.signing
 import pytest
-
-from planula import keys, manifest as mf
+from planula import keys
+from planula import manifest as mf
 
 
 @pytest.fixture()
@@ -18,22 +18,31 @@ def signing_key():
 @pytest.fixture()
 def files():
     return [
-        {"path": "mymodel/config.json", "size": 100, "sha256": "a" * 64,
-         "format": "json", "execRisk": False},
-        {"path": "mymodel/model.gguf", "size": 500, "sha256": "b" * 64,
-         "format": "gguf", "execRisk": False},
+        {
+            "path": "mymodel/config.json",
+            "size": 100,
+            "sha256": "a" * 64,
+            "format": "json",
+            "execRisk": False,
+        },
+        {
+            "path": "mymodel/model.gguf",
+            "size": 500,
+            "sha256": "b" * 64,
+            "format": "gguf",
+            "execRisk": False,
+        },
     ]
 
 
 def _manifest(files, pubkey=None):
-    m = mf.build_manifest(
+    return mf.build_manifest(
         model_id="test/model",
         files=files,
         license_spdx="Apache-2.0",
         magnet="magnet:?xt=urn:btih:x",
         publisher_pubkey_b64=pubkey,
     )
-    return m
 
 
 def test_sign_verify_roundtrip(signing_key, files, tmp_path):
@@ -106,8 +115,7 @@ def test_license_gate(signing_key, files):
             model_id="x/y", files=files, license_spdx="Proprietary"
         )
     with pytest.raises(mf.ManifestError):
-        mf.build_manifest(model_id="x/y", files=files,
-                          license_spdx="Llama-Community-License")
+        mf.build_manifest(model_id="x/y", files=files, license_spdx="Llama-Community-License")
 
 
 def test_exec_risk_classification():
@@ -128,4 +136,5 @@ def test_canonical_determinism(signing_key, files):
 
 def _b64(raw: bytes) -> str:
     import base64
+
     return base64.b64encode(raw).decode()

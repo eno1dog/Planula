@@ -89,15 +89,18 @@ def install_into_hf_cache(repo_id, files, cache_dir, revision):
     # files: {relative_path: local_verified_path}
     root = os.path.join(cache_dir, f"models--{repo_id.replace('/', '--')}")
     os.makedirs(f"{root}/blobs", exist_ok=True)
-    snap = f"{root}/snapshots/{revision}"; os.makedirs(snap, exist_ok=True)
+    snap = f"{root}/snapshots/{revision}"
+    os.makedirs(snap, exist_ok=True)
     for rel, src in files.items():
         blob = f"{root}/blobs/{sha256_file(src)}"
-        if not os.path.exists(blob): os.link(src, blob)       # hardlink saves 40GB
+        if not os.path.exists(blob):
+            os.link(src, blob)  # hardlink saves 40GB
         link = os.path.join(snap, rel)
         os.makedirs(os.path.dirname(link) or snap, exist_ok=True)
-        if os.path.lexists(link): os.remove(link)
+        if os.path.lexists(link):
+            os.remove(link)
         os.symlink(os.path.relpath(blob, snap), link)
-    open(f"{root}/refs/main","w").write(revision)
+    open(f"{root}/refs/main", "w").write(revision)
 ```
 
 ## 7. QModel manifest schema (design synthesis)

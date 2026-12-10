@@ -78,8 +78,10 @@ Rules: power of 2, ≥16 KiB, libtorrent rejects >128 MiB; load limit 2,097,152 
 ```python
 import os, sys, libtorrent as lt
 
-def make_torrent(input_path, out_file, trackers, webseeds,
-                 piece_size=0, v2_only=False, creator="QModel/0.1"):
+
+def make_torrent(
+    input_path, out_file, trackers, webseeds, piece_size=0, v2_only=False, creator="QModel/0.1"
+):
     input_path = os.path.abspath(input_path)
     parent = os.path.split(input_path)[0]
     fs = []
@@ -88,15 +90,18 @@ def make_torrent(input_path, out_file, trackers, webseeds,
     else:
         fs = lt.list_files(input_path, lt.create_torrent.no_attributes)
     flags = lt.create_torrent.v2_only if v2_only else 0
-    t = lt.create_torrent(fs, piece_size, flags)      # 0 = auto piece size
+    t = lt.create_torrent(fs, piece_size, flags)  # 0 = auto piece size
     for i, tr in enumerate(trackers):
         t.add_tracker(tr, i)
     for ws in webseeds:
-        t.add_url_seed(ws)                              # BEP 19 url-list
+        t.add_url_seed(ws)  # BEP 19 url-list
     t.set_creator(creator)
+
     # t.add_collection("qmodel/<repo>")               # BEP 38, optional
-    def progress(i): sys.stderr.write(f"\r{i}/{t.num_pieces()}")
-    lt.set_piece_hashes(t, parent, progress)            # hashes all data
+    def progress(i):
+        sys.stderr.write(f"\r{i}/{t.num_pieces()}")
+
+    lt.set_piece_hashes(t, parent, progress)  # hashes all data
     with open(out_file, "wb") as f:
         f.write(lt.bencode(t.generate()))
 ```
@@ -108,35 +113,42 @@ def make_torrent(input_path, out_file, trackers, webseeds,
 ### Reading torrents & infohashes
 
 ```python
-ti = lt.torrent_info("model.torrent")            # or lt.torrent_info(bytes)
-ti.info_hashes()        # .v1 (sha1), .v2 (sha256, 32 bytes)
-ti.v1(); ti.v2()        # which halves exist
-ti.num_files(); ti.layout().file_path(i); ti.layout().file_size(i)
-ti.total_size()         # includes hybrid pad files; size_on_disk() excludes
+ti = lt.torrent_info("model.torrent")  # or lt.torrent_info(bytes)
+ti.info_hashes()  # .v1 (sha1), .v2 (sha256, 32 bytes)
+ti.v1()
+ti.v2()  # which halves exist
+ti.num_files()
+ti.layout().file_path(i)
+ti.layout().file_size(i)
+ti.total_size()  # includes hybrid pad files; size_on_disk() excludes
 ```
 
 ### Session + adding torrents + seeding
 
 ```python
-ses = lt.session(lt.session_params({
-    "listen_interfaces": "0.0.0.0:6881",
-    "alert_mask": lt.alert.category_t.status_notification
-                | lt.alert.category_t.error_notification,
-    "user_agent": "qmodel/0.1",
-}))
+ses = lt.session(
+    lt.session_params(
+        {
+            "listen_interfaces": "0.0.0.0:6881",
+            "alert_mask": lt.alert.category_t.status_notification
+            | lt.alert.category_t.error_notification,
+            "user_agent": "qmodel/0.1",
+        }
+    )
+)
 ses.add_dht_node(("router.bittorrent.com", 6881))
 ses.add_dht_node(("dht.transmissionbt.com", 6881))
 
 # from .torrent file:
 atp = lt.add_torrent_params()
 atp.ti = lt.torrent_info("model.torrent")
-atp.save_path = "/data/models"                # REQUIRED
+atp.save_path = "/data/models"  # REQUIRED
 h = ses.add_torrent(atp)
 
 # from magnet:
 atp = lt.parse_magnet_uri("magnet:?xt=...&tr=...&ws=...")
 atp.save_path = "/data/models"
-h = ses.add_torrent(atp)                      # metadata via metadata_received_alert
+h = ses.add_torrent(atp)  # metadata via metadata_received_alert
 
 # seeding already-downloaded files (skip re-hash):
 atp.flags |= lt.torrent_flags.seed_mode
@@ -150,17 +162,21 @@ Runtime webseeds: `h.add_url_seed(url)`, `h.remove_url_seed(url)`, `h.url_seeds(
 
 ```python
 import time
+
 while True:
     for a in ses.pop_alerts():
         if isinstance(a, lt.torrent_finished_alert):
-            print("done:", a.torrent_name)          # keep seeding after this
+            print("done:", a.torrent_name)  # keep seeding after this
         elif isinstance(a, lt.metadata_received_alert):
-            ti = a.handle.torrent_file()            # magnet metadata now available
+            ti = a.handle.torrent_file()  # magnet metadata now available
         elif isinstance(a, lt.torrent_error_alert):
             print("error:", a.error_message)
     s = h.status()
-    print(f"\r{s.progress*100:6.2f}% peers={s.num_peers} "
-          f"↓{s.download_rate/1e6:.1f}MB/s ↑{s.upload_rate/1e6:.1f}MB/s", end="")
+    print(
+        f"\r{s.progress * 100:6.2f}% peers={s.num_peers} "
+        f"↓{s.download_rate / 1e6:.1f}MB/s ↑{s.upload_rate / 1e6:.1f}MB/s",
+        end="",
+    )
     time.sleep(1)
 ```
 
@@ -171,7 +187,7 @@ Key alerts: `add_torrent_alert`, `metadata_received_alert`, `torrent_finished_al
 ```python
 h.save_resume_data(lt.torrent_handle.save_info_dict)
 # in alert loop: blob = lt.write_resume_data_buf(a.params)
-atp = lt.read_resume_data(open("x.fastresume","rb").read())
+atp = lt.read_resume_data(open("x.fastresume", "rb").read())
 ```
 
 ## 3. Pitfalls (verified)

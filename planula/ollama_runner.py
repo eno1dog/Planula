@@ -37,9 +37,17 @@ def ollama_installed() -> bool:
 
 
 def ollama_dir() -> Path:
-    """Ollama's model store ($OLLAMA_MODELS overrides, default ~/.ollama/models)."""
+    """Ollama's model store.
+
+    $OLLAMA_MODELS wins. On Linux the packaged service stores models under
+    /usr/share/ollama/.ollama/models, not ~/.ollama/models; writing to the
+    user store there would leave `ollama create` looking at a different blob.
+    """
     if v := os.environ.get("OLLAMA_MODELS"):
         return Path(v)
+    system = Path("/usr/share/ollama/.ollama/models")
+    if system.is_dir() and os.access(system, os.W_OK):
+        return system
     return Path.home() / ".ollama" / "models"
 
 
@@ -85,7 +93,9 @@ def create_model(gguf_path: Path, name: str, timeout: float = 600.0) -> None:
     try:
         proc = subprocess.run(
             ["ollama", "create", name, "-f", str(modelfile)],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         )
     finally:
         try:

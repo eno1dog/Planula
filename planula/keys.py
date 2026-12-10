@@ -13,7 +13,7 @@ import base64
 import hashlib
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import nacl.signing
@@ -44,7 +44,7 @@ def keygen(key_file: Path = KEY_FILE) -> dict:
         "secret": base64.b64encode(bytes(sk)).decode(),
         "public": base64.b64encode(bytes(sk.verify_key)).decode(),
         "keyId": key_id(base64.b64encode(bytes(sk.verify_key)).decode()),
-        "created": datetime.now(timezone.utc).isoformat(),
+        "created": datetime.now(UTC).isoformat(),
     }
     key_file.write_text(json.dumps(record, indent=2) + "\n")
     os.chmod(key_file, 0o600)
@@ -54,9 +54,7 @@ def keygen(key_file: Path = KEY_FILE) -> dict:
 def load_publisher(key_file: Path = KEY_FILE) -> dict:
     key_file = Path(key_file)
     if not key_file.exists():
-        raise FileNotFoundError(
-            f"No publisher key at {key_file}. Run `planula keygen` first."
-        )
+        raise FileNotFoundError(f"No publisher key at {key_file}. Run `planula keygen` first.")
     return json.loads(key_file.read_text())
 
 

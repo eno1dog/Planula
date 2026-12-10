@@ -1,0 +1,63 @@
+name: Feature request
+description: Propose a capability, or a change to behaviour.
+title: "feat: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Big features start as issues, not PRs. Please check
+        [ROADMAP.md](../blob/main/ROADMAP.md) and its "non-goals" section first —
+        some things are deliberately out of scope.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Describe the situation, not the solution. What are you trying to do, and where does Planula get in the way?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What you think should happen. If you considered alternatives, list them.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI / UX
+        - Manifest or signature format
+        - BitTorrent / swarm behaviour
+        - Catalog (schema, submissions, indexing)
+        - Web UI
+        - Landing zones (HF cache, Ollama, LM Studio, llama.cpp)
+        - Docs
+        - Packaging / distribution
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: compat
+    attributes:
+      label: Compatibility impact
+      description: |
+        Does this change the manifest format, the wire behaviour, or the CLI?
+        Format changes need a migration story and a version bump — say what you
+        would propose.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contributing
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to implement this (with guidance).
+        - label: I would only use it.

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Planula
+GenericName=Model Swarm Node
+Comment=Browse a local model catalog and watch swarm transfers
+Exec=planula web --catalog %h/.planula/catalog --port 8080
+Icon=network-workgroup
+Terminal=true
+Categories=Network;FileTransfer;Development;
+Keywords=model;llm;bittorrent;swarm;ollama;

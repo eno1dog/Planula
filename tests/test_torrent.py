@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import libtorrent as lt
 import pytest
-
 from planula import torrent as tr
 
 
@@ -30,8 +29,7 @@ def test_hybrid_torrent(content):
     # hybrid torrents add .pad alignment files; count only real files
     st = ti.files()
     real = sum(
-        1 for i in range(ti.num_files())
-        if not st.file_flags(i) & lt.file_flags_t.flag_pad_file
+        1 for i in range(ti.num_files()) if not st.file_flags(i) & lt.file_flags_t.flag_pad_file
     )
     assert real == 4
     assert c.info_hash_v1 and len(c.info_hash_v1) == 40
@@ -58,7 +56,9 @@ def test_content_change_changes_infohash(content):
 def test_webseeds_do_not_change_infohash(content):
     c1 = tr.create_torrent(content, model_id="test/mymodel", trackers=[])
     c2 = tr.create_torrent(
-        content, model_id="test/mymodel", trackers=[],
+        content,
+        model_id="test/mymodel",
+        trackers=[],
         webseeds=["https://mirror.example.com/mymodel/"],
     )
     assert c1.info_hash_v1 == c2.info_hash_v1, "url-list is outside info dict"
@@ -78,7 +78,7 @@ def test_piece_size_selection():
     assert tr.piece_size_for(500_000) == 1 << 20
     assert tr.piece_size_for(2 << 30) == 4 << 20
     assert tr.piece_size_for(600 << 30) == 16 << 20  # ≥512 GiB
-    assert tr.piece_size_for(2 << 40) == 32 << 20    # ≥1 TiB
+    assert tr.piece_size_for(2 << 40) == 32 << 20  # ≥1 TiB
     ps = tr.piece_size_for(1)
     assert ps >= 16 * 1024 and ps & (ps - 1) == 0  # power of 2, >= 16 KiB
 
@@ -88,7 +88,7 @@ def test_single_file_torrent(tmp_path):
     f.write_bytes(b"\x07" * 100_000)
     c = tr.create_torrent(f, model_id="test/single", trackers=[])
     ti = lt.torrent_info(c.torrent_bytes)
-    ih = ti.info_hashes()
+    ti.info_hashes()
     assert ti.name() == "model.gguf"  # flat single-file torrent: name = basename
     assert ti.num_files() == 1  # single files get no padding entries
     assert ti.size_on_disk() == 100_000

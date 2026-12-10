@@ -1,0 +1,25 @@
+# Default owner for everything. Replace with your GitHub handle or team.
+*                                   @liammecklenburg
+
+# Security-sensitive surface: always a deliberate review.
+/planula/manifest.py                @liammecklenburg
+/planula/keys.py                    @liammecklenburg
+/planula/checks.py                  @liammecklenburg
+/planula/catalog.py                 @liammecklenburg
+/planula/web.py                     @liammecklenburg
+/planula/daemon.py                  @liammecklenburg
+
+# Licensing and governance.
+/LICENSE                            @liammecklenburg
+/NOTICE                             @liammecklenburg
+/LICENSE-CATALOG                    @liammecklenburg
+/TRADEMARK.md                       @liammecklenburg
+/GOVERNANCE.md                      @liammecklenburg
+/SECURITY.md                        @liammecklenburg
+/CODE_OF_CONDUCT.md                 @liammecklenburg
+
+# CI, release, and packaging.
+/.github/                           @liammecklenburg
+/pyproject.toml                     @liammecklenburg
+/Dockerfile                         @liammecklenburg
+/packaging/                         @liammecklenburg

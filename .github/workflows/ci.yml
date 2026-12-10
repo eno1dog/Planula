@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UV_FROZEN: "1"          # respect uv.lock; fail instead of silently re-resolving
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  lint:
+    name: lint & metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: release metadata consistency
+        run: uv run python scripts/check_release.py
+      - name: build and check metadata
+        run: |
+          uv build --no-sources --out-dir dist
+          uv run twine check --strict dist/*
+      - name: show wheel contents
+        run: |
+          python - <<'PY'
+          import pathlib, zipfile
+          whl = next(pathlib.Path("dist").glob("*.whl"))
+          names = zipfile.ZipFile(whl).namelist()
+          print(whl.name, len(names), "entries")
+          for n in names:
+              print("  ", n)
+          assert any(n.endswith("planula/webui.html") for n in names), "webui.html missing from wheel"
+          PY
+
+  test:
+    name: test ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.13"
+          - os: windows-latest
+            python: "3.13"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - name: pytest
+        run: uv run pytest -q
+      - name: CLI smoke test
+        run: |
+          uv run planula --version
+          uv run planula doctor --json
+
+  wheel:
+    name: install the built wheel
+    runs-on: ubuntu-latest
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv build --no-sources --out-dir dist
+
+      - name: wheel installs with no dependencies present
+        run: |
+          uv venv /tmp/nodeps --python 3.13
+          uv pip install --python /tmp/nodeps/bin/python --no-index --no-deps \
+            --find-links dist planula
+          /tmp/nodeps/bin/python -c "import planula, importlib.metadata as m; print(planula.__version__, m.version('planula'))"
+
+      - name: full install in a clean venv
+        run: |
+          uv venv /tmp/clean --python 3.13
+          uv pip install --python /tmp/clean/bin/python --find-links dist planula
+          uv pip check --python /tmp/clean/bin/python
+          /tmp/clean/bin/planula --version
+          /tmp/clean/bin/planula --help >/dev/null
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  docs:
+    name: docs build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group docs
+      - run: uv run mkdocs build --strict

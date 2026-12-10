@@ -3,9 +3,41 @@ name = "planula"
 version = "0.1.0"
 description = "Open-weight AI models, distributed by swarm. Every download founds a reef."
 readme = "README.md"
-license = { text = "Apache-2.0" }
-authors = [{ name = "Planula" }]
-requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "LICENSE-CATALOG"]
+requires-python = ">=3.11,<3.14"
+authors = [{ name = "Planula contributors" }]
+maintainers = [{ name = "Planula maintainers" }]
+keywords = [
+    "ai",
+    "bittorrent",
+    "bittorrent-v2",
+    "gguf",
+    "huggingface",
+    "llama.cpp",
+    "llm",
+    "model-distribution",
+    "ollama",
+    "open-weights",
+    "p2p",
+    "safetensors",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Distributed Computing",
+    "Topic :: System :: Networking",
+]
 dependencies = [
     "libtorrent>=2.0.11",
     "pynacl>=1.5.0",
@@ -14,6 +46,29 @@ dependencies = [
     "rich>=13.0",
 ]
 
+[project.optional-dependencies]
+# Nothing extra is required to run Planula. These exist so downstream
+# packagers can express intent and so `pip install planula[dev]` works.
+dev = [
+    "pytest>=8.0",
+    "pytest-timeout>=2.3",
+    "ruff>=0.6",
+    "twine>=7",
+]
+docs = [
+    "mkdocs-material>=9.5",
+    "pymdown-extensions>=10",
+]
+
+[project.urls]
+Homepage = "https://planula.dev"
+Documentation = "https://planula.dev/docs/"
+Repository = "https://github.com/planula-ai/planula"
+Changelog = "https://github.com/planula-ai/planula/blob/main/CHANGELOG.md"
+Issues = "https://github.com/planula-ai/planula/issues"
+Security = "https://github.com/planula-ai/planula/security/policy"
+"Research notes" = "https://github.com/planula-ai/planula/tree/main/docs/reference"
+
 [project.scripts]
 planula = "planula.cli:main"
 
@@ -21,15 +76,86 @@ planula = "planula.cli:main"
 dev = [
     "pytest>=8.0",
     "pytest-timeout>=2.3",
+    "ruff>=0.6",
+    "twine>=7",
+]
+docs = [
+    "mkdocs-material>=9.5",
+    "pymdown-extensions>=10",
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+# Version is static in [project] and mirrored in planula/__init__.py.
+# scripts/check_release.py asserts the two agree and that the git tag matches.
 
 [tool.hatch.build.targets.wheel]
 packages = ["planula"]
 
+[tool.hatch.build.targets.sdist]
+include = [
+    "/planula",
+    "/tests",
+    "/docs",
+    "/packaging",
+    "/scripts",
+    "/pyproject.toml",
+    "/uv.lock",
+    "/README.md",
+    "/ARCHITECTURE.md",
+    "/CHANGELOG.md",
+    "/CONTRIBUTING.md",
+    "/CODE_OF_CONDUCT.md",
+    "/SECURITY.md",
+    "/GOVERNANCE.md",
+    "/MAINTAINERS.md",
+    "/ROADMAP.md",
+    "/RELEASE-CHECKLIST.md",
+    "/TRADEMARK.md",
+    "/SUPPORT.md",
+    "/AGENTS.md",
+    "/CITATION.cff",
+    "/LICENSE",
+    "/NOTICE",
+    "/LICENSE-CATALOG",
+    "/mkdocs.yml",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 300
+addopts = "-ra -m 'not network'"
+markers = [
+    "network: tests that reach the public internet (deselect with -m 'not network')",
+    "slow: tests that transfer real bytes or wait on timeouts",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["planula", "tests"]
+extend-exclude = ["planula/webui.html"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "ISC", "PIE", "RET", "SIM"]
+ignore = [
+    "E501",   # formatter owns line width
+    "B008",   # typer uses function calls as defaults
+    "SIM105", # explicit try/except is clearer in the transfer loop
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "B011"]
+"scripts/*" = ["T201"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.coverage.run]
+source = ["planula"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:", "raise NotImplementedError"]

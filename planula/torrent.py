@@ -9,7 +9,6 @@ produce identical infohashes (determinism is tested).
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
@@ -58,14 +57,14 @@ def piece_size_for(total_size: int) -> int:
     gi = 1 << 30
     ti = 1 << 40
     if total_size < gi:
-        return 1 << 20        # 1 MiB
+        return 1 << 20  # 1 MiB
     if total_size < 100 * gi:
-        return 4 << 20        # 4 MiB
+        return 4 << 20  # 4 MiB
     if total_size < 512 * gi:
-        return 8 << 20        # 8 MiB
+        return 8 << 20  # 8 MiB
     if total_size < ti:
-        return 16 << 20       # 16 MiB
-    return 32 << 20           # 32 MiB
+        return 16 << 20  # 16 MiB
+    return 32 << 20  # 32 MiB
 
 
 def _file_entries(content: Path):
@@ -177,8 +176,7 @@ def torrent_metadata(torrent_path: Path) -> dict:
     ih = ti.info_hashes()
     st = ti.files()
     num_real = sum(
-        1 for i in range(ti.num_files())
-        if not st.file_flags(i) & lt.file_flags_t.flag_pad_file
+        1 for i in range(ti.num_files()) if not st.file_flags(i) & lt.file_flags_t.flag_pad_file
     )
     return {
         "name": ti.name(),

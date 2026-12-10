@@ -1,0 +1,107 @@
+site_name: Planula
+site_description: >-
+  Open-weight AI models, distributed by swarm. Signed manifests, BitTorrent v2,
+  zero-copy landing into the tools you already run.
+site_url: https://planula.dev/docs/
+repo_url: https://github.com/planula-ai/planula
+repo_name: planula-ai/planula
+edit_uri: edit/main/docs/
+copyright: Copyright 2026 Planula contributors — code Apache-2.0, catalog CC0-1.0
+
+theme:
+  name: material
+  language: en
+  logo: assets/reef.svg
+  favicon: assets/reef.svg
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: deep orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: deep orange
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  icon:
+    repo: fontawesome/brands/github
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install: install.md
+      - Quickstart: quickstart.md
+      - Troubleshooting: troubleshooting.md
+  - Using Planula:
+      - CLI reference: cli.md
+      - Publish a model: publishing.md
+      - Run a node: self-hosting.md
+  - Trust:
+      - Trust model: trust-model.md
+      - FAQ: faq.md
+  - Project:
+      - Contributing: contributing.md
+      - Security policy: security.md
+      - Changelog: changelog.md
+  - Design notes:
+      - Overview: reference/README.md
+      - BitTorrent v2 and libtorrent: reference/01-bittorrent-v2-and-libtorrent.md
+      - Trust and manifests: reference/02-trust-and-manifests.md
+      - Discovery, trackers, DHT: reference/03-discovery-tracker-dht.md
+      - Competitive landscape: reference/04-competitive-landscape.md
+      - Local runner integration: reference/05-local-runner-integration.md
+      - Legal and licensing: reference/06-legal-and-licensing.md
+      - Seeding economics: reference/07-seeding-economics.md
+      - M0 playbook: reference/08-m0-playbook.md
+      - Build plan: reference/BUILD_PLAN.md
+      - Naming: reference/NAMES.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+plugins:
+  - search
+
+strict: true
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/planula-ai/planula
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/planula/

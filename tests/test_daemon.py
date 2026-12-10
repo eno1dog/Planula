@@ -4,16 +4,13 @@ restarting."""
 
 from __future__ import annotations
 
-import json
 import threading
 import time
-import urllib.request
-from pathlib import Path
 
 import pytest
-
 from planula import daemon as dm
-from planula import engine, torrent as tr
+from planula import engine
+from planula import torrent as tr
 
 
 @pytest.fixture()
@@ -33,10 +30,9 @@ def seeded_torrent(content, tmp_path):
     seed_dir = tmp_path / "seeder"
     seed_dir.mkdir()
     import shutil
+
     shutil.copytree(content, seed_dir / content.name)
-    ses = engine.make_session(
-        listen="127.0.0.1:21771", dht=False, allow_private_webseeds=True
-    )
+    ses = engine.make_session(listen="127.0.0.1:21771", dht=False, allow_private_webseeds=True)
     engine.add_torrent(ses, torrent_path, seed_dir, seed_mode=True)
     return torrent_path, ses
 
@@ -49,8 +45,9 @@ def test_resume_roundtrip(content, seeded_torrent, tmp_path):
     dl_dir = tmp_path / "dl1"
 
     ses = engine.make_session(listen="127.0.0.1:21772", dht=False)
-    handle = engine.add_torrent(ses, torrent_path, dl_dir, peers=[("127.0.0.1", 21771)],
-                                resume_base=resume_base)
+    handle = engine.add_torrent(
+        ses, torrent_path, dl_dir, peers=[("127.0.0.1", 21771)], resume_base=resume_base
+    )
     engine.run_until_complete(ses, handle, timeout=120, resume_base=resume_base)
 
     # fastresume was written and is self-contained (contains the info dict)
@@ -59,6 +56,7 @@ def test_resume_roundtrip(content, seeded_torrent, tmp_path):
 
     # fresh session, re-add from resume alone: no .torrent file given
     import libtorrent as lt
+
     ses2 = engine.make_session(listen="127.0.0.1:21773", dht=False)
     atp = lt.read_resume_data(resume_files[0].read_bytes())
     assert atp.save_path == str(dl_dir)
@@ -82,11 +80,9 @@ def test_daemon_end_to_end(content, seeded_torrent, tmp_path):
     torrent_path, seed_ses = seeded_torrent
     resume_base = tmp_path / "resume"
 
-    d = dm.Daemon(listen="127.0.0.1:21780", allow_private_webseeds=True,
-                  resume_base=resume_base)
+    d = dm.Daemon(listen="127.0.0.1:21780", allow_private_webseeds=True, resume_base=resume_base)
     # run() needs a port; run it in a thread with a random free port
-    t = threading.Thread(target=d.run, kwargs={"host": "127.0.0.1", "port": 0},
-                         daemon=True)
+    t = threading.Thread(target=d.run, kwargs={"host": "127.0.0.1", "port": 0}, daemon=True)
     t.start()
     deadline = time.monotonic() + 10
     while not hasattr(d, "http_port") and time.monotonic() < deadline:
@@ -98,8 +94,7 @@ def test_daemon_end_to_end(content, seeded_torrent, tmp_path):
         assert dm.ping(base)["ok"] is True
 
         dl_dir = tmp_path / "dl-daemon"
-        res = dm.add(base, str(torrent_path), str(dl_dir),
-                     peers=["127.0.0.1:21771"])
+        res = dm.add(base, str(torrent_path), str(dl_dir), peers=["127.0.0.1:21771"])
         tid = res["id"]
         assert len(tid) in (40, 64)
 
