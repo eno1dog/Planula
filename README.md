@@ -245,6 +245,9 @@ planula pack ./qwen3-1.7b-gguf \
 # 3. Index it in the catalog `planula init` created.
 planula catalog add ./acme__qwen3-1.7b-gguf.planula
 # ✓ indexed acme/qwen3-1.7b-gguf (revision 54077716d1f82aed, 1.07 GB)
+planula catalog list
+# model                  revision  license     size     publisher
+# acme/qwen3-1.7b-gguf   54077716  Apache-2.0  1.07 GB  acme
 
 # 4. Seed the payload and serve the catalog (two terminals, or use the daemon).
 planula seed ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent --save-path .

@@ -27,6 +27,7 @@ planula [--version] <command> [options]
 | `doctor` | Check Python, libraries, disk, HF cache, keys, catalog, daemon, Ollama, and ports. |
 | `catalog init` | Create an empty catalog (`index.json`, `manifests/`, `torrents/`, `revoked.json`). |
 | `catalog add` | Index a packed model directory into a catalog. |
+| `catalog list` | List a catalog's models with revision, licence, size and publisher. |
 | `catalog verify` | Verify every catalog entry; exits `1` on any failure. The CI gate. |
 | `catalog revoke` | Revoke a publisher key in a catalog. |
 
@@ -286,9 +287,14 @@ warnings are optional components and do not fail.
 ```bash
 planula catalog init DIR
 planula catalog add PACKED_DIR --catalog DIR [--replace]
+planula catalog list [CATALOG | --catalog CATALOG] [--json]
 planula catalog verify CATALOG [--no-webseed-check] [--allow-private-webseeds]
 planula catalog revoke KEY_ID --catalog DIR [--reason TEXT]
 ```
+
+`catalog list` reads any catalog, local or served over HTTP, and marks entries
+whose publisher key is revoked. `--json` prints the index unchanged, for
+scripts.
 
 `catalog add` verifies the signature and the revision *before* it indexes
 anything, then copies the manifest, torrent, and verification report into the

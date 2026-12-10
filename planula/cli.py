@@ -712,6 +712,67 @@ def catalog_verify(
     console.print(f"[green]✓[/green] all {len(report)} entries verified")
 
 
+@catalog_app.command("list")
+def catalog_list(
+    catalog_source: str = typer.Argument(None, help="Catalog dir or index.json URL"),
+    catalog_dir: str = typer.Option(
+        None, "--catalog", help="Catalog dir or index.json URL (same as the argument)"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Print the index as JSON"),
+) -> None:
+    """List the models in a catalog: id, revision, licence, size, publisher."""
+    catalog_source = (
+        catalog_dir
+        or catalog_source
+        or (os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog"))
+    )
+    try:
+        index = cat.load_index(catalog_source)
+        revoked = cat.load_revoked(catalog_source)
+    except (cat.CatalogError, OSError) as e:
+        if "no such file" in str(e):
+            err.print(
+                f"[red]no catalog at {catalog_source}[/red]\n"
+                "[cyan]hint:[/cyan] `planula init` creates one; `--catalog URL` reads a "
+                "catalog someone else serves"
+            )
+            raise typer.Exit(2) from None
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from e
+
+    models = index.get("models") or []
+    if json_out:
+        console.print_json(json.dumps(index))
+        return
+    if not models:
+        console.print(f"[dim]{catalog_source} — no models yet[/dim]")
+        console.print("  planula catalog add <packed-dir>  indexes a model")
+        return
+
+    table = Table(box=None, pad_edge=False, header_style="dim")
+    table.add_column("model")
+    table.add_column("revision", style="dim")
+    table.add_column("license")
+    table.add_column("size", justify="right")
+    table.add_column("publisher")
+    for e in models:
+        model_id = str(e.get("modelId") or "?")
+        rev = str(e.get("revision") or "")
+        revoked_here = cat.is_revoked(str(e.get("keyId") or ""), revoked)
+        if revoked_here:
+            model_id = f"[red]{model_id}[/red]"
+            rev = f"[red]{rev[:8]} revoked[/red]"
+        else:
+            rev = rev[:8]
+        size = _size(e.get("totalSize") or 0)
+        table.add_row(
+            model_id, rev, str(e.get("license") or "?"), size, str(e.get("publisher") or "?")
+        )
+    console.print(table)
+    n = len(models)
+    console.print(f"[dim]{n} model{'s' if n != 1 else ''} in {catalog_source}[/dim]")
+
+
 @catalog_app.command("revoke")
 def catalog_revoke(
     key_id_value: str = typer.Argument(..., help="Publisher keyId to revoke"),
