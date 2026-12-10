@@ -458,7 +458,8 @@
       <div class="empty" id="catalogEmpty" hidden>
         <span class="glyph" aria-hidden="true">◈</span>
         <h3 id="emptyTitle">The reef is empty</h3>
-        <p id="emptyText">Publish the first model, or point planula at another catalog.</p>
+        <p id="emptyText">Publish the first model here, or start the UI against a catalog
+          you already have: planula web --catalog &lt;path&gt;.</p>
         <div class="actions">
           <button class="btn" id="emptyPublish">Publish a model</button>
           <button class="btn quiet" id="emptyAction" hidden>Clear filter</button>
@@ -850,7 +851,8 @@ function renderCatalog() {
     $("#emptyTitle").textContent = filtering ? "No match" : "The reef is empty";
     $("#emptyText").textContent = filtering
       ? `Nothing matches “${$("#search").value.trim()}”.`
-      : "Publish the first model, or point planula at another catalog.";
+      : "Publish the first model here, or start the UI against a catalog you already " +
+        "have: planula web --catalog <path>.";
     $("#emptyAction").hidden = !filtering;
     $("#emptyPublish").hidden = filtering;
   }
