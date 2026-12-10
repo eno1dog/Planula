@@ -5,11 +5,13 @@ ed25519 key and to the BitTorrent swarm (magnet). Two payloads are signed
 for defense in depth (reference: docs/reference/02-trust-and-manifests.md §7):
 
 1. The JCS-canonical (RFC 8785) JSON manifest with signature fields removed.
-2. A sha256sum-style text manifest ("<sha256>  <path>" per line, sorted by
-   path) — verifiable with plain `sha256sum -c` tooling.
+2. A sha256sum-style text manifest ("<sha256>  <path>" per line, sorted
+   lexicographically) — verifiable with plain `sha256sum -c` tooling.
 
 `revision` = sha256(sums text)[0:16]; it doubles as the HF-cache snapshot id,
-so identical weights land in the same cache slot on every machine.
+so identical weights land in the same cache slot on every machine. File paths
+are validated in `check_shape`, which is what keeps that digest injective: a
+path containing a newline would otherwise forge a different file list.
 """
 
 from __future__ import annotations
@@ -17,14 +19,75 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import rfc8785
 from nacl.exceptions import BadSignatureError
 from nacl.signing import SigningKey, VerifyKey
 
+from . import fsutil
 from .keys import KeyMismatchError, key_id, verify_or_pin  # noqa: F401 (re-export)
+
+# One place decides what a model id may look like. It is used as a single path
+# component (`org/name` -> `org__name`) in the downloads dir, the catalog and
+# the HF cache, so it must not be able to smuggle separators of any kind.
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def check_rel_path(path: str) -> str | None:
+    """Return why `path` is not a safe relative payload path, else None.
+
+    `safe_join` stops an escape at read time; this stops the *bytes* early,
+    because `revision` is a digest of the sha256sum text and a path containing
+    a newline can be made to collide with a different file list. Control
+    characters, backslashes, drive letters and leading separators are the
+    whole of the attack surface here.
+    """
+    if not path or path != path.strip():
+        return "empty or padded path"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path):
+        return "control character"
+    if "\\" in path or ":" in path:
+        return "backslash or drive letter"
+    if path.startswith("/"):
+        return "absolute path"
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return "empty, '.' or '..' segment"
+    return None
+
+
+def check_webseed(url: str) -> str | None:
+    """Return why ``url`` is not an acceptable webseed, else None.
+
+    A webseed is fetched as ``<url>/<path>`` with Range semantics, so it must be
+    an absolute http(s) URL with a host and no credentials in it: ``file:``,
+    ``ftp:`` and ``data:`` are not webseeds, and ``http://key@host/`` would make
+    every client send a secret. The check is deliberately offline (no DNS):
+    a manifest has to validate on a machine with no network, and whether an
+    address is private is the *fetch* strategy's question, not the shape's.
+    IP literals are fine — a LAN mirror is a legitimate webseed; refusing to
+    fetch one is what ``--allow-private-webseeds`` controls.
+    """
+    if not url or url != url.strip() or any(ch.isspace() or ord(ch) < 0x21 for ch in url):
+        return "empty or padded URL"
+    try:
+        parts = urlsplit(url)
+        # `.port` is what validates the port; `.hostname` alone does not.
+        _ = parts.port
+    except ValueError as e:
+        return f"not a URL ({e})"
+    if parts.scheme not in ("http", "https"):
+        return "not an http(s) URL"
+    if not parts.hostname:
+        return "no host"
+    if parts.username is not None or parts.password is not None:
+        return "URL contains credentials"
+    return None
+
 
 # --- file classification ----------------------------------------------------
 
@@ -137,7 +200,11 @@ def build_file_entries(content: Path, torrent_name: str) -> list[dict]:
 
 
 def sums_text(files: list[dict]) -> str:
-    """The sha256sum-style signed payload: '<sha256>  <path>' sorted by path."""
+    """The sha256sum-style signed payload, one '<sha256>  <path>' line each.
+
+    Sorted by the whole line (not by path) so the output is exactly what
+    `sha256sum` prints for the same tree, and stable across filesystems.
+    """
     lines = sorted(f"{f['sha256']}  {f['path']}" for f in files)
     return "\n".join(lines) + "\n"
 
@@ -158,24 +225,33 @@ def build_manifest(
     base_model: str | None = None,
     org: str = "local",
     publisher_pubkey_b64: str | None = None,
+    allow_restricted: bool = False,
 ) -> dict:
     if "/" not in model_id:
         raise ManifestError(f"model id must look like org/name, got {model_id!r}")
     if license_spdx not in SPDX_ALLOWLIST:
         if license_spdx in RESTRICTED_LICENSES:
-            raise ManifestError(
-                f"{license_spdx} is redistributable only with conditions; "
-                "pass --allow-restricted and ensure LICENSE/NOTICE files are "
-                "included in the payload."
-            )
-        raise ManifestError(f"license {license_spdx!r} is not on the allowlist")
+            if not allow_restricted:
+                raise ManifestError(
+                    f"{license_spdx} is redistributable only with conditions; "
+                    "pass --allow-restricted and ensure LICENSE/NOTICE files are "
+                    "included in the payload."
+                )
+        else:
+            raise ManifestError(f"license {license_spdx!r} is not on the allowlist")
     return {
         "schemaVersion": 1,
         "modelId": model_id,
         "revision": revision_for(files),
         "description": description,
         "baseModel": base_model,
-        "license": {"spdx": license_spdx, "redistributable": True},
+        # "redistributable" means unconditionally so; a restricted license
+        # that the publisher opted into is recorded as conditional, not as a
+        # blanket grant the publisher cannot make.
+        "license": {
+            "spdx": license_spdx,
+            "redistributable": license_spdx not in RESTRICTED_LICENSES,
+        },
         "files": files,
         "magnet": magnet,
         "torrentUrl": torrent_url,
@@ -208,6 +284,65 @@ def sign_manifest(manifest: dict, signing_key: SigningKey) -> dict:
     return manifest
 
 
+def check_shape(manifest: dict) -> None:
+    """Reject malformed manifests before anything reads them.
+
+    Every field here is attacker-controlled input until the signature passes,
+    so a wrong type must be a clean refusal, never a TypeError halfway down a
+    security check (a crash is not a verdict).
+    """
+    if not isinstance(manifest, dict):
+        raise VerificationError("manifest is not a JSON object")
+    if manifest.get("schemaVersion") != 1:
+        raise VerificationError(
+            f"unsupported manifest schemaVersion {manifest.get('schemaVersion')!r}"
+        )
+    model_id = manifest.get("modelId")
+    if not isinstance(model_id, str) or not model_id:
+        raise VerificationError("manifest has no modelId")
+    if not MODEL_ID_RE.match(model_id):
+        raise VerificationError(f"manifest modelId is not org/name: {model_id!r}")
+    if not isinstance(manifest.get("revision"), str):
+        raise VerificationError("manifest has no revision")
+    license_ = manifest.get("license")
+    if not isinstance(license_, dict) or not isinstance(license_.get("spdx"), str):
+        raise VerificationError("manifest has no usable license.spdx")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files:
+        raise VerificationError("manifest has no file list")
+    for f in files:
+        if not isinstance(f, dict):
+            raise VerificationError("manifest file entry is not an object")
+        if not isinstance(f.get("path"), str) or not f["path"]:
+            raise VerificationError("manifest file entry has no path")
+        bad = check_rel_path(f["path"])
+        if bad:
+            raise VerificationError(f"manifest file path {f['path']!r}: {bad}")
+        if not isinstance(f.get("size"), int) or isinstance(f.get("size"), bool):
+            raise VerificationError(f"manifest file {f['path']!r} has no integer size")
+        if not isinstance(f.get("sha256"), str) or len(f["sha256"]) != 64:
+            raise VerificationError(f"manifest file {f['path']!r} has no sha256")
+    webseeds = manifest.get("webseeds", [])
+    if not isinstance(webseeds, list) or any(not isinstance(w, str) for w in webseeds):
+        raise VerificationError("manifest webseeds is not a list of strings")
+    for url in webseeds:
+        bad = check_webseed(url)
+        if bad:
+            raise VerificationError(f"manifest webseed {url!r}: {bad}")
+    publisher = manifest.get("publisher")
+    if not isinstance(publisher, dict):
+        raise VerificationError("manifest has no publisher block")
+    if publisher.get("org") is not None and not isinstance(publisher["org"], str):
+        raise VerificationError("manifest publisher.org is not a string")
+    sigs = manifest.get("signatures")
+    if (
+        not isinstance(sigs, dict)
+        or not isinstance(sigs.get("manifest"), str)
+        or not isinstance(sigs.get("sums"), str)
+    ):
+        raise VerificationError("manifest signatures are malformed")
+
+
 def verify_manifest(
     manifest: dict,
     *,
@@ -220,9 +355,8 @@ def verify_manifest(
     Returns {"verified": True, "publisher": org, "keyId": ...}.
     Raises VerificationError / KeyMismatchError on any failure.
     """
-    if "signatures" not in manifest:
-        raise VerificationError("manifest is unsigned")
-    publisher = manifest.get("publisher") or {}
+    check_shape(manifest)
+    publisher = manifest["publisher"]
     pubkey_b64 = publisher.get("pubkey")
     if not pubkey_b64:
         raise VerificationError("manifest has no publisher pubkey")
@@ -248,6 +382,16 @@ def verify_manifest(
             **({} if tofu_store is None else {"store": tofu_store}),
         )
 
+    # The revision is a directory name downstream (HF cache) and an identity
+    # for endorsements. It must be the hash of the signed file list, or a
+    # manifest could name an arbitrary path (../../..) as its revision.
+    expected_revision = revision_for(manifest["files"])
+    if manifest.get("revision") != expected_revision:
+        raise VerificationError(
+            f"revision mismatch: manifest says {manifest.get('revision')!r}, "
+            f"file list hashes to {expected_revision}"
+        )
+
     # keyId consistency
     expected = key_id(pubkey_b64)
     if publisher.get("keyId") and publisher["keyId"] != expected:
@@ -257,29 +401,84 @@ def verify_manifest(
     return {"verified": True, "publisher": publisher.get("org"), "keyId": expected}
 
 
-def verify_directory(dir_path: Path, manifest: dict) -> list[str]:
-    """Re-hash every manifest file under dir (paths are relative to the
-    torrent name, which is the top-level dir). Returns list of mismatches."""
+def verify_directory(dir_path: Path, manifest: dict, *, allow_extra: bool = False) -> list[str]:
+    """Re-hash every manifest file under dir and fail on anything else.
+
+    Paths are relative to the torrent name, which is the top-level dir. The
+    check is fail-closed in three ways a signature alone cannot cover:
+
+    - a path that escapes the download root (`..`, absolute, symlink) is a
+      mismatch, not a file to read;
+    - symlinked payload files are mismatches (the signed bytes are the
+      target's, not the link's);
+    - files inside the signed top-level tree that are absent from the
+      manifest are mismatches, so "verified" is a claim about the directory.
+    """
     dir_path = Path(dir_path)
-    mismatches = []
+    mismatches: list[str] = []
+    listed: set[Path] = set()
     for f in manifest["files"]:
-        p = dir_path / f["path"]
-        if not p.is_file():
-            mismatches.append(f"{f['path']}: missing")
+        rel = f["path"]
+        try:
+            p = fsutil.safe_join(dir_path, rel)
+        except (ValueError, fsutil.PathEscapeError) as e:
+            mismatches.append(f"{rel}: unsafe path ({e})")
             continue
+        if p.is_symlink():
+            mismatches.append(f"{rel}: is a symlink")
+            continue
+        if not p.is_file():
+            mismatches.append(f"{rel}: missing")
+            continue
+        listed.add(p.resolve())
         if p.stat().st_size != f["size"]:
-            mismatches.append(f"{f['path']}: size mismatch")
+            mismatches.append(f"{rel}: size mismatch")
             continue
         if sha256_file(p) != f["sha256"]:
-            mismatches.append(f"{f['path']}: sha256 mismatch")
+            mismatches.append(f"{rel}: sha256 mismatch")
+
+    if not allow_extra:
+        # Only the tree(s) the manifest names: a download dir can hold other
+        # models, and those are not this manifest's business. Anything inside
+        # a named tree that the manifest does not list is a mismatch, so
+        # "verified" is a claim about the directory and not just the hashes.
+        tops = {Path(f["path"]).parts[0] for f in manifest["files"] if Path(f["path"]).parts}
+        for top in sorted(tops):
+            try:
+                root = fsutil.safe_join(dir_path, top)
+            except (ValueError, fsutil.PathEscapeError):
+                continue
+            if not root.exists():
+                continue
+            if root.is_symlink():
+                mismatches.append(f"{top}: is a symlink")
+                continue
+            walk = [root] if root.is_file() else sorted(root.rglob("*"))
+            for p in walk:
+                if p.is_symlink():
+                    mismatches.append(f"{p.relative_to(dir_path)}: is a symlink")
+                elif p.is_dir():
+                    continue
+                elif p.resolve() not in listed:
+                    mismatches.append(f"{p.relative_to(dir_path)}: not in manifest")
     return mismatches
 
 
+def _no_dup_keys(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ManifestError(f"duplicate JSON key {key!r} in manifest")
+        out[key] = value
+    return out
+
+
 def load_manifest(path: Path) -> dict:
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(), object_pairs_hook=_no_dup_keys)
 
 
 def save_manifest(manifest: dict, path: Path) -> Path:
     path = Path(path)
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fsutil.atomic_write_json(path, manifest, sort_keys=True)
     return path

@@ -10,6 +10,7 @@ Design (reference: docs/reference/02-trust-and-manifests.md §3):
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -17,6 +18,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import nacl.signing
+
+from . import fsutil
+
+try:  # POSIX only; the fallback below keeps the window narrow, not closed
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 DEFAULT_DIR = Path(os.environ.get("PLANULA_HOME", str(Path.home() / ".planula")))
 KEYS_DIR = DEFAULT_DIR / "keys"
@@ -34,8 +42,28 @@ def key_id(pubkey_b64: str) -> str:
     return "ed25519:sha256:" + hashlib.sha256(raw).hexdigest()[:16]
 
 
+def key_id_of(manifest: dict) -> str | None:
+    """The key id computed from the manifest's actual pubkey.
+
+    Never trust ``publisher.keyId`` for a security decision: it is a plain
+    string in the signed body, and a revoked publisher can re-sign with it
+    omitted. Anything that revokes or self-endorses uses this instead.
+    """
+    pubkey = (manifest.get("publisher") or {}).get("pubkey")
+    if not pubkey:
+        return None
+    try:
+        return key_id(pubkey)
+    except (ValueError, TypeError):
+        return None
+
+
 def keygen(key_file: Path = KEY_FILE) -> dict:
-    """Generate a new ed25519 publisher keypair and persist it."""
+    """Generate a new ed25519 publisher keypair and persist it.
+
+    Created with ``O_EXCL`` and mode 0600 so the secret is never briefly
+    world-readable and two racing processes can't overwrite each other.
+    """
     key_file = Path(key_file)
     key_file.parent.mkdir(parents=True, exist_ok=True)
     sk = nacl.signing.SigningKey.generate()
@@ -46,8 +74,19 @@ def keygen(key_file: Path = KEY_FILE) -> dict:
         "keyId": key_id(base64.b64encode(bytes(sk.verify_key)).decode()),
         "created": datetime.now(UTC).isoformat(),
     }
-    key_file.write_text(json.dumps(record, indent=2) + "\n")
-    os.chmod(key_file, 0o600)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    fd = os.open(key_file, flags, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(record, indent=2) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        try:
+            key_file.unlink()
+        except OSError:
+            pass
+        raise
     return record
 
 
@@ -64,26 +103,106 @@ def load_signing_key(key_file: Path = KEY_FILE) -> nacl.signing.SigningKey:
 
 
 def _load_tofu(store: Path) -> dict:
-    if not Path(store).exists():
+    """Read the pin store. A corrupt store is a hard error, never "empty".
+
+    Silently treating an unreadable store as ``{}`` would forget every pin and
+    re-pin whoever signs next — the one failure mode TOFU exists to prevent.
+    A *missing* file is the legitimate "nothing pinned yet" case; an existing
+    file that is empty, unparseable or not an object is a refusal.
+    """
+    path = Path(store)
+    if not path.exists():
         return {}
     try:
-        return json.loads(Path(store).read_text())
-    except (json.JSONDecodeError, OSError):
-        return {}
+        text = path.read_text()
+    except OSError as e:
+        raise KeyMismatchError(
+            f"pin store {path} could not be read ({e}) — refusing to continue with no "
+            "pins; restore it from backup, or delete it deliberately to re-pin every "
+            "publisher"
+        ) from e
+    if not text.strip():
+        raise KeyMismatchError(
+            f"pin store {path} is empty — refusing to treat it as 'no pins', because "
+            "that would silently re-pin whoever signs next. Restore it from backup, or "
+            f"delete {path} deliberately if you accept re-pinning every publisher."
+        )
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise KeyMismatchError(
+            f"pin store {path} is corrupt ({e}) — restore it from backup, or delete it "
+            "deliberately to re-pin every publisher"
+        ) from e
+    if not isinstance(data, dict):
+        raise KeyMismatchError(
+            f"pin store {path} is not a JSON object — restore it from backup, or delete "
+            "it deliberately to re-pin every publisher"
+        )
+    return data
+
+
+@contextlib.contextmanager
+def _pin_lock(store: Path):
+    """Serialise pin-store read-modify-write across processes.
+
+    Two concurrent `planula get` runs used to race: both read the store, both
+    write, and the last writer dropped the other's pin from disk (the pin was
+    still enforced by the in-memory check, but a later run would re-pin it).
+    A sidecar lock file is flock'd where the platform offers it; elsewhere the
+    window is still narrowed to load-immediately-before-write.
+    """
+    if fcntl is None:  # pragma: no cover - Windows
+        yield
+        return
+    lock_path = store.with_name(store.name + ".lock")
+    with contextlib.ExitStack() as stack:
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = stack.enter_context(lock_path.open("a+"))
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            # A read-only home is not a reason to refuse to pin; atomic_write_*
+            # still keeps the file itself consistent.
+            yield
+            return
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+
+
+def _record_pin(known: dict, org: str, pubkey_b64: str) -> None:
+    known[org] = {"pubkey": pubkey_b64, "keyId": key_id(pubkey_b64)}
 
 
 def pin_publisher(org: str, pubkey_b64: str, store: Path = TOFU_FILE) -> None:
+    """Record a trusted pubkey for ``org`` (atomic + 0600).
+
+    The read and the write both happen under the store lock, so a concurrent
+    pin for a different org cannot be lost between them.
+    """
     store = Path(store)
-    store.parent.mkdir(parents=True, exist_ok=True)
-    known = _load_tofu(store)
-    known[org] = {"pubkey": pubkey_b64, "keyId": key_id(pubkey_b64)}
-    store.write_text(json.dumps(known, indent=2, sort_keys=True) + "\n")
+    with _pin_lock(store):
+        known = _load_tofu(store)
+        _record_pin(known, org, pubkey_b64)
+        fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
 
 
 def get_pinned(org: str, store: Path = TOFU_FILE) -> str | None:
     """Return the pinned pubkey (b64) for org, or None if not pinned."""
     entry = _load_tofu(store).get(org)
-    return entry["pubkey"] if entry else None
+    if entry is None:
+        return None
+    if not isinstance(entry, dict) or not isinstance(entry.get("pubkey"), str):
+        raise KeyMismatchError(
+            f"pin store {store} has a malformed entry for '{org}' — restore it from "
+            "backup, or delete it deliberately to re-pin every publisher"
+        )
+    return entry["pubkey"]
 
 
 def verify_or_pin(
@@ -92,17 +211,33 @@ def verify_or_pin(
     store: Path = TOFU_FILE,
     accept_new_key: bool = False,
 ) -> None:
-    """TOFU check: pin on first use; abort on mismatch unless accepted."""
+    """TOFU check: pin on first use; abort on mismatch unless accepted.
+
+    The read, the decision and the write happen under one lock so two racing
+    processes cannot each pin a different key for the same org.
+    """
     store = Path(store)
-    pinned = get_pinned(org, store)
-    if pinned is None:
-        pin_publisher(org, pubkey_b64, store)
-        return
-    if pinned != pubkey_b64:
-        if not accept_new_key:
+    with _pin_lock(store):
+        known = _load_tofu(store)
+        entry = known.get(org)
+        pinned = entry.get("pubkey") if isinstance(entry, dict) else None
+        if entry is not None and not isinstance(pinned, str):
+            # A malformed entry must never be silently replaced by whoever
+            # signs next — that is the re-pin attack with extra steps.
             raise KeyMismatchError(
-                f"Publisher key for '{org}' does not match the pinned key "
-                f"(expected {key_id(pinned)}, got {key_id(pubkey_b64)}). "
-                "If this is a deliberate rotation, re-run with --accept-new-key."
+                f"pin store {store} has a malformed entry for '{org}' — restore it from "
+                "backup, or delete it deliberately to re-pin every publisher"
             )
-        pin_publisher(org, pubkey_b64, store)
+        if pinned is None:
+            _record_pin(known, org, pubkey_b64)
+            fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
+            return
+        if pinned != pubkey_b64:
+            if not accept_new_key:
+                raise KeyMismatchError(
+                    f"Publisher key for '{org}' does not match the pinned key "
+                    f"(expected {key_id(pinned)}, got {key_id(pubkey_b64)}). "
+                    "If this is a deliberate rotation, re-run with --accept-new-key."
+                )
+            _record_pin(known, org, pubkey_b64)
+            fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)

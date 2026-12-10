@@ -9,10 +9,44 @@ changes are called out explicitly.
 
 ## [Unreleased]
 
+### Security
+
+- Manifest verification now rejects unsafe payload paths (control characters,
+  `..`, absolute paths, drive letters) before the line-oriented `SHA256SUMS`
+  digest is trusted, which closes a revision-collision forgery.
+- `verify_directory` is fail-closed: symlinked payloads, escaping paths and
+  files outside the signed file list are failures, not warnings.
+- `get` recomputes pickle exec-risk from each file's extension instead of
+  trusting the manifest's own flag, and validates the manifest shape before
+  any bytes move.
+- Publisher pinning fails closed: an empty, unreadable or corrupt pin store is
+  an error rather than "no pins", and `verify` now enforces the same pin check
+  as `get`. A changed key needs `--accept-new-key`.
+- Catalog revocation and endorsement stores fail closed on unreadable or
+  malformed data; revocation is per key, and a replacement key is reported as
+  a rotation rather than a remediation.
+- Torrent-to-manifest matching is one fail-closed comparison (btih/btmh and
+  the file list), used by `get`, `catalog add` and `catalog verify`.
+- Outbound fetches (catalogs, webseeds, manifests) pin the validated IP before
+  connecting, refuse private/link-local targets for untrusted URLs, and refuse
+  redirects into them.
+- Web and daemon writes require a token; it is generated into `$PLANULA_HOME`
+  with mode `0600` and reused across restarts. Write routes reject unknown
+  fields, `Host`/`Origin` mismatches and non-JSON bodies.
+- Daemon downloads are confined to an explicit download root; webseed serving
+  opens with `O_NOFOLLOW`, re-checks the inode, and caps concurrent handlers.
+- Writes are atomic (`fsutil`), with `safe_join` used for every catalog,
+  snapshot and webseed path.
+
 ### Added
 
 - Documentation site (`mkdocs.yml`, `docs/`) covering install, quickstart,
   publishing, self-hosting, and the trust model.
+- Landing page and docs bundle for <https://planula.dev> (`web/`,
+  `scripts/build_site.py`): one static page plus the manual under `/docs/`,
+  built for Cloudflare Pages.
+- Local badge SVGs (`docs/assets/badges/`) so the README renders without
+  hosted badge services.
 - Container image, Homebrew formula, systemd units, and a Caddy reverse-proxy
   example under `packaging/`.
 - Release tooling: `scripts/check_release.py`, trusted-publishing workflow,
@@ -74,5 +108,5 @@ First working release: the whole loop, end to end.
 - Zero-copy HF-cache landing (`nlink=2`) and webseed-only completion at zero
   peers with a range-capable server.
 
-[Unreleased]: https://github.com/planula-ai/planula/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/planula-ai/planula/releases/tag/v0.1.0
+[Unreleased]: https://github.com/eno1dog/Planula/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/eno1dog/Planula/releases/tag/v0.1.0

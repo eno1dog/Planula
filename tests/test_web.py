@@ -45,6 +45,7 @@ def ui(tmp_path, webseed):
     ui = WebUI(
         cat_dir,
         download_root=tmp_path / "downloads",
+        token="sekrit",
         allow_private_webseeds=True,
         listen="127.0.0.1:21890",
     )
@@ -58,16 +59,22 @@ def ui(tmp_path, webseed):
     ui.stopping.set()
 
 
-def _get(base, path):
-    with urllib.request.urlopen(base + path, timeout=15) as r:
+def _get(base, path, *, token="sekrit"):
+    req = urllib.request.Request(base + path)
+    if token:
+        req.add_header("X-Planula-Token", token)
+    with urllib.request.urlopen(req, timeout=15) as r:
         return r.status, json.loads(r.read())
 
 
-def _post(base, path, body, headers=None):
+def _post(base, path, body, headers=None, *, auth=True):
+    send = {"Content-Type": "application/json", **(headers or {})}
+    if auth and "X-Planula-Token" not in send:
+        send["X-Planula-Token"] = "sekrit"
     req = urllib.request.Request(
         base + path,
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", **(headers or {})},
+        headers=send,
         method="POST",
     )
     try:
@@ -232,10 +239,10 @@ def test_token_gate(tmp_path, webseed):
     base = f"http://127.0.0.1:{ui.http_port}"
     try:
         # GETs open
-        code, _ = _get(base, "/api/catalog")
+        code, _ = _get(base, "/api/catalog", token=None)
         assert code == 200
         # POST without token -> 401
-        code, res = _post(base, "/api/get", {"modelId": "acme/x"})
+        code, res = _post(base, "/api/get", {"modelId": "acme/x"}, auth=False)
         assert code == 401 and "token" in res["error"]
         # POST with wrong token -> 401
         code, res = _post(

@@ -1,15 +1,21 @@
 # Changelog
 
 The canonical changelog is
-[CHANGELOG.md](https://github.com/planula-ai/planula/blob/main/CHANGELOG.md).
+[CHANGELOG.md](https://github.com/eno1dog/Planula/blob/main/CHANGELOG.md).
 It follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Pre-1.0, a minor
 release may change the manifest schema; when it does, the entry says so.
 
 ## Unreleased
 
+- Hardening pass across the trust chain: fail-closed pin/revocation stores,
+  path validation before the revision digest, exec-risk recomputed from the
+  file extension, one fail-closed torrent/manifest comparison, SSRF-pinned
+  fetches, and token-gated writes on the local HTTP surfaces.
 - Documentation site, container image, Homebrew formula, systemd units, and a
   Caddy example.
+- Landing page and docs bundle for planula.dev (`web/`,
+  `scripts/build_site.py`).
 - Release automation: trusted publishing, build provenance, CodeQL, OpenSSF
   Scorecard, Dependabot.
 - `planula --version` and `planula doctor`.

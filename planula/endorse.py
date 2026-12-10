@@ -33,13 +33,39 @@ from nacl.signing import SigningKey, VerifyKey
 
 from . import catalog as cat
 from . import checks as ck
-from .keys import key_id
+from . import fsutil
+from . import manifest as mf
+from .keys import key_id, key_id_of
 
 ENDORSEMENTS_DIR = "endorsements"
+
+# Org labels are a free-text field inside the signed body: they are not bound
+# to any key and there is no PKI behind them. Say so wherever a tally is shown.
+ORG_UNVERIFIED_NOTE = (
+    "org labels are self-declared, not bound to any key — count distinct keys, "
+    "and treat an org name as a claim, not a verified identity"
+)
 
 
 class EndorsementError(Exception):
     pass
+
+
+class EndorsementTally(tuple):
+    """(count, valid, problems) plus the identity breakdown behind the count.
+
+    It unpacks exactly like the historical 3-tuple, so existing callers keep
+    working; ``.keys`` (distinct signing keys), ``.orgs`` (distinct
+    self-declared org labels) and ``.notes`` (caveats worth surfacing) are
+    extras for a CLI/UI. ``len(tally) == 3`` on purpose.
+    """
+
+    def __new__(cls, count, valid, problems, *, keys=(), orgs=(), notes=()):
+        tally = super().__new__(cls, (count, valid, problems))
+        tally.keys = frozenset(keys)
+        tally.orgs = frozenset(orgs)
+        tally.notes = list(notes)
+        return tally
 
 
 def _canonical(endorsement: dict) -> bytes:
@@ -55,6 +81,12 @@ def build_endorsement(
     note: str = "",
 ) -> dict:
     """Sign a verdict binding (modelId, revision, checksDigest) to a key."""
+    try:
+        mf.check_shape(manifest)
+    except mf.ManifestError as e:
+        raise EndorsementError(f"refusing to endorse a malformed manifest: {e}") from e
+    if not isinstance(org, str) or not isinstance(note, str):
+        raise EndorsementError("org and note must be strings")
     if not report.ok():
         raise EndorsementError(
             "refusing to endorse a failing report — fix the model, not the verdict"
@@ -85,8 +117,12 @@ def verify_endorsement(
     """Validate one endorsement. Returns {'verified': True, 'keyId', 'org'}.
     Raises EndorsementError on any failure (bad signature, wrong model,
     revoked endorser...)."""
+    if not isinstance(endorsement, dict):
+        raise EndorsementError("endorsement is not a JSON object")
+    if manifest is not None and not isinstance(manifest, dict):
+        raise EndorsementError("manifest is not a JSON object")
     for k in ("modelId", "revision", "checksDigest", "pubkey", "signature"):
-        if not endorsement.get(k):
+        if not isinstance(endorsement.get(k), str) or not endorsement[k]:
             raise EndorsementError(f"endorsement missing {k!r}")
     try:
         vk = VerifyKey(base64.b64decode(endorsement["pubkey"]))
@@ -109,46 +145,104 @@ def verify_endorsement(
         hit = cat.is_revoked(expected, revoked)
         if hit:
             raise EndorsementError(f"endorser key is REVOKED ({hit.get('reason')})")
-    return {"verified": True, "keyId": expected, "org": endorsement.get("org", "community")}
+    org = endorsement.get("org", "community")
+    if org is not None and not isinstance(org, str):
+        raise EndorsementError("endorsement org is not a string")
+    return {"verified": True, "keyId": expected, "org": org or "community"}
 
 
 # --- catalog storage -----------------------------------------------------------
 
 
 def _endorsements_path(catalog_dir: Path, model_id: str) -> Path:
+    if not isinstance(model_id, str) or not mf.MODEL_ID_RE.match(model_id):
+        raise EndorsementError(f"endorsement modelId is not org/name: {model_id!r}")
     return Path(catalog_dir) / ENDORSEMENTS_DIR / f"{model_id.replace('/', '__')}.json"
 
 
 def add_endorsement(catalog_dir: Path, endorsement: dict) -> dict:
-    """Append an endorsement to the catalog's store for its model."""
+    """Append an endorsement to the catalog's store for its model.
+
+    A store that exists but cannot be parsed is a hard error: rebuilding from
+    ``{}`` would silently discard every other community vouch in the file.
+    """
     catalog_dir = cat.init(Path(catalog_dir).expanduser())
-    path = _endorsements_path(catalog_dir, endorsement["modelId"])
+    if not isinstance(endorsement, dict):
+        raise EndorsementError("endorsement is not a JSON object")
+    model_id = endorsement.get("modelId")
+    if not isinstance(model_id, str) or not mf.MODEL_ID_RE.match(model_id):
+        raise EndorsementError(f"endorsement modelId is not org/name: {model_id!r}")
+    key = endorsement.get("keyId")
+    if not isinstance(key, str) or not key:
+        raise EndorsementError("endorsement has no keyId")
+    path = _endorsements_path(catalog_dir, model_id)
     data = {"schemaVersion": 1, "endorsements": []}
     if path.exists():
         try:
             data = json.loads(path.read_text())
-        except ValueError:
-            pass  # corrupt store: rebuild rather than refuse
+        except (OSError, ValueError) as e:
+            raise EndorsementError(
+                f"endorsement store {path} is unreadable or not valid JSON ({e}) — "
+                "refusing to overwrite it, because that would drop every existing "
+                "vouch; restore it from git/backup or fix it by hand"
+            ) from e
+        if not isinstance(data, dict) or not isinstance(data.get("endorsements", []), list):
+            raise EndorsementError(
+                f"endorsement store {path} has an unexpected shape — refusing to "
+                "overwrite it; restore it from git/backup or fix it by hand"
+            )
     existing = data.setdefault("endorsements", [])
     # one vouch per key per model: replace your old one
-    existing = [e for e in existing if e.get("keyId") != endorsement["keyId"]]
+    existing = [
+        e for e in existing if not isinstance(e, dict) or e.get("keyId") != endorsement["keyId"]
+    ]
     existing.append(endorsement)
-    existing.sort(key=lambda e: (e.get("org", ""), e.get("keyId", "")))
+    existing.sort(key=lambda e: (str(e.get("org", "")), str(e.get("keyId", ""))))
     data["endorsements"] = existing
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    fsutil.atomic_write_text(path, json.dumps(data, indent=2) + "\n", mode=0o644)
     return data
 
 
 def load_endorsements(catalog_source: str, model_id: str) -> list[dict]:
     """All stored endorsements for a model (unverified — filter with
-    count_endorsements / verify_endorsement)."""
+    count_endorsements / verify_endorsement).
+
+    A catalog that publishes no endorsements file (a local miss or a remote
+    404) has zero vouches, which can only make a gate stricter. A file that
+    exists but does not parse is a refusal instead of an empty list: reading
+    it as "nobody endorsed this" would quietly discard community signatures.
+    """
+    if not isinstance(model_id, str) or not mf.MODEL_ID_RE.match(model_id):
+        raise EndorsementError(f"endorsement modelId is not org/name: {model_id!r}")
     rel = f"{ENDORSEMENTS_DIR}/{model_id.replace('/', '__')}.json"
+    target = cat._resolve_path(catalog_source, rel)
+    if not cat._is_url(target):
+        if not Path(target).is_file():
+            return []
+        try:
+            text = cat._read(target)
+        except (OSError, ValueError) as e:
+            raise EndorsementError(f"cannot read endorsement store {target}: {e}") from e
+    else:
+        try:
+            text = cat._read(target)
+        except (OSError, ValueError, cat.CatalogError):
+            return []  # nothing published at that URL: zero vouches, never a pass
     try:
-        text = cat._read(cat._resolve_path(catalog_source, rel))
-        return json.loads(text).get("endorsements", [])
-    except (cat.CatalogError, OSError, ValueError):
-        return []
+        data = json.loads(text)
+    except ValueError as e:
+        raise EndorsementError(
+            f"endorsement store {target} is not valid JSON ({e}) — refusing to count "
+            "endorsements from a store it cannot parse"
+        ) from e
+    if not isinstance(data, dict) or not isinstance(data.get("endorsements", []), list):
+        raise EndorsementError(f"endorsement store {target} has an unexpected shape")
+    return data.get("endorsements", [])
+
+
+def _signed_at(endorsement: dict) -> str:
+    value = endorsement.get("signedAt")
+    return value if isinstance(value, str) else ""
 
 
 def count_endorsements(
@@ -156,17 +250,24 @@ def count_endorsements(
     catalog_source: str,
     *,
     revoked: list[dict] | None = None,
-) -> tuple[int, list[dict], list[str]]:
+) -> EndorsementTally:
     """Valid endorsements for this exact manifest revision: signature,
-    revision binding, and non-revoked endorser. -> (count, valid, problems)."""
+    revision binding, and non-revoked endorser.
+
+    -> (count, valid, problems) where ``count`` is the number of *distinct
+    keys* that vouched for this revision; duplicates from the same key are
+    collapsed to the newest. The returned tally also carries ``.keys``,
+    ``.orgs`` (distinct self-declared labels, reported separately) and
+    ``.notes`` so a UI can say the org field is unverified.
+    """
     if revoked is None:
-        try:
-            revoked = cat.load_revoked(catalog_source)
-        except Exception:  # noqa: BLE001
-            revoked = []
-    valid, problems = [], []
-    seen_keys = set()
-    for e in load_endorsements(catalog_source, manifest["modelId"]):
+        revoked = cat.load_revoked(catalog_source)  # fails closed, never []
+    if not isinstance(manifest, dict):
+        raise EndorsementError("manifest is not a JSON object")
+    publisher_key = key_id_of(manifest)
+    best: dict[str, dict] = {}
+    problems: list[str] = []
+    for e in load_endorsements(catalog_source, manifest.get("modelId")):
         try:
             res = verify_endorsement(e, manifest, revoked=revoked)
         except EndorsementError as err:
@@ -175,14 +276,16 @@ def count_endorsements(
         if e.get("verdict") != "verified":
             problems.append(f"endorsement verdict is {e.get('verdict')!r}")
             continue
-        if res["keyId"] in seen_keys:
-            continue  # dedupe paranoia
-        if res["keyId"] == (manifest.get("publisher") or {}).get("keyId"):
-            problems.append("self-endorsement by the publisher — not counted")
+        if publisher_key and res["keyId"] == publisher_key:
+            problems.append("self-endorsement by the publisher's key — not counted")
             continue
-        seen_keys.add(res["keyId"])
-        valid.append(e)
-    return len(valid), valid, problems
+        prev = best.get(res["keyId"])
+        if prev is None or _signed_at(e) >= _signed_at(prev):
+            best[res["keyId"]] = e
+    valid = sorted(best.values(), key=lambda e: (str(e.get("org", "")), str(e.get("keyId", ""))))
+    orgs = {e.get("org") or "community" for e in valid}
+    notes = [ORG_UNVERIFIED_NOTE] if valid else []
+    return EndorsementTally(len(valid), valid, problems, keys=best, orgs=orgs, notes=notes)
 
 
 def endorse(
@@ -196,7 +299,12 @@ def endorse(
     check_webseeds: bool = True,
 ) -> tuple[dict, ck.Report]:
     """The endorser flow: resolve the model, run checks (deep if content is
-    on disk), sign the verdict, store it in the catalog."""
+    on disk), sign the verdict, store it in the catalog.
+
+    The signing key must already exist: `planula keygen` first. Minting a key
+    here would make every invocation a new "identity", which is exactly the
+    sybil the endorsement count is meant to resist.
+    """
     from .keys import load_signing_key
 
     if isinstance(model_id_or_manifest, dict):
@@ -204,15 +312,19 @@ def endorse(
     else:
         manifest, _entry, revoked = cat.resolve_manifest(catalog_source, model_id_or_manifest)
         cat.check_not_revoked(manifest, revoked)
+    try:
+        mf.check_shape(manifest)
+    except mf.ManifestError as e:
+        raise EndorsementError(f"refusing to endorse a malformed manifest: {e}") from e
     if signing_key is None:
-        from .keys import keygen
-
         try:
             signing_key = load_signing_key()
-        except FileNotFoundError:
-            # a community verifier is a fresh identity: keygen on first vouch
-            keygen()
-            signing_key = load_signing_key()
+        except FileNotFoundError as e:
+            raise EndorsementError(
+                "no publisher key at $PLANULA_HOME/keys/publisher.json — an endorsement "
+                "must be signed by a key you control. Run `planula keygen` first, then "
+                "re-run `planula endorse`."
+            ) from e
 
     torrent_file = None
     try:
@@ -227,6 +339,10 @@ def endorse(
         content_dir=content_dir,
         torrent_file=torrent_file,
         check_webseeds=check_webseeds,
+        # an endorsement is a statement about a publisher's release; if the
+        # publisher key changed under a pin, the checks must fail rather than
+        # let one identity's vouch attach to another identity's bytes.
+        tofu=True,
     )
     if not report.ok():
         raise EndorsementError(

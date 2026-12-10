@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import urllib.error
 from pathlib import Path
 
 import typer
@@ -21,7 +22,8 @@ from .web import WebUI
 app = typer.Typer(
     help="Open-weight AI models, distributed by swarm. Every download founds a reef.",
     no_args_is_help=True,
-    add_completion=False,
+    add_completion=True,
+    pretty_exceptions_enable=False,
 )
 catalog_app = typer.Typer(
     help="Build and verify a model catalog (discovery; trust stays in manifests)"
@@ -30,7 +32,7 @@ app.add_typer(catalog_app, name="catalog")
 console = Console()
 err = Console(stderr=True)
 
-DEFAULT_DOWNLOADS = Path.home() / ".planula" / "downloads"
+DEFAULT_DOWNLOADS = keys.DEFAULT_DIR / "downloads"
 
 
 @app.callback(invoke_without_command=True)
@@ -97,7 +99,10 @@ def doctor(
 
     report = doc.run_checks()
     if json_out:
-        console.print_json(report.to_json())
+        # plain stdout, not rich's print_json: rich soft-wraps long values
+        # (paths, versions), which turns `planula doctor --json | jq` into a
+        # syntax error. The human path below keeps the table.
+        print(report.to_json())
     else:
         t = Table(title=f"planula {__version__} — install check", title_style="bold")
         t.add_column("check")
@@ -119,6 +124,12 @@ def doctor(
             f"[bold]{s[doc.OK]} ok[/bold], [yellow]{s[doc.WARN]} warnings[/yellow], "
             f"[red]{s[doc.FAIL]} failures[/red]"
         )
+        if report.ok() and s[doc.WARN]:
+            console.print(
+                "[cyan]next:[/cyan] `planula keygen` to publish, then "
+                "`planula pack` — or point at a catalog with "
+                "`export PLANULA_CATALOG=<url>`"
+            )
         if not report.ok():
             console.print("[cyan]hint:[/cyan] docs/troubleshooting.md")
     if not report.ok():
@@ -129,14 +140,31 @@ def doctor(
 def daemon(
     port: int = typer.Option(7337, "--port", help="Control API port"),
     bind: str = typer.Option("127.0.0.1", "--bind", help="Control API bind address"),
-    listen: str = typer.Option("0.0.0.0:0", "--listen", help="BitTorrent listen interface:port"),
+    listen: str = typer.Option("0.0.0.0:6881", "--listen", help="BitTorrent listen interface:port"),
+    downloads: Path = typer.Option(
+        None,
+        "--downloads",
+        help="Only directory the control API may write into (default: $PLANULA_DOWNLOADS "
+        "or ~/.planula/downloads)",
+    ),
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Testing only"
+    ),
+    no_token: bool = typer.Option(
+        False,
+        "--no-token",
+        help="Do not require the control token on loopback (loopback development only; "
+        "an off-loopback --bind always requires one).",
     ),
 ) -> None:
     """Run a persistent transfer session (downloads survive CLI exit, DHT
     stays warm, seeding continues). Ctrl-C to stop."""
-    d = dm.Daemon(listen=listen, allow_private_webseeds=allow_private_webseeds)
+    d = dm.Daemon(
+        listen=listen,
+        allow_private_webseeds=allow_private_webseeds,
+        download_root=downloads,
+        no_token=no_token,
+    )
     try:
         d.run(host=bind, port=port)
     except KeyboardInterrupt:
@@ -178,20 +206,11 @@ def stop(
     remove: bool = typer.Option(False, "--remove", help="Remove from session entirely"),
 ) -> None:
     """Pause (and save resume data for) a daemon torrent."""
-    import urllib.request
-
-    req = urllib.request.Request(
-        dm.daemon_url(url).rstrip("/") + "/stop",
-        data=json.dumps({"id": torrent_id, "remove": remove}).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            json.loads(resp.read())
+        dm._request(dm.daemon_url(url), "POST", "/stop", {"id": torrent_id, "remove": remove})
         console.print(f"[green]✓[/green] stopped {torrent_id[:12]}…")
     except Exception as e:  # noqa: BLE001
-        err.print(f"[red]failed: {e}[/red]")
+        err.print(f"[red]failed: {e}[/red]\n[cyan]hint:[/cyan] `planula status` lists live ids")
         raise typer.Exit(1) from e
 
 
@@ -230,7 +249,14 @@ def web(
         None,
         "--token",
         envvar="PLANULA_TOKEN",
-        help="Require this token on POSTs (get/publish) — set it before sharing on a LAN",
+        help="Require this token on writes instead of the generated one "
+        "(default: a per-node token in $PLANULA_HOME/web.token)",
+    ),
+    no_token: bool = typer.Option(
+        False,
+        "--no-token",
+        help="Disable write authentication. Loopback development only — anyone who can "
+        "reach the port can then publish files from this machine and start downloads.",
     ),
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Testing only: allow loopback webseeds"
@@ -238,7 +264,7 @@ def web(
     downloads: Path = typer.Option(
         None, "--downloads", help="Where downloads land (default: ~/.planula/downloads)"
     ),
-    listen: str = typer.Option("0.0.0.0:0", "--listen", help="BitTorrent listen interface:port"),
+    listen: str = typer.Option("0.0.0.0:6881", "--listen", help="BitTorrent listen interface:port"),
 ) -> None:
     """Serve the web UI + an embedded daemon + the catalog itself.
 
@@ -257,19 +283,21 @@ def web(
         )
         raise typer.Exit(2)
     dl_root = downloads or DEFAULT_DOWNLOADS
+    if no_token and token:
+        err.print("[red]--token and --no-token contradict each other[/red]")
+        raise typer.Exit(2)
     try:
         ui = WebUI(
             cat_dir,
             download_root=dl_root,
             allow_private_webseeds=allow_private_webseeds,
             token=token,
+            no_token=no_token,
             listen=listen,
         )
     except FileNotFoundError as e:
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from e
-    if token:
-        console.print("[yellow]⚠ POST actions require X-Planula-Token: <your token>[/yellow]")
     try:
         ui.run(host=bind, port=port)
     except KeyboardInterrupt:
@@ -295,8 +323,16 @@ def verify(
     ),
     json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
     no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+    allow_private_webseeds: bool = typer.Option(
+        False,
+        "--allow-private-webseeds",
+        help="Local testing only: let the webseed probe reach loopback/private addresses.",
+    ),
     accept_new_key: bool = typer.Option(
-        False, "--accept-new-key", help="TOFU-pin the publisher key on first sight"
+        False,
+        "--accept-new-key",
+        help="Accept a publisher key that differs from the pinned one (rotation). "
+        "First contact is always pinned automatically.",
     ),
 ) -> None:
     """Run the verification suite on a model: signature, license, payload
@@ -317,7 +353,11 @@ def verify(
             m = mf.load_manifest(tpath / "manifest.json")
             torrents = sorted(tpath.glob("*.torrent"))
             torrent_file = str(torrents[0]) if torrents else None
-            inferred_content = tpath  # packed dirs verify structurally (no content)
+            # the packed dir sits next to the payload it was built from; deep
+            # checks only make sense if that payload is still there
+            tops = {Path(f["path"]).parts[0] for f in m["files"] if len(Path(f["path"]).parts) > 1}
+            if len(tops) == 1 and (tpath.parent / next(iter(tops))).is_dir():
+                inferred_content = tpath.parent
         elif manifest_path:
             m = mf.load_manifest(manifest_path)
             inferred_content = tpath
@@ -335,9 +375,9 @@ def verify(
             # deep checks if this model was downloaded here
             guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
             if guess.is_dir():
-                inferred_content = guess / (
-                    m["files"][0]["path"].split("/")[0] if "/" in m["files"][0]["path"] else ""
-                )
+                # files land as <dest>/<torrent-name>/..., so the content root
+                # is the download dir itself (not dest/<name>, which double-nests)
+                inferred_content = guess
         except cat.CatalogError as e:
             err.print(f"[red]{e}[/red]")
             raise typer.Exit(2) from e
@@ -357,11 +397,17 @@ def verify(
         content_dir=content,
         torrent_file=torrent_file,
         check_webseeds=not no_webseed_check,
-        tofu=accept_new_key,
+        allow_private_webseeds=allow_private_webseeds,
+        # verification of content that will be trusted runs the TOFU pin check:
+        # a valid signature by an unknown-but-different key is the attack this
+        # catches. --accept-new-key is the user's explicit rotation approval.
+        tofu=True,
+        accept_new_key=accept_new_key,
     )
 
     if json_out:
-        console.print_json(json.dumps(report.as_dict()))
+        # same reason as `doctor --json`: rich would soft-wrap long details
+        print(json.dumps(report.as_dict(), indent=2))
     else:
         t = Table(
             title=f"verification — {m['modelId']} rev {m['revision'][:8]}", title_style="bold"
@@ -444,6 +490,13 @@ def endorse(
         if guess.is_dir():
             content = guess
             console.print(f"[dim]using local download {guess} for deep checks[/dim]")
+    if cat._is_url(cat_source):
+        err.print(
+            f"[red]cannot endorse into a remote catalog: {cat_source}[/red]\n"
+            "[cyan]hint:[/cyan] clone the catalog, `planula endorse` against the local "
+            "copy (it writes endorsements/), then open a PR"
+        )
+        raise typer.Exit(2)
     try:
         endorsement, report = en.endorse(
             target,
@@ -453,7 +506,7 @@ def endorse(
             note=note,
             check_webseeds=not no_webseed_check,
         )
-    except en.EndorsementError as e:
+    except (en.EndorsementError, cat.CatalogError) as e:
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(1) from e
     s = report.summary
@@ -475,11 +528,18 @@ def endorse(
 
 @catalog_app.command("init")
 def catalog_init(
-    directory: Path = typer.Argument(..., help="Catalog directory to create"),
+    directory: Path = typer.Argument(None, help="Catalog directory to create"),
 ) -> None:
     """Create an empty catalog (index.json, manifests/, revoked.json)."""
+    directory = directory or Path(
+        os.environ.get("PLANULA_CATALOG") or (keys.DEFAULT_DIR / "catalog")
+    )
+    if cat._is_url(str(directory)):
+        err.print("[red]a catalog you can write to must be a local directory[/red]")
+        raise typer.Exit(2)
     cat.init(directory)
     console.print(f"[green]✓[/green] catalog initialized at {directory}")
+    console.print(f"  [dim]hint: export PLANULA_CATALOG={directory}[/dim]")
 
 
 @catalog_app.command("add")
@@ -487,10 +547,23 @@ def catalog_add(
     packed: Path = typer.Argument(
         ..., help="Output dir of `planula pack` (contains manifest.json)"
     ),
-    catalog_dir: Path = typer.Option(..., "--catalog", help="Catalog directory"),
+    catalog_dir: Path = typer.Option(
+        None,
+        "--catalog",
+        envvar="PLANULA_CATALOG",
+        help="Catalog directory (default: $PLANULA_CATALOG or ~/.planula/catalog)",
+    ),
+    replace: bool = typer.Option(
+        False, "--replace", help="Replace an existing entry that holds a different revision"
+    ),
 ) -> None:
     """Add a packed model to a local catalog."""
-    entry = cat.add(catalog_dir, packed)
+    catalog_dir = catalog_dir or (keys.DEFAULT_DIR / "catalog")
+    try:
+        entry = cat.add(catalog_dir, packed, replace=replace)
+    except cat.CatalogError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
     console.print(
         f"[green]✓[/green] indexed [bold]{entry['modelId']}[/bold] "
         f"(revision {entry['revision']}, "
@@ -500,12 +573,22 @@ def catalog_add(
 
 @catalog_app.command("verify")
 def catalog_verify(
-    catalog_source: str = typer.Argument(..., help="Catalog dir or index.json URL"),
+    catalog_source: str = typer.Argument(None, help="Catalog dir or index.json URL"),
     no_webseed_check: bool = typer.Option(False, "--no-webseed-check"),
+    allow_private_webseeds: bool = typer.Option(
+        False, "--allow-private-webseeds", help="Permit loopback/private webseeds (local testing)"
+    ),
 ) -> None:
     """Verify every entry: signature, license, revocation, webseed floor.
     This is the CI gate for catalog PRs — exits 1 on any failure."""
-    report = cat.verify(catalog_source, check_webseeds=not no_webseed_check)
+    catalog_source = catalog_source or (
+        os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
+    )
+    report = cat.verify(
+        catalog_source,
+        check_webseeds=not no_webseed_check,
+        allow_private_webseeds=allow_private_webseeds,
+    )
     failures = 0
     for r in report:
         if r["ok"]:
@@ -538,11 +621,16 @@ def catalog_verify(
 @catalog_app.command("revoke")
 def catalog_revoke(
     key_id_value: str = typer.Argument(..., help="Publisher keyId to revoke"),
-    catalog_dir: Path = typer.Option(..., "--catalog"),
+    catalog_dir: Path = typer.Option(
+        None,
+        "--catalog",
+        envvar="PLANULA_CATALOG",
+        help="Catalog directory (default: $PLANULA_CATALOG or ~/.planula/catalog)",
+    ),
     reason: str = typer.Option("revoked by catalog operator", "--reason"),
 ) -> None:
     """Revoke a publisher key: future get/verify of their manifests fails."""
-    entry = cat.revoke(catalog_dir, key_id_value, reason)
+    entry = cat.revoke(catalog_dir or (keys.DEFAULT_DIR / "catalog"), key_id_value, reason)
     console.print(f"[red]revoked[/red] {entry['keyId']} — {entry['reason']}")
 
 
@@ -710,6 +798,15 @@ def get(
     """Download a model, verify it against its signed manifest, land it, and
     keep seeding (in the daemon if one is running, so it survives this
     command exiting)."""
+    runners = [r.strip() for r in runner.split(",") if r.strip()]
+    bad_runners = [r for r in runners if r not in ("hf", "ollama", "none")]
+    if bad_runners or not runners:
+        err.print(
+            f"[red]unknown --runner value(s): {', '.join(bad_runners) or '(empty)'}[/red]\n"
+            "[cyan]hint:[/cyan] --runner hf | ollama | hf,ollama | none"
+        )
+        raise typer.Exit(2)
+
     m = None
     m_was_from_catalog = False
     cat_source = catalog or os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
@@ -726,15 +823,25 @@ def get(
             cat.check_not_revoked(m, revoked)  # early exit before any bytes move
             torrent_file = cat.resolve_torrent_file(cat_source, entry)
             if torrent_file:
-                cat.verify_torrent_matches(torrent_file, m)
+                # Bind the catalog's .torrent to the *signed* magnet (v1 btih,
+                # v2 btmh, file list) before downloading. A swapped torrent
+                # would otherwise only be caught after the payload landed.
+                from planula import checks as ck
+
+                status, detail = ck.check_torrent_matches(torrent_file, m)
+                if status == ck.FAIL:
+                    err.print(f"[red]{detail}[/red]")
+                    raise typer.Exit(2)
+                if status == ck.SKIP:
+                    console.print(f"[dim]torrent: {detail}[/dim]")
                 source = torrent_file
                 src_path = Path(torrent_file)
             else:
                 source = m["magnet"]  # needs peers/DHT for metadata
                 src_path = None
             console.print(f"[dim]resolved {m['modelId']} via catalog[/dim]")
-        except FileNotFoundError:
-            err.print(f"[red]no such file: {src_path}[/red]")
+        except FileNotFoundError as e:
+            err.print(f"[red]{e}[/red]")
             raise typer.Exit(2) from None
         except cat.CatalogError as e:
             if "not in catalog" in str(e) or "no such file" in str(e):
@@ -756,14 +863,46 @@ def get(
         elif src_path is not None and (src_path.parent / "manifest.json").exists():
             m = mf.load_manifest(src_path.parent / "manifest.json")
 
-    if m:
+    # --- validate the manifest before any byte moves -------------------------
+    # check_shape re-derives everything it can (modelId form, every payload
+    # path via check_rel_path, types, signature presence). A malformed or
+    # path-escaping manifest is refused here, not after a download, and not by
+    # verify_directory alone — that runs on bytes that already landed.
+    if m is not None:
+        try:
+            mf.check_shape(m)
+        except mf.VerificationError as e:
+            err.print(
+                f"[red]refusing malformed manifest: {e}[/red]\n"
+                "[cyan]hint:[/cyan] re-fetch the pack's manifest.json from the "
+                "publisher/catalog; do not pass a hand-edited one"
+            )
+            raise typer.Exit(2) from e
+        except (KeyError, TypeError, ValueError) as e:
+            err.print(f"[red]refusing malformed manifest: {e!r}[/red]")
+            raise typer.Exit(2) from e
+
+    # exec-risk is decided by the *path*, never by the manifest's own flag: a
+    # publisher that ships pytorch_model.bin with "execRisk": false is exactly
+    # the case this gate exists for. Either source saying "risky" refuses.
+    if m is not None and not allow_pickle:
+        risky = []
         for f in m["files"]:
-            if f["execRisk"] and not allow_pickle:
-                err.print(
-                    f"[red]refusing exec-risk file {f['path']} (pickle format loads "
-                    "execute code). Use --allow-pickle to override.[/red]"
-                )
-                raise typer.Exit(2)
+            _fmt, risk = mf.classify_file(f["path"])
+            if risk or f.get("execRisk"):
+                risky.append(f["path"])
+        if risky:
+            listed = ", ".join(risky[:5]) + (f" (+{len(risky) - 5} more)" if len(risky) > 5 else "")
+            err.print(
+                f"[red]refusing exec-risk file(s): {listed}[/red]\n"
+                "[red]pickle-family formats (pickle, torch .bin/.pt, .pkl) execute code "
+                "when loaded, and the manifest's own execRisk flag is not trusted to "
+                "declare it — the file extension decides.[/red]\n"
+                "[cyan]hint:[/cyan] ask the publisher for a safetensors/GGUF pack, or "
+                "re-run with --allow-pickle if you accept code execution by this "
+                "publisher"
+            )
+            raise typer.Exit(2)
 
     model_id = m["modelId"] if m else (src_path.stem if src_path else "magnet-download")
     if dest is None:
@@ -776,7 +915,17 @@ def get(
         console.print(
             "[dim]using daemon (transfer survives this command; `planula status` to watch)[/dim]"
         )
-        res = dm.add(daemon_url_opt, source, str(dest), peers=peer, seed=not no_seed)
+        # always a download here; seed_mode is only for `planula seed`
+        try:
+            res = dm.add(daemon_url_opt, source, str(dest), peers=peer, seed=False)
+        except urllib.error.HTTPError as e:
+            # The daemon confines writes to its download root; say why rather
+            # than printing a traceback for what is usually a `--downloads` typo.
+            err.print(
+                f"[red]daemon refused the download:[/red] "
+                f"{e.read().decode('utf-8', 'replace').strip()}"
+            )
+            raise typer.Exit(2) from e
         tid = res["id"]
 
         def _dp(t: dict) -> None:
@@ -820,8 +969,18 @@ def get(
 
     # verify: signatures + per-file hashes (the trust root, not the transport)
     if m:
-        with console.status("Verifying signature..."):
-            res = mf.verify_manifest(m, accept_new_key=accept_new_key)
+        try:
+            with console.status("Verifying signature..."):
+                res = mf.verify_manifest(m, accept_new_key=accept_new_key)
+        except keys.KeyMismatchError as e:
+            err.print(
+                f"[red]{e}[/red]\n[cyan]hint:[/cyan] confirm the new fingerprint with the "
+                "publisher out of band; re-run with --accept-new-key only if it is genuine"
+            )
+            raise typer.Exit(2) from e
+        except mf.VerificationError as e:
+            err.print(f"[red]manifest verification failed: {e}[/red]")
+            raise typer.Exit(2) from e
         console.print(f"[green]✓[/green] Signed by {res['publisher']} ({res['keyId']})")
         with console.status("Verifying file hashes..."):
             bad = mf.verify_directory(dest, m)
@@ -833,6 +992,12 @@ def get(
         console.print(f"[green]✓[/green] All {len(m['files'])} files verified")
 
         # community layer: endorsements by keys other than the publisher
+        if min_endorsements > 0 and not m_was_from_catalog:
+            err.print(
+                "[red]--min-endorsements needs a catalog manifest to count endorsements "
+                "against[/red]\n[cyan]hint:[/cyan] pass org/model with --catalog <dir|url>"
+            )
+            raise typer.Exit(2)
         if min_endorsements > 0 or m_was_from_catalog:
             from planula import endorse as en
 
@@ -859,11 +1024,6 @@ def get(
         )
 
     # landing zones
-    runners = [r.strip() for r in runner.split(",") if r.strip()]
-    bad = [r for r in runners if r not in ("hf", "ollama", "none")]
-    if bad:
-        err.print(f"[red]unknown --runner value(s): {', '.join(bad)}[/red]")
-        raise typer.Exit(2)
     if m and "hf" in runners:
         snapshot = hf_cache.install_to_hf_cache(m["modelId"], m, dest, torrent_name)
         console.print(f"[green]✓[/green] Installed to HF cache: {snapshot}")
@@ -925,15 +1085,38 @@ def get(
 def info(source: Path = typer.Argument(..., help=".torrent file or manifest.json")) -> None:
     """Show torrent/manifest metadata."""
     source = Path(source)
-    if source.name == "manifest.json" or source.suffix == ".json":
-        m = mf.load_manifest(source)
-        console.print_json(json.dumps(m, indent=2))
-        return
-    console.print_json(json.dumps(tr.torrent_metadata(source), indent=2))
+    if not source.is_file():
+        err.print(f"[red]no such file: {source}[/red]")
+        raise typer.Exit(2)
+    try:
+        if source.name == "manifest.json" or source.suffix == ".json":
+            m = mf.load_manifest(source)
+            console.print_json(json.dumps(m, indent=2))
+            return
+        console.print_json(json.dumps(tr.torrent_metadata(source), indent=2))
+    except Exception as e:  # noqa: BLE001
+        err.print(f"[red]cannot read {source}: {e}[/red]")
+        raise typer.Exit(2) from e
 
 
 def main() -> None:
-    app()
+    import click
+
+    try:
+        app()
+    except (click.exceptions.Exit, click.exceptions.Abort, SystemExit, KeyboardInterrupt):
+        raise
+    except (
+        cat.CatalogError,
+        mf.ManifestError,
+        publish.PublishError,
+        tr.TorrentError,
+        keys.KeyMismatchError,
+        OSError,
+        ValueError,
+    ) as e:
+        err.print(f"[red]error: {e}[/red]")
+        raise SystemExit(2) from e
 
 
 if __name__ == "__main__":

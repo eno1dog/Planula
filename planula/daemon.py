@@ -13,6 +13,14 @@ Control API (JSON over HTTP, loopback by default):
     POST /stop    {id, remove?}      -> {"ok": true}
     POST /shutdown                   -> {"ok": true}
 
+`dest` must resolve inside the daemon's download root (`$PLANULA_DOWNLOADS`,
+else `$PLANULA_HOME/downloads`): the control API is reachable by any local
+process, so it is not allowed to write a torrent's files into `~/.ssh` or an
+autostart directory. Off loopback the API always needs a token; on loopback it
+needs the one already in `$PLANULA_HOME/daemon.token`, if there is one, which
+`planula status`/`stop`/`get` send automatically. `--no-token` opts a
+loopback-only dev node out of that (it is refused off loopback).
+
 `planula get` auto-delegates to a running daemon (same machine, shared
 disk) and then does verification + landing locally — trust stays in the
 manifest, never in the daemon.
@@ -20,29 +28,85 @@ manifest, never in the daemon.
 
 from __future__ import annotations
 
-import http.server
 import json
+import os
+import secrets
+import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import libtorrent as lt
 
-from . import __version__, engine
+from . import __version__, engine, fsutil, netguard, tokens
 
 DEFAULT_URL = "http://127.0.0.1:7337"
+
+# The only fields POST /add accepts. Splatting the request body into kwargs let
+# a local caller reach any future parameter, so the wire format is closed.
+ADD_FIELDS = frozenset({"source", "dest", "peers", "seed"})
+STOP_FIELDS = frozenset({"id", "remove"})
 
 
 class DaemonError(Exception):
     pass
 
 
-def daemon_url(explicit: str | None = None) -> str:
-    import os
+def parse_peer(value: object) -> tuple[str, int]:
+    """``'host:port'`` or ``'[::1]:6881'`` -> (host, port).
 
+    ``str(p).split(":")[1]`` crashed on ``[::1]:6881`` and silently took the
+    wrong field for anything with more than one colon, so the split has to be
+    bracket-aware. ``urlsplit("//" + value)`` is the stdlib parser that already
+    knows that grammar; a value that does not yield a host and a port is
+    refused with the same "bad peers list" wording as before.
+    """
+    text = value if isinstance(value, str) else str(value)
+    if not text or any(ch.isspace() for ch in text):
+        raise DaemonError(f"bad peers list (expected host:port): {text!r}")
+    try:
+        parts = urlsplit("//" + text.strip())
+        host, port = parts.hostname, parts.port
+    except ValueError as e:
+        raise DaemonError(f"bad peers list (expected host:port): {e}") from e
+    if (
+        not host
+        or port is None
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or parts.username
+        or parts.password
+    ):
+        raise DaemonError(f"bad peers list (expected host:port): {text!r}")
+    if not 0 < port < 65536:
+        raise DaemonError(f"bad peers list (expected host:port): {text!r}")
+    return host, port
+
+
+def default_download_root() -> Path:
+    """Where this daemon may write, unless the caller configured a root.
+
+    Same directory `planula get` lands in by default, so delegating a download
+    to the daemon keeps putting files where the CLI would have.
+    """
+    if v := os.environ.get("PLANULA_DOWNLOADS"):
+        return Path(v).expanduser()
+    return tokens.home() / "downloads"
+
+
+def daemon_url(explicit: str | None = None) -> str:
     return explicit or os.environ.get("PLANULA_DAEMON", DEFAULT_URL)
+
+
+def token_file() -> Path:
+    return tokens.path(tokens.DAEMON_TOKEN)
+
+
+def _read_token() -> str | None:
+    return tokens.read(tokens.DAEMON_TOKEN)
 
 
 # --- daemon -------------------------------------------------------------------
@@ -61,9 +125,11 @@ class Daemon:
     def __init__(
         self,
         *,
-        listen: str = "0.0.0.0:0",
+        listen: str = "0.0.0.0:6881",
         allow_private_webseeds: bool = False,
         resume_base: Path | None = None,
+        download_root: Path | None = None,
+        no_token: bool = False,
     ):
         self.ses = engine.make_session(
             listen=listen, dht=True, allow_private_webseeds=allow_private_webseeds
@@ -71,6 +137,10 @@ class Daemon:
         self.torrents: dict[str, dict[str, Any]] = {}  # id -> {handle, settled}
         self.lock = threading.Lock()
         self.resume_base = resume_base
+        self.download_root = Path(
+            download_root if download_root is not None else default_download_root()
+        ).expanduser()
+        self.bind_host = "127.0.0.1"
         self.started = time.time()
         self.stopping = threading.Event()
         self._last_resume_save = 0.0
@@ -78,19 +148,51 @@ class Daemon:
         # pump loop (the sole alert consumer) — two alert waiters deadlock/
         # race otherwise (probed: /stop hung exactly this way).
         self._resume_requested: dict[str, Any] = {}  # tid -> handle
+        self.auth_token: str | None = None
+        self.no_token = no_token
         self._drain = False
         self._drain_deadline: float | None = None
 
     # -- torrent operations (called from HTTP threads; libtorrent is thread-safe)
+
+    def confine_dest(self, dest: object) -> Path:
+        """Resolve a requested save path, refusing anything outside the root.
+
+        This is the whole point of the control API's write surface: without it
+        any local process could POST `{"dest": "~/.ssh"}` and have the daemon
+        drop a torrent's files there (or anywhere else the user can write).
+        Relative paths are taken relative to the root, never to the daemon's
+        cwd, and the tree is re-checked after `mkdir` because
+        ``parents=True`` follows a symlink planted in between.
+        """
+        if not isinstance(dest, str) or not dest.strip():
+            raise DaemonError("dest required (a directory inside the download root)")
+        candidate = Path(dest).expanduser()
+        if not candidate.is_absolute():
+            candidate = self.download_root / candidate
+        if not fsutil.is_within(self.download_root, candidate):
+            raise DaemonError(
+                "dest must be inside the daemon's download root "
+                "(restart it with PLANULA_DOWNLOADS=<dir> to change the root)"
+            )
+        candidate.mkdir(parents=True, exist_ok=True)
+        if not fsutil.is_within(self.download_root, candidate):
+            raise DaemonError("dest resolves outside the download root")
+        return candidate
 
     def add(self, source: str, dest: str, peers: list | None = None, seed: bool = False) -> dict:
         if not isinstance(source, str) or not source:
             raise DaemonError("source required (.torrent path or magnet URI)")
         if not (source.startswith("magnet:") or Path(source).exists()):
             raise DaemonError(f"no such source: {source}")
-        save_path = Path(dest).expanduser()
-        save_path.mkdir(parents=True, exist_ok=True)
-        peer_list = [(p.split(":")[0], int(p.split(":")[1])) for p in peers or []]
+        if not isinstance(seed, bool):
+            raise DaemonError("seed must be true or false")
+        if peers is not None and not isinstance(peers, list):
+            raise DaemonError("peers must be a list of host:port strings")
+        save_path = self.confine_dest(dest)
+        # parse_peer raises DaemonError("bad peers list ...") for anything that
+        # is not host:port (including bracketed IPv6).
+        peer_list = [parse_peer(p) for p in peers or []]
         handle = engine.add_torrent(
             self.ses,
             source,
@@ -109,6 +211,7 @@ class Daemon:
         out = []
         with self.lock:
             items = list(self.torrents.items())
+        ses_status = self.ses.status()
         for tid, rec in items:
             h = rec["handle"]
             if not h.is_valid():
@@ -131,29 +234,55 @@ class Daemon:
                     "savePath": st.save_path,
                     "infoHashV1": (str(ih.v1) if (ih := h.info_hashes()).has_v1() else None),
                     "infoHashV2": (str(ih.v2) if (ih := h.info_hashes()).has_v2() else None),
+                    "error": str(st.errc.message()) if st.errc.value() else None,
                 }
             )
         return {
             "ok": True,
             "version": __version__,
             "uptime": round(time.time() - self.started, 1),
-            "dhtNodes": self.ses.status().dht_nodes
-            if hasattr(self.ses.status(), "dht_nodes")
-            else None,
+            "dhtNodes": ses_status.dht_nodes if hasattr(ses_status, "dht_nodes") else None,
             "torrents": out,
         }
 
+    def recover(self) -> int:
+        """Re-add every fastresume file so a restart (or reboot) keeps seeding.
+
+        Resume data carries the save path, so nothing else has to be remembered.
+        """
+        resumed = 0
+        for path in sorted(engine.resume_dir(self.resume_base).glob("*.fastresume")):
+            try:
+                data = lt.read_resume_data(path.read_bytes())
+                handle = self.ses.add_torrent(data)
+                ih = handle.info_hashes()
+                tid = str(ih.v1) if ih.has_v1() else str(ih.v2)
+                with self.lock:
+                    self.torrents[tid] = {"handle": handle, "settled": False}
+                resumed += 1
+            except Exception:  # noqa: BLE001 — one bad blob must not block the rest
+                continue
+        return resumed
+
     def _request_resume(self, tid: str, handle) -> None:
         """Ask for fastresume; the pump loop writes it when the alert lands."""
-        try:
-            handle.save_resume_data(lt.save_flags_t.save_info_dict)
-            self._resume_requested[tid] = handle
-        except Exception:  # noqa: BLE001 — flag enum varies by version
+        for flags in (
+            lambda: lt.save_resume_flags_t.save_info_dict,
+            lambda: lt.save_flags_t.save_info_dict,
+            lambda: None,
+        ):
             try:
-                handle.save_resume_data()
+                # Without save_info_dict the blob has no metadata and cannot be
+                # re-added after a restart; that flag is the whole point.
+                flag = flags()
+                if flag is None:
+                    handle.save_resume_data()
+                else:
+                    handle.save_resume_data(flag)
                 self._resume_requested[tid] = handle
-            except Exception:  # noqa: BLE001
-                pass
+                return
+            except Exception:  # noqa: BLE001 — enum name varies by version
+                continue
 
     def stop(self, id: str, remove: bool = False) -> dict:  # noqa: A002 (wire name)
         with self.lock:
@@ -187,8 +316,7 @@ class Daemon:
             ih = params.info_hashes
             tid = str(ih.v1) if ih.has_v1() else str(ih.v2)
             path = engine.resume_dir(self.resume_base) / f"{tid}.fastresume"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+            fsutil.atomic_write_bytes(path, data)
         except Exception:  # noqa: BLE001
             pass
 
@@ -225,8 +353,16 @@ class Daemon:
         if now - self._last_resume_save > 30:
             self._last_resume_save = now
             for tid, rec in items:
-                if rec["handle"].is_valid() and not rec["settled"]:
-                    self._request_resume(tid, rec["handle"])
+                h = rec["handle"]
+                if not h.is_valid() or rec["settled"]:
+                    continue
+                # Only re-save when progress actually moved: a full info dict
+                # per torrent every 30s is pure I/O for a stalled transfer.
+                progress = h.status().progress
+                last = rec.get("_resume_progress")
+                rec["_resume_progress"] = progress
+                if last is None or progress - last >= 0.05:
+                    self._request_resume(tid, h)
 
     def _files_present(self, handle) -> bool:
         try:
@@ -244,25 +380,68 @@ class Daemon:
         except Exception:  # noqa: BLE001
             return False
 
+    def resolve_token(self, host: str) -> str | None:
+        """Decide control-API auth; the bind address is not the question.
+
+        Off loopback the API can write files anywhere inside the download root,
+        so a token is mandatory and generated on first use. On loopback the
+        token already on disk is required *if there is one* (the CLI sends it
+        automatically), which locks out other local users — a 0600 file is not
+        readable by them. `--no-token` is the explicit, warned-about way out for
+        a loopback-only dev node, and it is refused off loopback.
+        """
+        if not netguard.is_loopback(host):
+            if self.no_token:
+                raise DaemonError(
+                    "--no-token is only allowed on loopback: an off-loopback control API "
+                    "can write files and must be authenticated"
+                )
+            self.auth_token = tokens.ensure(tokens.DAEMON_TOKEN)
+        elif self.no_token:
+            print(
+                "planula daemon: WARNING: --no-token disables control-API authentication — "
+                "use it only for loopback development",
+                file=sys.stderr,
+                flush=True,
+            )
+            self.auth_token = None
+        else:
+            self.auth_token = tokens.read(tokens.DAEMON_TOKEN)
+        return self.auth_token
+
     def run(self, host: str = "127.0.0.1", port: int = 7337) -> None:
         daemon = self
+        self.resolve_token(host)
 
-        class Handler(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
+        class Handler(netguard.GuardedHTTPRequestHandler):
             def _json(self, code: int, obj: dict) -> None:
                 body = json.dumps(obj).encode()
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                netguard.security_headers(self)
                 self.end_headers()
                 self.wfile.write(body)
 
             def _body(self) -> dict:
-                n = int(self.headers.get("Content-Length") or 0)
-                return json.loads(self.rfile.read(n) or b"{}") if n else {}
+                return netguard.read_json(self)
+
+            def _authorized(self) -> bool:
+                if not daemon.auth_token:
+                    return True
+                got = (
+                    self.headers.get("X-Planula-Token")
+                    or self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+                )
+                return bool(got) and secrets.compare_digest(got, daemon.auth_token)
 
             def do_GET(self):
+                if reject := netguard.check(self, bind_host=daemon.bind_host, require_json=False):
+                    self._json(*reject)
+                    return
+                if not self._authorized():
+                    self._json(401, {"error": "missing or invalid token"})
+                    return
                 try:
                     path = urlparse(self.path).path
                     if path == "/ping":
@@ -278,17 +457,44 @@ class Daemon:
                         self._json(200, daemon.status())
                     else:
                         self._json(404, {"error": "not found"})
+                except TimeoutError:
+                    raise  # the request deadline fired: the transport answers 408
                 except Exception as e:  # noqa: BLE001
-                    self._json(500, {"error": str(e)})
+                    self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
             def do_POST(self):
+                if reject := netguard.check(self, bind_host=daemon.bind_host):
+                    self._json(*reject)
+                    return
+                if not self._authorized():
+                    self._json(401, {"error": "missing or invalid token"})
+                    return
                 try:
                     path = urlparse(self.path).path
                     if path == "/add":
-                        self._json(200, daemon.add(**self._body()))
+                        body = self._body()
+                        self._reject_unknown(body, ADD_FIELDS)
+                        self._json(
+                            200,
+                            daemon.add(
+                                source=body.get("source"),
+                                dest=body.get("dest"),
+                                peers=body.get("peers"),
+                                seed=body.get("seed", False),
+                            ),
+                        )
                     elif path == "/stop":
-                        self._json(200, daemon.stop(**self._body()))
+                        body = self._body()
+                        self._reject_unknown(body, STOP_FIELDS)
+                        tid = body.get("id")
+                        remove = body.get("remove", False)
+                        if not isinstance(tid, str) or not tid:
+                            raise DaemonError("id required")
+                        if not isinstance(remove, bool):
+                            raise DaemonError("remove must be true or false")
+                        self._json(200, daemon.stop(tid, remove))
                     elif path == "/shutdown":
+                        self._reject_unknown(self._body(), frozenset())
                         self._json(200, daemon.request_shutdown())
                     else:
                         self._json(404, {"error": "not found"})
@@ -296,19 +502,41 @@ class Daemon:
                     self._json(400, {"error": str(e)})
                 except TypeError as e:
                     self._json(400, {"error": f"bad request: {e}"})
+                except TimeoutError:
+                    raise  # the request deadline fired: the transport answers 408
                 except Exception as e:  # noqa: BLE001
-                    self._json(500, {"error": str(e)})
+                    self._json(500, {"error": f"{type(e).__name__}: {e}"})
+
+            @staticmethod
+            def _reject_unknown(body: dict, allowed: frozenset[str]) -> None:
+                unknown = sorted(set(body) - allowed)
+                if unknown:
+                    raise DaemonError(f"unknown field(s): {', '.join(unknown)}")
 
             def log_message(self, *a):
-                pass
+                if os.environ.get("PLANULA_DEBUG"):
+                    super().log_message(*a)
 
-        server = http.server.ThreadingHTTPServer((host, port), Handler)
+        self.bind_host = host
+        server = netguard.ThreadBoundedHTTPServer((host, port), Handler)
         bound = server.server_address[1]
         self.http_port = bound
+        resumed = self.recover()
         print(
             f"planula daemon {__version__} listening on http://{host}:{bound} (ctrl-c to stop)",
             flush=True,
         )
+        if resumed:
+            print(
+                f"  resumed {resumed} torrent(s) from {engine.resume_dir(self.resume_base)}",
+                flush=True,
+            )
+        if self.auth_token:
+            print(f"  control token: {token_file()} (0600)", flush=True)
+        elif self.no_token:
+            print("  control auth: disabled (--no-token) — loopback development only", flush=True)
+        else:
+            print("  control auth: off (no token file on this loopback bind)", flush=True)
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
         try:
@@ -333,9 +561,10 @@ def _request(
 
     url = base_url.rstrip("/") + path
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(
-        url, data=data, method=method, headers={"Content-Type": "application/json"} if data else {}
-    )
+    headers = {"Content-Type": "application/json"} if data else {}
+    if tok := _read_token():
+        headers["X-Planula-Token"] = tok
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 

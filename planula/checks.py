@@ -16,7 +16,10 @@ Checks are honest about what they could not run: unavailable inputs become
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -24,6 +27,7 @@ from pathlib import Path
 
 import rfc8785
 
+from . import fsutil
 from . import manifest as mf
 
 PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
@@ -179,9 +183,21 @@ def _check_payload_paths(files: list[dict], content_dir: Path | None) -> Check:
     for f in files:
         p = f.get("path", "")
         parts = Path(p).parts
-        if p.startswith("/") or "\\" in p or ".." in parts or "\x00" in p or not p.strip():
+        if (
+            p.startswith("/")
+            or "\\" in p
+            or ".." in parts
+            or not p.strip()
+            or any(ord(ch) < 0x20 for ch in p)
+        ):
+            # Control characters matter: sums_text writes "<sha>  <path>" lines,
+            # so a newline in a path would inject an extra (unsigned) entry.
             c.status = FAIL
             c.detail = f"unsafe path in manifest: {p!r}"
+            return c
+        if Path(p).name in ("SHA256SUMS", "SHA256SUMS.txt"):
+            c.status = FAIL
+            c.detail = f"payload file collides with the signed sums file: {p!r}"
             return c
     if content_dir is not None:
         # the pack source itself must not smuggle symlinks (they'd break the
@@ -219,11 +235,34 @@ def _check_exec_risk(manifest: dict) -> Check:
 
 def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Check]:
     """Header-level format validation for every model file. Skipped (not
-    silently passed) when the content isn't on disk here."""
+    silently passed) when the content isn't on disk here.
+
+    The group a file is checked by comes from its *extension*
+    (``classify_file``), never from the manifest's own ``format`` label: a
+    publisher labelling ``w.gguf`` as ``"text"`` would otherwise pick which
+    checks run. A label that disagrees with the extension is its own FAIL.
+    """
     checks = []
+    label = Check("format-labels", "Manifest format labels match file extensions")
     by_fmt: dict[str, list[dict]] = {}
+    bad_labels = []
     for f in files:
-        by_fmt.setdefault(f.get("format", ""), []).append(f)
+        # Classify by the file's basename, exactly as `build_file_entries` did
+        # when it wrote the label (a root LICENSE/NOTICE/README is "text" by
+        # name, not by extension). The extension still decides the group, so a
+        # `w.gguf` labelled "text" lands in the GGUF check regardless.
+        derived, _risk = mf.classify_file(Path(f.get("path", "")).name)
+        declared = f.get("format")
+        if declared != derived:
+            bad_labels.append(f"{f.get('path', '?')}: says {declared!r}, extension is {derived!r}")
+        by_fmt.setdefault(derived, []).append(f)
+    if bad_labels:
+        label.status = FAIL
+        label.detail = "format label does not match extension: " + "; ".join(bad_labels[:3])
+    else:
+        label.status, label.detail = PASS, f"{len(files)} label(s) match extensions"
+    checks.append(label)
+
     ggufs = by_fmt.get("gguf", [])
     sts = by_fmt.get("safetensors", [])
     jsons = by_fmt.get("json", [])
@@ -237,7 +276,13 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
         notes = []
         status = PASS
         for f in ggufs:
-            s, d = check_gguf_file(Path(content_dir) / f["path"])
+            try:
+                target = fsutil.safe_join(content_dir, f["path"])
+            except fsutil.PathEscapeError as e:
+                notes.append(f"{f['path']}: unsafe path ({e})")
+                status = FAIL
+                continue
+            s, d = check_gguf_file(target)
             notes.append(f"{f['path']}: {d}")
             if s == FAIL:
                 status = FAIL
@@ -253,7 +298,13 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
         notes = []
         status = PASS
         for f in sts:
-            s, d = check_safetensors_file(Path(content_dir) / f["path"])
+            try:
+                target = fsutil.safe_join(content_dir, f["path"])
+            except fsutil.PathEscapeError as e:
+                notes.append(f"{f['path']}: unsafe path ({e})")
+                status = FAIL
+                continue
+            s, d = check_safetensors_file(target)
             notes.append(f"{f['path']}: {d}")
             if s == FAIL:
                 status = FAIL
@@ -268,7 +319,13 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
     else:
         notes, status = [], PASS
         for f in jsons:
-            s, d = check_json_file(Path(content_dir) / f["path"])
+            try:
+                target = fsutil.safe_join(content_dir, f["path"])
+            except fsutil.PathEscapeError as e:
+                notes.append(f"{f['path']}: unsafe path ({e})")
+                status = FAIL
+                continue
+            s, d = check_json_file(target)
             notes.append(f"{f['path']}: {d}")
             if s == FAIL:
                 status = FAIL
@@ -284,7 +341,11 @@ def _check_sizes(files: list[dict], content_dir: Path | None) -> Check:
         return c
     bad = []
     for f in files:
-        p = Path(content_dir) / f["path"]
+        try:
+            p = fsutil.safe_join(content_dir, f["path"])
+        except fsutil.PathEscapeError:
+            bad.append(f"{f['path']} (unsafe path)")
+            continue
         try:
             if p.stat().st_size != f["size"]:
                 bad.append(f["path"])
@@ -304,10 +365,13 @@ def _check_chat_template(files: list[dict], content_dir: Path | None) -> Check:
     if content_dir is None:
         c.status, c.detail = SKIP, "content not on disk"
         return c
-    tok_cfg = Path(content_dir) / next(
-        (f["path"] for f in files if Path(f["path"]).name == "tokenizer_config.json"), ""
-    )
-    if tok_cfg and str(tok_cfg) != str(content_dir):
+    rel = next((f["path"] for f in files if Path(f["path"]).name == "tokenizer_config.json"), None)
+    if rel is not None:
+        try:
+            tok_cfg = fsutil.safe_join(content_dir, rel)
+        except fsutil.PathEscapeError as e:
+            c.status, c.detail = FAIL, f"unsafe tokenizer_config.json path ({e})"
+            return c
         try:
             cfg = json.loads(tok_cfg.read_text())
             if "chat_template" in cfg:
@@ -329,22 +393,40 @@ def _check_chat_template(files: list[dict], content_dir: Path | None) -> Check:
 # --- webseed probing -----------------------------------------------------------
 
 
-def probe_webseed(root: str, file_path: str, expected_size: int | None = None) -> tuple[str, str]:
+def probe_webseed(
+    root: str,
+    file_path: str,
+    expected_size: int | None = None,
+    *,
+    allow_private: bool = False,
+    timeout: float = 15.0,
+) -> tuple[str, str]:
     """A webseed is trustworthy-as-floor iff it serves torrent-relative paths
     with Range support (206) — and if expected_size is given, the total size
-    it reports must match the manifest (catches wrong-root / stale mirrors)."""
-    import re
-    import urllib.request
+    it reports must match the manifest (catches wrong-root / stale mirrors).
 
-    url = root.rstrip("/") + "/" + file_path.lstrip("/")
-    req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
+    The probe is an outbound request to a URL that came from a manifest, so it
+    goes through the SSRF policy: private/loopback targets are refused unless
+    the caller opted in (``--allow-private-webseeds``, local testing only).
+    """
+    import re
+    from urllib.parse import quote
+
+    from . import netguard
+
+    url = root.rstrip("/") + "/" + quote(file_path.lstrip("/"))
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            code = resp.getcode()
-            cr = resp.headers.get("Content-Range") or ""
-            resp.read(1)
+        resp = netguard.fetch(
+            url,
+            timeout=timeout,
+            max_bytes=64,
+            headers={"Range": "bytes=0-0"},
+            allow_private=allow_private,
+        )
     except Exception as e:  # noqa: BLE001
         return FAIL, str(e)
+    code = resp.status
+    cr = resp.headers.get("content-range") or ""
     if code == 206:
         mo = re.match(r"bytes 0-0/(\d+)$", cr.strip())
         if mo and expected_size is not None and int(mo.group(1)) != expected_size:
@@ -361,6 +443,147 @@ def probe_webseed(root: str, file_path: str, expected_size: int | None = None) -
     return FAIL, f"HTTP {code}"
 
 
+# --- torrent ⇄ manifest binding --------------------------------------------------
+
+# magnet xt=urn:btih:<40 hex> or the 32-char base32 form of the same 20 bytes
+_BTIH_RE = re.compile(r"btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})")
+# v2 multihash: 0x12 (sha2-256) + 0x20 (32 bytes) + the digest in hex
+_BTMH_RE = re.compile(r"btmh:1220([0-9a-fA-F]{64})")
+
+
+def _magnet_hashes(magnet: str) -> tuple[str | None, str | None]:
+    """(v1 btih as hex, v2 btmh digest) from a magnet URI, either may be None."""
+    v1 = None
+    mo = _BTIH_RE.search(magnet or "")
+    if mo:
+        raw = mo.group(1)
+        if len(raw) == 40:
+            v1 = raw.lower()
+        else:
+            try:
+                v1 = base64.b32decode(raw.upper()).hex()
+            except (binascii.Error, ValueError):
+                v1 = None
+    v2 = None
+    mo = _BTMH_RE.search(magnet or "")
+    if mo:
+        v2 = mo.group(1).lower()
+    return v1, v2
+
+
+def _torrent_files(ti) -> dict[str, int]:
+    """{torrent-relative path: size} exactly as the manifest should spell it.
+
+    Manifest paths are torrent-relative: `<torrent name>/<file>` for directory
+    packs, the bare name for single-file torrents. libtorrent's ``file_path``
+    normally already includes the name directory; the prefix is added only if
+    a torrent was built with paths relative to the torrent root instead.
+    Padding files exist only in the transport layout (v2 alignments) and are
+    not payload.
+    """
+    import libtorrent as lt
+
+    st = ti.files()
+    name = ti.name()
+    out: dict[str, int] = {}
+    for i in range(ti.num_files()):
+        if st.file_flags(i) & lt.file_flags_t.flag_pad_file:
+            continue
+        rel = st.file_path(i)
+        if rel != name and not rel.startswith(f"{name}/"):
+            rel = f"{name}/{rel}"
+        out[rel] = st.file_size(i)
+    return out
+
+
+def _diff_file_lists(ti, manifest: dict) -> str:
+    want = {f["path"]: f["size"] for f in manifest.get("files") or []}
+    got = _torrent_files(ti)
+    if got == want:
+        return ""
+    missing = sorted(set(want) - set(got))
+    extra = sorted(set(got) - set(want))
+    resized = sorted(p for p in set(want) & set(got) if want[p] != got[p])
+    parts = []
+    if missing:
+        parts.append(f"missing from torrent: {', '.join(missing[:3])}")
+    if extra:
+        parts.append(f"not in manifest: {', '.join(extra[:3])}")
+    if resized:
+        parts.append(f"size differs: {', '.join(resized[:3])}")
+    return "torrent file list does not match the manifest — " + "; ".join(parts)
+
+
+def check_torrent_matches(torrent_file: str | Path, manifest: dict) -> tuple[str, str]:
+    """Bind a .torrent to the *signed* magnet: v1 btih, v2 btmh, file list.
+
+    Returns (PASS|FAIL|SKIP, detail) — a mismatch is FAIL, never an exception,
+    so the value can be recorded verbatim in a report. SKIP is reserved for
+    the one case that cannot be compared: a v2-only magnet (no btih) against a
+    torrent that *does* carry a v1 infohash, i.e. nothing pinned v1. A magnet
+    with neither hash is FAIL: there is nothing to check the torrent against.
+    """
+    magnet = manifest.get("magnet") or ""
+    want_v1, want_v2 = _magnet_hashes(magnet)
+    if not want_v1 and not want_v2:
+        return FAIL, (
+            "manifest magnet carries neither btih nor btmh — the torrent cannot be "
+            "bound to the signed release; re-pack with a magnet, or drop --v2-only "
+            "from an older pack"
+        )
+    try:
+        import libtorrent as lt
+
+        ti = lt.torrent_info(str(torrent_file))
+        ih = ti.info_hashes()
+        got_v1 = str(ih.v1) if ih.has_v1() else None
+        got_v2 = str(ih.v2) if ih.has_v2() else None
+        file_problem = _diff_file_lists(ti, manifest)
+    except Exception as e:  # noqa: BLE001 — unreadable/hostile torrent is a verdict
+        return FAIL, f"cannot read torrent {torrent_file}: {e}"
+
+    notes = []
+    v1_pinned = False
+    if want_v1:
+        if got_v1 is None:
+            return FAIL, (
+                f"manifest magnet pins btih {want_v1} but the torrent carries no v1 "
+                "infohash — different swarm"
+            )
+        if got_v1.lower() != want_v1:
+            return FAIL, (
+                "catalog torrent does not match the signed manifest "
+                f"(torrent v1 {got_v1}, manifest btih {want_v1})"
+            )
+        v1_pinned = True
+        notes.append(f"v1 {want_v1}")
+    else:
+        notes.append("manifest magnet has no v1 btih")
+
+    if want_v2:
+        if got_v2 is None:
+            return FAIL, (
+                f"manifest magnet pins btmh {want_v2} but the torrent carries no v2 "
+                "infohash — different swarm"
+            )
+        if got_v2.lower() != want_v2:
+            return FAIL, (
+                "catalog torrent does not match the signed manifest "
+                f"(torrent v2 {got_v2}, manifest btmh {want_v2})"
+            )
+        notes.append(f"v2 {want_v2[:16]}…")
+    elif got_v2 is not None:
+        notes.append("torrent also carries an unpinned v2 hash")
+
+    if file_problem:
+        return FAIL, file_problem
+    notes.append(f"{len(manifest.get('files') or [])} file(s) match")
+
+    if not v1_pinned and got_v1 is not None:
+        return SKIP, "; ".join(notes) + " — v1 infohash not pinned by the magnet"
+    return PASS, "; ".join(notes)
+
+
 # --- the suite ------------------------------------------------------------------
 
 
@@ -371,12 +594,22 @@ def run_checks(
     torrent_file: str | Path | None = None,
     check_webseeds: bool = True,
     tofu: bool = False,
+    accept_new_key: bool = False,
+    allow_private_webseeds: bool = False,
 ) -> Report:
     """Run the full check suite. Available inputs decide depth:
 
     content_dir   deep per-file checks (formats, sizes, symlinks)
-    torrent_file  btih cross-check against the signed manifest
+    torrent_file  btih/btmh + file-list cross-check against the signed manifest
     check_webseeds live range/size probes of the availability floor
+
+    ``tofu`` runs the pin check on the publisher key, so a substituted key is a
+    FAIL and not just a valid signature by somebody else. Callers that are only
+    inspecting a local catalog pass ``tofu=False`` deliberately (pinning on a
+    CI box would make its pin store the trust root); anything that verifies
+    downloaded content should pass ``tofu=True``. ``accept_new_key`` is the
+    user's explicit "yes, that rotation is genuine" and is meaningless without
+    ``tofu``.
     """
     files = manifest.get("files", [])
     report = Report(
@@ -388,7 +621,7 @@ def run_checks(
     # 1. signature — the trust root
     c = report.add(Check("signature", "Manifest signature is valid"))
     try:
-        res = mf.verify_manifest(manifest, tofu=tofu)
+        res = mf.verify_manifest(manifest, tofu=tofu, accept_new_key=accept_new_key)
         c.status = PASS
         c.detail = f"signed by {res['publisher']} ({res['keyId']})"
     except Exception as e:  # noqa: BLE001
@@ -417,11 +650,8 @@ def run_checks(
         c.status, c.detail = SKIP, "no torrent file provided"
     else:
         try:
-            from .catalog import verify_torrent_matches
-
-            verify_torrent_matches(str(torrent_file), manifest)
-            c.status, c.detail = PASS, "btih matches signed magnet"
-        except Exception as e:  # noqa: BLE001
+            c.status, c.detail = check_torrent_matches(torrent_file, manifest)
+        except Exception as e:  # noqa: BLE001 — a mismatch or a bad file, never a crash
             c.status, c.detail = FAIL, str(e)
 
     # 8. webseed floor
@@ -435,7 +665,12 @@ def run_checks(
         first = sorted(files, key=lambda f: f["path"])[0]
         notes, status = [], PASS
         for root in ws:
-            s, d = probe_webseed(root, first["path"], first["size"])
+            s, d = probe_webseed(
+                root,
+                first["path"],
+                first["size"],
+                allow_private=allow_private_webseeds,
+            )
             notes.append(f"{root}: {d}")
             if s == FAIL:
                 status = FAIL
@@ -456,13 +691,50 @@ def checks_digest(report: Report | dict) -> str:
     ]
 
 
-def report_from_dict(d: dict) -> Report:
+def _no_dup_keys(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ChecksError(f"duplicate JSON key {key!r} in verification report")
+        out[key] = value
+    return out
+
+
+def load_report_dict(text: str) -> dict:
+    """Parse a verification report's JSON, rejecting duplicate keys.
+
+    Verification reports arrive with a pack, so the text is untrusted:
+    ``{"fail": 0, "fail": 3}`` would otherwise let whichever key comes last
+    rewrite the summary. Callers that only *display* a report use this too, so
+    the UI and the gate read the same bytes the same way.
+    """
+    try:
+        d = json.loads(text, object_pairs_hook=_no_dup_keys)
+    except ValueError as e:
+        raise ChecksError(f"verification report is not valid JSON: {e}") from e
+    if not isinstance(d, dict):
+        raise ChecksError("verification report is not a JSON object")
+    return d
+
+
+def report_from_dict(d: dict | str) -> Report:
+    """Build a Report from its dict — or from the JSON text of one.
+
+    Files written before duplicate-key rejection existed are unaffected: they
+    were canonical JSON.
+    """
+    if isinstance(d, str):
+        d = load_report_dict(d)
+    if not isinstance(d, dict):
+        raise ChecksError("verification report is not a JSON object")
     r = Report(
         model_id=d.get("modelId", "?"),
         revision=d.get("revision", "?"),
         generated_at=d.get("generatedAt", ""),
     )
     for c in d.get("checks", []):
+        if not isinstance(c, dict):
+            raise ChecksError("verification report check entry is not an object")
         r.checks.append(Check(**c))
     return r
 

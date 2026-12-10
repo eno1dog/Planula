@@ -63,17 +63,23 @@ def gguf_files(manifest: dict) -> list[dict]:
     return [f for f in manifest["files"] if f.get("format") == "gguf"]
 
 
-def prelink_blob(src: Path, sha256_hex: str, base_dir: Path | None = None) -> Path:
-    """Place (hardlink, copy fallback) the file as an Ollama blob. If Ollama
-    already has this digest, its blob is left untouched."""
-    blob = (base_dir or ollama_dir()) / "blobs" / f"sha256-{sha256_hex}"
-    if blob.exists():
-        return blob
-    blob.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(src, blob)
-    except OSError:  # cross-device / unsupported → copy
-        shutil.copy2(src, blob)
+def prelink_blob(
+    src: Path, sha256_hex: str, base_dir: Path | None = None, *, size: int | None = None
+) -> Path:
+    """Place (hardlink, copy fallback) the file as an Ollama blob.
+
+    Ollama loads whatever sits at ``blobs/sha256-<digest>``, so an existing
+    blob is verified — regular file, expected size, matching digest — instead
+    of trusted, and staging never follows a planted symlink or a predictable
+    ``.<name>.<pid>.part`` path (see :func:`planula.hf_cache.install_blob`).
+    """
+    from .hf_cache import install_blob
+
+    digest = str(sha256_hex or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise OllamaError(f"refusing unsafe blob name: {sha256_hex!r}")
+    blob = (base_dir or ollama_dir()) / "blobs" / f"sha256-{digest}"
+    install_blob(src, blob, sha256=digest, size=size)
     return blob
 
 
@@ -144,7 +150,7 @@ def install_to_ollama(
         src = Path(content_dir) / f["path"]
         if not src.is_file():
             raise OllamaError(f"expected file missing: {src}")
-        blob = prelink_blob(src, f["sha256"], base_dir)
+        blob = prelink_blob(src, f["sha256"], base_dir, size=f.get("size"))
         create_model(src, name)
         created.append({"name": name, "blob": str(blob), "path": str(src)})
     return created

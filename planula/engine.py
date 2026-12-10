@@ -14,7 +14,7 @@ from pathlib import Path
 
 import libtorrent as lt
 
-from . import __version__
+from . import __version__, fsutil
 
 DHT_BOOTSTRAP_NODES = [
     ("router.bittorrent.com", 6881),
@@ -71,12 +71,17 @@ def save_resume(
     includes the info dict (self-contained: no .torrent file needed to re-add).
     """
     try:
-        handle.save_resume_data(lt.save_flags_t.save_info_dict)
-    except Exception:  # noqa: BLE001 — flags enum name varies by version
+        # save_info_dict makes the blob self-contained: without it there is no
+        # metadata to re-add on restart, which silently breaks resume.
+        handle.save_resume_data(lt.save_resume_flags_t.save_info_dict)
+    except Exception:  # noqa: BLE001 — enum moved between 2.0 and 2.1
         try:
-            handle.save_resume_data()
+            handle.save_resume_data(lt.save_flags_t.save_info_dict)
         except Exception:  # noqa: BLE001
-            return None
+            try:
+                handle.save_resume_data()
+            except Exception:  # noqa: BLE001
+                return None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         ses.wait_for_alert(500)
@@ -84,8 +89,7 @@ def save_resume(
             if isinstance(a, lt.save_resume_data_alert):
                 data = lt.bencode(lt.write_resume_data(a.params))
                 path = resume_dir(base) / f"{_source_infohash_from_params(a.params)}.fastresume"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
+                fsutil.atomic_write_bytes(path, data)
                 return path
             if isinstance(a, lt.save_resume_data_failed_alert):
                 return None

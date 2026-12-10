@@ -6,12 +6,11 @@ in an output dir, ready for `catalog add` or direct sharing.
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import keys
+from . import fsutil, keys
 from . import manifest as mf
 from . import torrent as tr
 
@@ -70,6 +69,28 @@ def pack_model(
     if not content.exists():
         raise PublishError(f"content path does not exist: {content}")
 
+    # A symlink hashes as its target but ships as itself: the signature would
+    # vouch for bytes the downloader never receives. Refuse before hashing.
+    if content.is_symlink():
+        raise PublishError(f"content path is a symlink: {content}")
+    if content.is_dir():
+        links = [p for p in content.rglob("*") if p.is_symlink()]
+        if links:
+            shown = ", ".join(str(p.relative_to(content)) for p in links[:3])
+            raise PublishError(
+                f"payload contains {len(links)} symlink(s) ({shown}) — replace them "
+                "with real files; a link would be signed but not shipped"
+            )
+
+    if license_spdx in mf.RESTRICTED_LICENSES:
+        names = {p.name.upper() for p in mf.scan_files(content)}
+        missing = {"LICENSE", "NOTICE"} - names
+        if missing:
+            raise PublishError(
+                f"{license_spdx} requires {' and '.join(sorted(missing))} in the payload "
+                "(redistribution conditions are mechanical, not aspirational)"
+            )
+
     if signing_key is None or publisher is None:
         try:
             publisher = publisher or keys.load_publisher()
@@ -94,7 +115,7 @@ def pack_model(
         progress=progress,
     )
     torrent_path = out / f"{creation.name}.torrent"
-    torrent_path.write_bytes(creation.torrent_bytes)
+    fsutil.atomic_write_bytes(torrent_path, creation.torrent_bytes)
 
     files = mf.build_file_entries(content, torrent_name=creation.name)
     m = mf.build_manifest(
@@ -107,10 +128,11 @@ def pack_model(
         base_model=base_model,
         org=org,
         publisher_pubkey_b64=publisher["public"],
+        allow_restricted=allow_restricted,
     )
     mf.sign_manifest(m, signing_key)
     manifest_path = mf.save_manifest(m, out / "manifest.json")
-    (out / "SHA256SUMS").write_text(mf.sums_text(files))
+    fsutil.atomic_write_text(out / "SHA256SUMS", mf.sums_text(files))
 
     # verification report ships with the pack: deep checks ran on the real
     # bytes at pack time (webseeds aren't probed here — they may not be
@@ -126,7 +148,7 @@ def pack_model(
         check_webseeds=False,
         tofu=False,
     )
-    (out / "verification.json").write_text(json.dumps(report.as_dict(), indent=2) + "\n")
+    fsutil.atomic_write_json(out / "verification.json", report.as_dict())
 
     return PackResult(
         out_dir=out,

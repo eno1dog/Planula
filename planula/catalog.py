@@ -15,17 +15,21 @@ Revocation is checked at get/verify time against the catalog's revoked.json.
 from __future__ import annotations
 
 import json
-import shutil
-import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
+from . import fsutil, netguard
 from . import manifest as mf
-from .keys import key_id  # noqa: F401 (re-export convenience)
+from .keys import (
+    key_id,  # noqa: F401 (re-export convenience)
+    key_id_of,
+)
 
 INDEX_NAME = "index.json"
 REVOKED_NAME = "revoked.json"
+MAX_INDEX_BYTES = netguard.MAX_INDEX_BYTES
+MAX_MANIFEST_BYTES = netguard.MAX_MANIFEST_BYTES
 
 
 class CatalogError(Exception):
@@ -43,24 +47,45 @@ def _is_url(source: str) -> bool:
     return source.startswith(("http://", "https://"))
 
 
-def _read(source: str) -> str:
+def _read(source: str, *, max_bytes: int = MAX_MANIFEST_BYTES) -> str:
     if _is_url(source):
-        with urllib.request.urlopen(source, timeout=15) as resp:
-            return resp.read().decode()
+        body = netguard.fetch(source, timeout=15, max_bytes=max_bytes).body
+        return body.decode("utf-8")
     p = Path(source).expanduser()
     if not p.is_file():
         raise CatalogError(f"no such file: {p}")
+    if p.stat().st_size > max_bytes:
+        raise CatalogError(f"refusing to read {p}: larger than {max_bytes} bytes")
     return p.read_text()
 
 
 def _resolve_path(catalog_source: str, rel: str) -> str:
-    """Resolve a catalog-relative manifest path against a dir or a URL root."""
+    """Resolve a catalog-relative manifest path against a dir or a URL root.
+
+    Catalog entries are untrusted input. For a local catalog the result must
+    stay inside the catalog directory (no absolute paths, no ``..``, no NUL);
+    for a remote catalog the result must stay inside the catalog URL.
+    """
     if _is_url(catalog_source):
-        root = catalog_source if catalog_source.endswith("/") else catalog_source + "/"
-        return urljoin(root, rel)
+        root = catalog_source
+        if root.endswith(INDEX_NAME):
+            root = root[: -len(INDEX_NAME)]
+        if not root.endswith("/"):
+            root += "/"
+        target = urljoin(root, rel)
+        base = urlsplit(root)
+        got = urlsplit(target)
+        if got.scheme not in ("http", "https") or got.netloc != base.netloc:
+            raise CatalogError(f"catalog path escapes its origin: {rel!r}")
+        if not got.path.startswith(base.path):
+            raise CatalogError(f"catalog path escapes its root: {rel!r}")
+        return target
     if _is_url(rel):
-        return rel
-    return str(Path(catalog_source).expanduser() / rel)
+        raise CatalogError(f"local catalog entry points at a URL: {rel!r}")
+    try:
+        return str(fsutil.safe_join(Path(catalog_source).expanduser(), rel))
+    except ValueError as e:
+        raise CatalogError(f"unsafe catalog path {rel!r}: {e}") from e
 
 
 def load_index(catalog_source: str) -> dict:
@@ -74,33 +99,105 @@ def load_index(catalog_source: str) -> dict:
         p = Path(catalog_source).expanduser()
         path = p if p.name == INDEX_NAME else p / INDEX_NAME
         text = _read(str(path))
-    index = json.loads(text)
+    try:
+        index = json.loads(text)
+    except ValueError as e:
+        raise CatalogError(f"catalog index is not valid JSON: {e}") from e
+    if not isinstance(index, dict):
+        raise CatalogError("catalog index is not a JSON object")
     if index.get("schemaVersion") != 1:
         raise CatalogError(f"unsupported catalog schemaVersion: {index.get('schemaVersion')!r}")
+    models = index.get("models", [])
+    if not isinstance(models, list) or any(not isinstance(e, dict) for e in models):
+        raise CatalogError("catalog index 'models' is not a list of entries")
     return index
 
 
-def load_revoked(catalog_source: str) -> list[dict]:
+def _parse_revoked(text: str, *, source: str) -> list[dict]:
+    """-> revocation entries, each an object with a string ``keyId``.
+
+    Both published shapes are accepted: ``{"schemaVersion": 1, "revoked": [...]}``
+    and a bare list. Entries may be key-id strings or objects. Anything else is
+    a refusal — a half-understood revocation list is not a safe input.
+    """
     try:
-        if _is_url(catalog_source):
-            base = (
-                catalog_source
-                if catalog_source.endswith(INDEX_NAME)
-                else catalog_source.rstrip("/") + "/"
-            )
-            text = _read(urljoin(base, REVOKED_NAME))
+        data = json.loads(text)
+    except ValueError as e:
+        raise CatalogError(
+            f"revocation list {source} is not valid JSON ({e}) — refusing to continue "
+            "without a revocation list"
+        ) from e
+    if isinstance(data, dict):
+        revoked = data.get("revoked", [])
+    elif isinstance(data, list):
+        revoked = data
+    else:
+        raise CatalogError(
+            f"revocation list {source} is neither an object nor a list — refusing to "
+            "continue without a revocation list"
+        )
+    if not isinstance(revoked, list):
+        raise CatalogError(f"revocation list {source} has a non-list 'revoked' field")
+    entries: list[dict] = []
+    for r in revoked:
+        if isinstance(r, str):
+            entries.append({"keyId": r})
+        elif isinstance(r, dict) and isinstance(r.get("keyId"), str):
+            entries.append(r)
         else:
-            p = Path(catalog_source).expanduser()
-            path = p if p.name == REVOKED_NAME else p / REVOKED_NAME
-            text = _read(str(path))
-        return json.loads(text).get("revoked", [])
-    except (CatalogError, OSError, urllib.error.URLError):
-        return []  # no revocation list = nothing revoked
+            raise CatalogError(
+                f"revocation list {source} has an entry that is neither a key id nor an "
+                "object with a string keyId"
+            )
+    return entries
+
+
+def load_revoked(catalog_source: str) -> list[dict]:
+    """The catalog's revocation list.
+
+    Absence means "nothing revoked" *only* when a local catalog has no
+    revoked.json at all. A remote catalog that errors, or any catalog whose
+    list cannot be read or parsed, is a refusal: returning ``[]`` there would
+    let the very host revocation defends against switch revocation off.
+    """
+    if _is_url(catalog_source):
+        base = (
+            catalog_source
+            if catalog_source.endswith(INDEX_NAME)
+            else catalog_source.rstrip("/") + "/"
+        )
+        url = urljoin(base, REVOKED_NAME)
+        try:
+            text = _read(url)
+        except (CatalogError, OSError, ValueError) as e:
+            raise CatalogError(
+                f"cannot read the catalog's revocation list at {url}: {e} — refusing to "
+                "continue without it"
+            ) from e
+        return _parse_revoked(text, source=url)
+    p = Path(catalog_source).expanduser()
+    if p.name == INDEX_NAME:
+        path = p.parent / REVOKED_NAME  # local source named the index file
+    elif p.name == REVOKED_NAME:
+        path = p
+    else:
+        path = p / REVOKED_NAME
+    if not path.exists():
+        return []  # this local catalog publishes no revocation list
+    try:
+        text = _read(str(path))
+    except (CatalogError, OSError, ValueError) as e:
+        raise CatalogError(f"cannot read the revocation list {path}: {e}") from e
+    return _parse_revoked(text, source=str(path))
 
 
 def is_revoked(key_id_value: str, revoked: list[dict]) -> dict | None:
     for r in revoked:
-        if r.get("keyId") == key_id_value:
+        if isinstance(r, str):
+            if r == key_id_value:
+                return {"keyId": r}
+            continue
+        if isinstance(r, dict) and r.get("keyId") == key_id_value:
             return r
     return None
 
@@ -116,6 +213,8 @@ def resolve_torrent_file(
     rel = entry.get("torrentPath")
     if not rel:
         return None
+    if not isinstance(rel, str):
+        raise CatalogError("catalog entry has a non-string torrentPath")
     resolved = _resolve_path(catalog_source, rel)
     if not _is_url(resolved):
         return resolved if Path(resolved).is_file() else None
@@ -124,34 +223,33 @@ def resolve_torrent_file(
     cache = Path(cache_dir) if cache_dir else DEFAULT_DIR / "torrents"
     cache.mkdir(parents=True, exist_ok=True)
     name = rel.rsplit("/", 1)[-1]
-    dest = cache / name
+    if not name or name in (".", ".."):
+        raise CatalogError(f"catalog torrentPath has no usable filename: {rel!r}")
+    try:
+        dest = fsutil.safe_join(cache, name)
+    except ValueError as e:
+        raise CatalogError(f"unsafe torrent filename {name!r}: {e}") from e
     if not dest.is_file():
-        with urllib.request.urlopen(resolved, timeout=30) as resp:
-            dest.write_bytes(resp.read())
+        body = netguard.fetch(resolved, timeout=30, max_bytes=32 << 20).body
+        fsutil.atomic_write_bytes(dest, body)
     return str(dest)
 
 
 def verify_torrent_matches(torrent_file: str, manifest: dict) -> None:
-    """Cross-check the catalog's .torrent against the signed manifest's
-    magnet (btih). A tampered catalog could swap the torrent file; this fails
-    fast instead of after a full download."""
-    import re
+    """Cross-check a `.torrent` against the signed magnet (v1 btih, v2 btmh,
+    and the file list). A tampered catalog could swap the torrent file; this
+    fails fast instead of after a full download.
 
-    magnet = manifest.get("magnet") or ""
-    mo = re.search(r"btih:([0-9a-f]{40})", magnet)
-    if not mo:
-        return  # v2-only magnet: file hashes still verify post-download
-    btih = mo.group(1)
-    import libtorrent as lt
+    Deliberately the *same* comparison `planula get` and `planula verify` use,
+    so there is one definition of "this torrent is the signed one". A magnet
+    with no recognisable hash is a failure here, not a pass: the point of the
+    check is the manifest binding, and "nothing to compare" is not a match.
+    """
+    from . import checks as ck
 
-    ti = lt.torrent_info(str(torrent_file))
-    ih = ti.info_hashes()
-    v1 = str(ih.v1) if ih.has_v1() else None
-    if v1 and v1 != btih:
-        raise CatalogError(
-            f"catalog torrent does not match the signed manifest "
-            f"(torrent v1 {v1}, manifest btih {btih})"
-        )
+    status, detail = ck.check_torrent_matches(torrent_file, manifest)
+    if status == ck.FAIL:
+        raise CatalogError(detail)
 
 
 def find_entry(index: dict, model_id: str) -> dict:
@@ -171,20 +269,47 @@ def resolve_manifest(catalog_source: str, model_id: str) -> tuple[dict, dict, li
     manifest_path = entry.get("manifestPath") or entry.get("manifestUrl")
     if not manifest_path:
         raise CatalogError(f"catalog entry for {model_id} has no manifestPath")
-    manifest = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
+    if not isinstance(manifest_path, str):
+        raise CatalogError(f"catalog entry for {model_id} has a non-string manifestPath")
+    try:
+        manifest = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
+    except ValueError as e:
+        raise CatalogError(
+            f"catalog manifest {manifest_path!r} for {model_id} is not valid JSON: {e}"
+        ) from e
+    try:
+        mf.check_shape(manifest)
+    except mf.ManifestError as e:
+        raise CatalogError(f"catalog manifest {manifest_path!r} is malformed: {e}") from e
     return manifest, entry, revoked
 
 
-def check_not_revoked(manifest: dict, revoked: list[dict]) -> None:
-    publisher = manifest.get("publisher") or {}
-    kid = publisher.get("keyId")
-    if kid:
-        hit = is_revoked(kid, revoked)
-        if hit:
-            raise RevokedKeyError(
-                f"publisher key {kid} is REVOKED ({hit.get('reason', 'no reason given')}) — "
-                "refusing to use this manifest"
-            )
+# A revoked key is revoked; a replacement key is not a fix. Say so wherever a
+# publisher (or a publisher-facing command) is about to be refused.
+ROTATION_NOTE = (
+    "note: a new key from the same org is a rotation, not a remediation — "
+    "revocation follows the key, so the replacement needs a fresh endorsement "
+    "round from the community"
+)
+
+
+def check_not_revoked(manifest: dict, revoked: list[dict], *, hint: str | None = None) -> None:
+    """Refuse a manifest whose *actual* pubkey is revoked.
+
+    The key id is recomputed from the signed pubkey rather than read from
+    ``publisher.keyId``: that field is optional, so a revoked publisher could
+    otherwise re-sign with it omitted and sail through every check.
+    """
+    kid = key_id_of(manifest)
+    if not kid:
+        return
+    hit = is_revoked(kid, revoked)
+    if hit:
+        message = (
+            f"publisher key {kid} is REVOKED ({hit.get('reason', 'no reason given')}) — "
+            "refusing to use this manifest"
+        )
+        raise RevokedKeyError(f"{message}. {hint}" if hint else message)
 
 
 # --- building a catalog ----------------------------------------------------------
@@ -192,21 +317,44 @@ def check_not_revoked(manifest: dict, revoked: list[dict]) -> None:
 
 def init(catalog_dir: Path) -> Path:
     catalog_dir = Path(catalog_dir).expanduser()
+    if catalog_dir.exists() and not catalog_dir.is_dir():
+        raise CatalogError(f"catalog path is not a directory: {catalog_dir}")
     (catalog_dir / "manifests").mkdir(parents=True, exist_ok=True)
     index_path = catalog_dir / INDEX_NAME
     if not index_path.exists():
-        index_path.write_text(json.dumps({"schemaVersion": 1, "models": []}, indent=2) + "\n")
+        fsutil.atomic_write_json(index_path, {"schemaVersion": 1, "models": []})
     revoked_path = catalog_dir / REVOKED_NAME
     if not revoked_path.exists():
-        revoked_path.write_text(json.dumps({"schemaVersion": 1, "revoked": []}, indent=2) + "\n")
+        fsutil.atomic_write_json(revoked_path, {"schemaVersion": 1, "revoked": []})
     return catalog_dir
 
 
-def add(catalog_dir: Path, packed_dir: Path) -> dict:
-    """Add a `planula pack` output dir to a local catalog. Returns the entry."""
+def add(catalog_dir: Path, packed_dir: Path, *, replace: bool = False) -> dict:
+    """Add a `planula pack` output dir to a local catalog. Returns the entry.
+
+    The manifest must actually verify (signed, internally consistent) — an
+    index of unverifiable entries is worse than no index, because clients
+    discover it before they discover the problem.
+    """
     catalog_dir = init(Path(catalog_dir).expanduser())
     packed_dir = Path(packed_dir).expanduser()
-    m = mf.load_manifest(packed_dir / "manifest.json")
+    manifest_file = packed_dir / "manifest.json"
+    if not manifest_file.is_file():
+        raise CatalogError(
+            f"{manifest_file} not found — pass the .planula directory `planula pack` wrote"
+        )
+    m = mf.load_manifest(manifest_file)
+    try:
+        mf.verify_manifest(m, tofu=False)
+    except Exception as e:  # noqa: BLE001
+        raise CatalogError(f"refusing to index an unverifiable manifest: {e}") from e
+    # A revoked publisher must not be re-indexed. Re-indexing a fresh key from
+    # the same org would launder the revocation, so the message says why that
+    # is not a fix.
+    try:
+        check_not_revoked(m, load_revoked(str(catalog_dir)), hint=ROTATION_NOTE)
+    except RevokedKeyError as e:
+        raise CatalogError(f"refusing to index a revoked publisher: {e}") from e
     safe_name = m["modelId"].replace("/", "__")
     entry = {
         "modelId": m["modelId"],
@@ -218,48 +366,72 @@ def add(catalog_dir: Path, packed_dir: Path) -> dict:
         "manifestPath": f"manifests/{safe_name}.json",
         "torrentPath": f"torrents/{safe_name}.torrent",
         "publisher": (m.get("publisher") or {}).get("org"),
-        "keyId": (m.get("publisher") or {}).get("keyId"),
+        "keyId": key_id_of(m),
         "addedAt": datetime.now(UTC).isoformat(),
     }
     dest = catalog_dir / entry["manifestPath"]
-    if dest.exists() and json.loads(dest.read_text()).get("revision") != m["revision"]:
-        raise CatalogError(
-            f"{dest} already holds a different revision — delete it first if "
-            "this is a deliberate replacement"
-        )
+    if dest.is_file():
+        try:
+            old_revision = json.loads(dest.read_text()).get("revision")
+        except ValueError:
+            old_revision = None
+        if old_revision and old_revision != m["revision"] and not replace:
+            raise CatalogError(
+                f"{dest.name} already holds revision {old_revision}. Republish with "
+                "`catalog add --replace` if this is a deliberate update; clients keep "
+                "the old revision pinned until they see the new manifest."
+            )
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(packed_dir / "manifest.json", dest)
+    fsutil.atomic_write_bytes(dest, manifest_file.read_bytes())
     # the pack-time verification report rides along (deep checks ran on the
     # real bytes when the publisher packed; this gate re-runs what it can)
     if (packed_dir / "verification.json").is_file():
         entry["verificationPath"] = f"verifications/{safe_name}.json"
         vdest = catalog_dir / entry["verificationPath"]
         vdest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(packed_dir / "verification.json", vdest)
+        fsutil.atomic_write_bytes(vdest, (packed_dir / "verification.json").read_bytes())
     # the .torrent rides along: magnet metadata can only come from peers/DHT,
     # never from a webseed (BEP 19 serves pieces), so the catalog also serves
     # the metainfo for zero-peer webseed-only swarms
     torrents = sorted(Path(packed_dir).glob("*.torrent"))
     if torrents:
+        # Prefer the torrent named after the model, so a stale file left in the
+        # pack dir can never be indexed by accident.
+        short = m["modelId"].rsplit("/", 1)[-1]
+        pick = next((t for t in torrents if t.stem == short), torrents[0])
+        # Index nothing the signed magnet does not describe: a torrent that
+        # names different bytes would hand clients a payload the publisher
+        # never signed, and the catalog is the thing they trust to be right.
+        from . import checks as ck
+
+        status, detail = ck.check_torrent_matches(str(pick), m)
+        if status == ck.FAIL:
+            raise CatalogError(
+                f"refusing to index a torrent that does not match the signed manifest: {detail}"
+            )
         tdest = catalog_dir / entry["torrentPath"]
         tdest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(torrents[0], tdest)
+        fsutil.atomic_write_bytes(tdest, pick.read_bytes())
     else:
         entry["torrentPath"] = None
     index = load_index(str(catalog_dir))
-    models = [e for e in index["models"] if e["modelId"] != m["modelId"]]
+    models = [e for e in index["models"] if e.get("modelId") != m["modelId"]]
     models.append(entry)
-    models.sort(key=lambda e: e["modelId"])
+    models.sort(key=lambda e: str(e.get("modelId") or ""))
     index["models"] = models
-    (catalog_dir / INDEX_NAME).write_text(json.dumps(index, indent=2) + "\n")
+    fsutil.atomic_write_json(catalog_dir / INDEX_NAME, index)
     return entry
 
 
 def revoke(catalog_dir: Path, key_id_value: str, reason: str) -> dict:
     catalog_dir = init(Path(catalog_dir).expanduser())
+    if not isinstance(key_id_value, str) or not key_id_value.strip():
+        raise CatalogError("a revoked key id must be a non-empty string")
     path = catalog_dir / REVOKED_NAME
-    data = json.loads(path.read_text() or "{}")
-    revoked = data.get("revoked", [])
+    try:
+        revoked = _parse_revoked(path.read_text(), source=str(path))
+    except OSError as e:
+        raise CatalogError(f"cannot read the revocation list {path}: {e}") from e
     if any(r.get("keyId") == key_id_value for r in revoked):
         raise CatalogError(f"{key_id_value} is already revoked")
     entry = {
@@ -268,36 +440,19 @@ def revoke(catalog_dir: Path, key_id_value: str, reason: str) -> dict:
         "revokedAt": datetime.now(UTC).isoformat(),
     }
     revoked.append(entry)
-    data["revoked"] = revoked
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    fsutil.atomic_write_json(path, {"schemaVersion": 1, "revoked": revoked})
     return entry
 
 
 # --- verification (the CI gate) ----------------------------------------------------
 
 
-def _probe_webseed(webseed_root: str, first_file_path: str) -> tuple[bool, str]:
-    """A webseed is usable iff it serves torrent-relative paths with Range
-    support (M0 finding: v2/hybrid needs 206s, not full-body 200s)."""
-    url = webseed_root.rstrip("/") + "/" + first_file_path.lstrip("/")
-    req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            code = resp.getcode()
-            accepts = resp.headers.get("Accept-Ranges") or (
-                "content-range" in {k.lower() for k in resp.headers}
-            )
-            resp.read(1)
-            if code in (200, 206):
-                if code == 206 or accepts:
-                    return True, f"range ok (HTTP {code})"
-                return False, f"no range support (HTTP {code}, no Accept-Ranges)"
-            return False, f"HTTP {code}"
-    except Exception as e:  # noqa: BLE001
-        return False, str(e)
-
-
-def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
+def verify(
+    catalog_source: str,
+    *,
+    check_webseeds: bool = True,
+    allow_private_webseeds: bool = False,
+) -> list[dict]:
     """Verify every catalog entry with the full checks suite (signature,
     license, payload safety, webseed floor, torrent btih, endorsements).
     Returns a report list; failures have ok=False + error. Raises nothing —
@@ -314,7 +469,20 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
             manifest_path = entry.get("manifestPath") or entry.get("manifestUrl")
             if not manifest_path:
                 raise CatalogError("entry has no manifestPath")
-            m = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
+            if not isinstance(manifest_path, str):
+                raise CatalogError("entry has a non-string manifestPath")
+            try:
+                m = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
+            except ValueError as e:
+                raise CatalogError(f"manifest {manifest_path!r} is not valid JSON: {e}") from e
+            # Everything below reads m's fields; reject a wrong shape here so a
+            # hostile manifest is a refusal instead of a TypeError mid-check.
+            try:
+                mf.check_shape(m)
+            except mf.ManifestError as e:
+                raise CatalogError(
+                    f"checks failed: manifest {manifest_path!r} is malformed: {e}"
+                ) from e
             # consistency with the index
             if m.get("modelId") != model_id:
                 raise CatalogError(
@@ -322,9 +490,10 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
                 )
             if entry.get("revision") and entry.get("revision") != m.get("revision"):
                 raise CatalogError("revision mismatch between index and manifest")
-            if entry.get("keyId") and entry.get("keyId") != (m.get("publisher") or {}).get("keyId"):
+            kid = key_id_of(m)
+            if entry.get("keyId") and kid and entry["keyId"] != kid:
                 raise CatalogError("publisher keyId mismatch between index and manifest")
-            check_not_revoked(m, revoked)
+            check_not_revoked(m, revoked, hint=ROTATION_NOTE)
 
             # the checks suite (signature, license, payload paths, exec-risk,
             # webseed floor with size match, torrent btih)
@@ -334,6 +503,7 @@ def verify(catalog_source: str, *, check_webseeds: bool = True) -> list[dict]:
                 torrent_file=torrent_file,
                 check_webseeds=check_webseeds,
                 tofu=False,
+                allow_private_webseeds=allow_private_webseeds,
             )
             failed = [c for c in r.checks if c.status == ck.FAIL]
             if failed:

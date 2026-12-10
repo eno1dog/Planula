@@ -32,12 +32,25 @@ character reference.
    and string escaping follow the RFC so that every implementation hashes the
    same bytes.
 2. **A sorted `sha256sum` text** — one `<sha256>  <path>` line per file, sorted
-   by path. This is verifiable with ordinary `sha256sum -c` tooling, which means
-   the integrity claim survives even if Planula does not.
+   lexicographically by line so the output is byte-for-byte what `sha256sum`
+   prints for the same tree. This is verifiable with ordinary `sha256sum -c`
+   tooling, which means the integrity claim survives even if Planula does not.
 
-The `revision` is `sha256(sums text)[0:16]`. Identical bytes produce the same
-revision on every machine, and that value is also the Hugging Face cache
+The `revision` is `sha256(sums text)[0:16]`. Identical file sets produce the
+same revision on every machine, and that value is also the Hugging Face cache
 snapshot id.
+
+Because a line-oriented digest can be forged with a filename containing a
+newline, payload paths are validated *before* the digest is trusted: no control
+characters, no `..` or empty segments, no absolute paths, no backslashes or
+drive letters. `check_shape()` rejects those in every manifest that is
+verified, which is what makes the digest injective.
+
+The revision is a claim about **bytes**. The license, webseeds, magnet,
+description and publisher key are covered by the manifest signature but are not
+part of the revision, so an endorsement binds the payload, not the sales pitch.
+Read those fields from the signed manifest and treat a revision match alone as
+"same files", not "same offer".
 
 ## Keys and pinning
 
@@ -45,17 +58,26 @@ A manifest carries the publisher's public key and a key ID. On first use,
 Planula pins the key for that publisher (trust on first use, TOFU). Later
 manifests from the same publisher must use the same key.
 
-- A **new publisher** needs `--accept-new-key`, or `get`/`verify` fails. This is
-  deliberate: silently trusting whichever key arrives is how key substitution
-  attacks work.
-- A **changed key** is a hard failure, not a warning. That is what key rotation
-  looks like from the outside, and it needs a human decision.
-- The pin store is `$PLANULA_HOME/known_publishers.json`. Back it up.
+- **First contact** pins the key automatically. There is nothing to compare it
+  to yet, which is the honest description of TOFU: for a publisher you have
+  never seen, the first key that arrives *is* the identity. Compare
+  fingerprints out of band when the stakes are high.
+- A **changed key** is a hard failure in `get` and in `verify`, not a warning.
+  `--accept-new-key` is the deliberate override, and it says in one flag that a
+  human decided this rotation is real.
+- The pin store is `$PLANULA_HOME/known_publishers.json`. Back it up. A store
+  that exists but is empty or unparseable is treated as *corruption*, not as
+  "no pins": failing open there would silently re-pin whichever key arrived
+  next.
 
 A catalog can also **revoke** a key. Revocation is checked before bytes move:
-`get` on a revoked publisher exits early, and `verify` fails. Revocation is not
+`get` on a revoked publisher exits early, and `verify` fails. If the revocation
+list cannot be read — a 403, a parse error, a timeout on a remote catalog — the
+lookup fails closed rather than assuming the list is empty. Revocation is not
 retroactive for bytes already on disk; it stops new installs through a catalog
-that carries the revocation list.
+that carries the revocation list. It is also per key: a revoked publisher can
+mint a new key, which is a rotation, not a remediation, and the new key starts
+with no endorsements.
 
 ## What the transport is allowed to do
 
@@ -63,8 +85,9 @@ Peers, trackers, webseeds, and the catalog are untrusted transport. Any of them
 may be wrong, malicious, or simply stale. They can:
 
 - serve different bytes — caught by per-file SHA-256 and BEP 52 Merkle roots;
-- serve a different `.torrent` — caught by the btih cross-check against the
-  manifest;
+- serve a different `.torrent` — caught by comparing the torrent's v1 btih (or
+  v2 btmh when the magnet carries one) *and* its file list against the signed
+  manifest; a magnet with neither hash is a failure, not a pass;
 - lie about a webseed — caught by a Range probe and a size cross-check;
 - refuse to serve anything — a liveness problem, not a trust problem.
 
@@ -80,19 +103,31 @@ Every stage where bytes exist can run the same checks. `pack` writes the report;
 |---|---|
 | `signature` | Tampered or unsigned manifests, wrong key, bad key ID. |
 | `license` | SPDX id off the allowlist, or a restricted license without the required files. |
-| `exec-risk` | Pickle-family files (`.bin`, `.pt`, `.pkl`, …) that execute code on load. Refused unless `--allow-pickle`. |
-| `payload-paths` | `..`, absolute paths, NUL bytes, symlinks that escape the download root, and similar path smuggling. |
+| `exec-risk` | Pickle-family files (`.bin`, `.pt`, `.pkl`, …) that execute code on load. `get` recomputes this from the file's real extension rather than trusting the manifest's own flag, and refuses unless `--allow-pickle`. |
+| `payload-paths` | `..`, absolute paths, NUL bytes, drive letters, symlinks that escape the download root, and similar path smuggling. `get` enforces this *before* landing bytes, not only in the report. |
+| `format-labels` | The manifest's `format` label disagrees with the file's extension (or is missing). Labels never choose which deep checks run — the extension does. |
 | `gguf-format` | Wrong magic, implausible version, absurd tensor counts, truncation. |
 | `safetensors-format` | Out-of-bounds or overlapping tensor regions, hostile header sizes. |
 | `json-format` | Config or tokenizer JSON that does not parse. |
 | `file-sizes` | Manifest/reality drift. |
 | `chat-template` | Advisory: a chat template is present. |
-| `torrent-match` | A catalog torrent that does not match the signed manifest's btih. |
+| `torrent-match` | A catalog torrent that does not match the signed manifest: btih/btmh and the file list are compared, and "no hash in the magnet" is a failure. |
 | `webseed-floor` | A webseed that is dead, ignores Range, or serves the wrong root. |
 
 A check that cannot run is `skip`, never a silent pass. `verify` exits `1` on
 any failure. This is the rule that keeps the suite honest when a payload is not
 present, a host is down, or a format is unfamiliar.
+
+Two consequences worth stating plainly:
+
+- **Format checks follow the file, not the label.** A file named `w.gguf` is
+  parsed as GGUF whatever its `format` field claims. If the label disagrees with
+  the extension the report carries a failure, because the label is the only
+  thing a reader sees in a table.
+- **`verified` is a claim about the directory.** Extra files inside the signed
+  top-level tree, symlinked payload files, and paths that resolve outside the
+  download root are mismatches. A directory that verifies is the manifest's
+  file list and nothing else.
 
 ## Endorsements
 
@@ -101,13 +136,44 @@ An endorsement is a separate Ed25519 signature over
 says: at this revision, with this check result, I vouch for it.
 
 - It cannot be replayed onto another revision or a different check outcome.
-- Publisher self-endorsements do not count.
+- Publisher self-endorsements do not count, and "self" is decided by the key ID
+  computed from the public key — never by the optional `publisher.keyId` field,
+  which a publisher can simply omit.
 - Revoked endorser keys stop counting.
-- One endorsement per key per model.
+- One endorsement per key per model; the count also reports how many distinct
+  orgs those keys claim, because `org` is self-asserted text and one person can
+  mint many keys.
+- `endorse` will not create a key for you. If you have no publisher key it stops
+  and tells you to run `planula keygen` — a gate that counts keys minted by the
+  gate's own caller is not a gate.
 
 Endorsements are advisory. `--min-endorsements N` makes them a gate when you
 want one, and it fails if fewer valid endorsements exist. Popularity is not
 integrity.
+
+## What your own node refuses
+
+A node serves two different audiences, and the local HTTP surface is where that
+gets dangerous: a page you visit in another tab can issue cross-origin requests
+to `localhost` even though it cannot read the responses, and DNS rebinding can
+make an attacker's hostname resolve to your loopback address.
+
+- Writes require `Content-Type: application/json` (so a plain HTML form or a
+  `text/plain` simple request cannot reach a handler), a `Host` header that
+  matches the configured bind, and a bearer token from
+  `$PLANULA_HOME/web.token` (mode `0600`) on **every** bind. Loopback is not an
+  exemption: the shipped unit runs `--bind 127.0.0.1` behind a public proxy.
+  `--no-token` is an explicit, warned opt-out. `OPTIONS` is refused, and no CORS
+  headers are sent.
+- A daemon requires the same token off loopback, and every mutating route is
+  checked, not just `get`/`publish`. On loopback it requires the token if one is
+  already on disk (the CLI sends it automatically), so a local UI and the CLI
+  agree about who may write.
+- URLs that come from a manifest or a catalog are fetched through a policy that
+  refuses loopback, private, link-local and cloud-metadata addresses, and
+  refuses redirects into them. `--allow-private-webseeds` is the explicit,
+  documented opt-out for local testing. URLs you type yourself are yours to
+  choose.
 
 ## Non-goals
 
@@ -126,5 +192,5 @@ Planula explicitly does not provide:
   manifests and torrents you already have still work.
 
 The full threat model, including parser denial-of-service, SSRF, and archive
-extraction, is in [SECURITY.md](https://github.com/planula-ai/planula/blob/main/SECURITY.md).
+extraction, is in [SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md).
 To report a vulnerability, use private reporting, never a public issue.

@@ -138,3 +138,108 @@ def _b64(raw: bytes) -> str:
     import base64
 
     return base64.b64encode(raw).decode()
+
+
+# --- fail-closed shape, revision injectivity, directory verification ----------
+
+
+def test_revision_cannot_be_forged_with_a_newline_path(signing_key):
+    """A path containing a newline used to hash to another file list's revision."""
+    good = [
+        {"path": "m/x", "size": 1, "sha256": "a" * 64, "format": "text", "execRisk": False},
+        {"path": "m/y", "size": 1, "sha256": "b" * 64, "format": "text", "execRisk": False},
+    ]
+    forged = [
+        {
+            "path": "m/x\n" + "b" * 64 + "  m/y",
+            "size": 1,
+            "sha256": "a" * 64,
+            "format": "text",
+            "execRisk": False,
+        }
+    ]
+    # The collision itself is real for the raw line format — that is why the
+    # loader refuses the path instead of trusting the digest alone.
+    assert mf.revision_for(good) == mf.revision_for(forged)
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(forged, pub)
+    mf.sign_manifest(m, signing_key)
+    with pytest.raises(mf.VerificationError, match="control character"):
+        mf.verify_manifest(m, tofu=False)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["../escape", "/etc/passwd", "m/../../x", "C:/Windows/x.gguf", "m/\x7fname", " m/x"],
+)
+def test_check_shape_rejects_unsafe_payload_paths(signing_key, path):
+    for bad in (path,):
+        assert mf.check_rel_path(bad) is not None
+
+
+def test_check_shape_rejects_a_model_id_that_is_not_org_name(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    mf.sign_manifest(m, signing_key)
+    m["modelId"] = "..\\..\\evil/x"
+    with pytest.raises(mf.VerificationError, match="org/name"):
+        mf.verify_manifest(m, tofu=False)
+
+
+def test_verify_directory_rejects_escape_and_extras(tmp_path, signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    mf.sign_manifest(m, signing_key)
+
+    outside = tmp_path / "secret.txt"
+    outside.write_text("not part of the model")
+    root = tmp_path / "dl"
+    root.mkdir()
+    m2 = json.loads(json.dumps(m))
+    m2["files"] = [
+        {
+            "path": "../secret.txt",
+            "size": outside.stat().st_size,
+            "sha256": mf.sha256_file(outside),
+            "format": "text",
+            "execRisk": False,
+        }
+    ]
+    problems = mf.verify_directory(root, m2)
+    assert any("unsafe path" in p for p in problems)
+
+    (root / "mymodel").mkdir()
+    for entry in m["files"]:
+        p = root / entry["path"]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\x00" * entry["size"])
+        entry_sha = mf.sha256_file(p)
+        entry["sha256"] = entry_sha
+    mf.sign_manifest(m, signing_key)
+    assert mf.verify_directory(root, m) == []
+    (root / "mymodel" / "EXTRA.py").write_text("smuggled")
+    assert any("not in manifest" in p for p in mf.verify_directory(root, m))
+
+
+def test_verify_directory_rejects_a_symlinked_payload(tmp_path, signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    root = tmp_path / "dl"
+    (root / "mymodel").mkdir(parents=True)
+    for entry in m["files"]:
+        p = root / entry["path"]
+        p.write_bytes(b"\x00" * entry["size"])
+        entry["sha256"] = mf.sha256_file(p)
+    mf.sign_manifest(m, signing_key)
+    target = tmp_path / "elsewhere"
+    target.write_bytes((root / m["files"][0]["path"]).read_bytes())
+    (root / m["files"][0]["path"]).unlink()
+    (root / m["files"][0]["path"]).symlink_to(target)
+    assert any("symlink" in p for p in mf.verify_directory(root, m))
+
+
+def test_load_manifest_rejects_duplicate_keys(tmp_path):
+    p = tmp_path / "manifest.json"
+    p.write_text('{"schemaVersion": 1, "schemaVersion": 2}')
+    with pytest.raises(mf.ManifestError, match="duplicate"):
+        mf.load_manifest(p)

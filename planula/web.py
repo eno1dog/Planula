@@ -11,15 +11,21 @@ Trust model unchanged: the web layer is discovery + convenience; the
 signed manifests remain the trust root (every download is verified
 against its manifest before it counts as done).
 
-POST endpoints can require a token (--token); GETs (catalog browse,
-status) stay open so visitors can see what's on the reef.
+POST endpoints require a token which is generated per node into
+`$PLANULA_HOME/web.token` (mode 0600) and pasted into the UI (or sent as
+`X-Planula-Token`); `--token`/`PLANULA_TOKEN` overrides it and `--no-token`
+turns it off for loopback development only. GETs (catalog browse, status) stay
+open so visitors can see what's on the reef; the status payload is redacted for
+requests that do not present the token. The bind address deliberately has no
+say in this: a node proxied on 127.0.0.1 is still public.
 """
 
 from __future__ import annotations
 
 import hmac
-import http.server
 import json
+import os
+import sys
 import threading
 import time
 import traceback
@@ -29,7 +35,7 @@ from typing import Any
 
 import libtorrent as lt
 
-from . import __version__, checks, ollama_runner, publish
+from . import __version__, checks, fsutil, netguard, ollama_runner, publish, tokens
 from . import catalog as cat
 from . import daemon as dm
 from . import endorse as en
@@ -38,6 +44,23 @@ from . import manifest as mf
 HTML_FILE = Path(__file__).parent / "webui.html"
 
 CATALOG_MOUNT = "/catalog/"
+
+# Fields an unauthenticated GET /api/status must not disclose. They are blanked
+# (keys kept, so the shape the UI expects survives) rather than dropped.
+REDACTED_STATUS_FIELDS = frozenset(
+    {
+        "savePath",  # absolute path, i.e. the operator's home directory
+        "dest",
+        "content",  # what a publish job is reading
+        "path",
+        "error",
+        "verifyError",
+        "runnerNote",  # embeds cache paths
+        "outDir",
+        "torrentPath",
+        "traceback",
+    }
+)
 
 
 class WebError(Exception):
@@ -54,6 +77,7 @@ class WebUI:
         download_root: Path,
         allow_private_webseeds: bool = False,
         token: str | None = None,
+        no_token: bool = False,
         listen: str = "0.0.0.0:0",
     ):
         self.catalog_dir = Path(catalog_dir).expanduser()
@@ -61,10 +85,20 @@ class WebUI:
             raise FileNotFoundError(
                 f"no catalog at {self.catalog_dir} — run `planula catalog init {self.catalog_dir}`"
             )
+        if token and no_token:
+            raise ValueError("--token and --no-token contradict each other")
         self.download_root = Path(download_root).expanduser()
         self.download_root.mkdir(parents=True, exist_ok=True)
         self.token = token
-        self.daemon = dm.Daemon(listen=listen, allow_private_webseeds=allow_private_webseeds)
+        self.no_token = no_token
+        self.token_from_file = False
+        self.allow_private_webseeds = allow_private_webseeds
+        self.bind_host = "127.0.0.1"
+        self.daemon = dm.Daemon(
+            listen=listen,
+            allow_private_webseeds=allow_private_webseeds,
+            download_root=self.download_root,
+        )
         self.downloads: dict[str, dict[str, Any]] = {}  # tid -> record
         self.jobs: dict[str, dict[str, Any]] = {}  # publish jobs
         self._job_seq = 0
@@ -73,6 +107,8 @@ class WebUI:
         # caches
         self._catalog_cache: tuple[float, list] = (0.0, [])
         self._ws_health: dict[str, tuple[float, bool, str]] = {}
+        self._ws_pending: set[str] = set()
+        self._ws_lock = threading.Lock()
 
     # -- helpers ------------------------------------------------------------------
 
@@ -87,21 +123,111 @@ class WebUI:
                 "checks": r.get("checks"),
                 "runnerNote": r.get("runnerNote"),
             }
-            for tid, r in self.downloads.items()
+            for tid, r in list(self.downloads.items())
         }
 
     def _catalog_listing(self) -> list[dict]:
-        """Index entries enriched from their manifests; cached 5s."""
-        now = time.monotonic()
-        if now - self._catalog_cache[0] < 5:
-            return self._catalog_cache[1]
-        from . import endorse as en
+        """Index entries enriched from their manifests; cached 5s.
 
+        Only a *local* verification of the bytes may be shown as a verdict, so
+        `checks`/`checksOk` are set solely from one. A catalog-supplied report
+        is unsigned and unbound to the manifest, so it appears as
+        `reportedChecks*` plus `checksSource: "catalog"` — informational, never
+        a pass/fail the UI can render as trust.
+        """
+        now = time.monotonic()
+        if now - self._catalog_cache[0] >= 5:
+            self._catalog_cache = (now, self._build_catalog_listing())
+        out = []
+        for item in self._catalog_cache[1]:
+            local = self._local_verification(item.get("modelId"))
+            if local is None:
+                out.append(item)
+                continue
+            item = dict(item)
+            summary = local.get("summary") or {}
+            item["checks"] = summary
+            item["checksOk"] = summary.get(checks.FAIL, 0) == 0
+            item["checksSource"] = "local"
+            item["checksRevision"] = local.get("revision")
+            item.pop("checksNote", None)  # any catalog-report note is moot now
+            out.append(item)
+        return out
+
+    def _local_verification(self, model_id: str | None) -> dict | None:
+        """Our own report for this model, if this node verified a copy.
+
+        This is the only report computed from bytes on this disk against the
+        signed manifest, so it is the only one allowed to read as a verdict.
+        """
+        if not model_id:
+            return None
+        for rec in list(self.downloads.values()):
+            if rec.get("modelId") != model_id or rec.get("verified") is not True:
+                continue
+            report = rec.get("checksReport")
+            if not report:
+                continue
+            return dict(report) | {"source": "local"}
+        return None
+
+    def _catalog_verification(self, entry: dict, manifest: dict | None) -> dict | None:
+        """The pack-time report shipped in the catalog — advisory, not a verdict.
+
+        `verifications/<model>.json` is neither signed nor bound to the
+        manifest: `planula catalog add` copies it verbatim and anyone who can
+        write the catalog can rewrite it. So it is labelled `source: catalog`,
+        surfaced as "reported", and dropped when it describes another revision
+        (or another model) — a report about other bytes says nothing about
+        these, and it must not be able to launder a fail into a pass.
+        """
+        vpath = entry.get("verificationPath")
+        if not vpath:
+            return None
+        try:
+            raw = checks.load_report_dict(fsutil.safe_join(self.catalog_dir, vpath).read_text())
+        except (OSError, ValueError, checks.ChecksError):
+            return None
+        if not isinstance(raw, dict):
+            return None
+        report: dict[str, Any] = {
+            "source": "catalog",
+            "modelId": raw.get("modelId"),
+            "revision": raw.get("revision") or raw.get("modelRevision"),
+            "generatedAt": raw.get("generatedAt"),
+            "summary": raw.get("summary") if isinstance(raw.get("summary"), dict) else {},
+            "checks": _report_checks(raw),
+            "checksDigest": raw.get("checksDigest"),
+        }
+        if not report["checksDigest"]:
+            try:
+                report["checksDigest"] = checks.checks_digest(raw)
+            except Exception:  # noqa: BLE001 — a malformed report is merely advisory
+                report["checksDigest"] = None
+        reasons = []
+        manifest_rev = (manifest or {}).get("revision")
+        if manifest_rev and report["revision"] and report["revision"] != manifest_rev:
+            reasons.append(f"covers revision {report['revision']}, manifest is {manifest_rev}")
+        manifest_id = (manifest or {}).get("modelId")
+        if manifest_id and report["modelId"] and str(report["modelId"]) != str(manifest_id):
+            reasons.append(f"covers {report['modelId']}, manifest is {manifest_id}")
+        if reasons:
+            report |= {
+                "rejected": True,
+                "detail": "catalog report ignored — " + "; ".join(reasons),
+                "summary": {},
+                "checks": [],
+            }
+        return report
+
+    def _build_catalog_listing(self) -> list[dict]:
+        """Catalog-derived part of the listing (the 5s cache holds this)."""
         index = cat.load_index(str(self.catalog_dir))
         revoked = cat.load_revoked(str(self.catalog_dir))
         out = []
         for entry in index.get("models", []):
             item = dict(entry)
+            m = None
             try:
                 mpath = cat._resolve_path(str(self.catalog_dir), entry.get("manifestPath") or "")
                 m = json.loads(Path(mpath).read_text())
@@ -111,39 +237,77 @@ class WebUI:
                 item["formats"] = sorted({f.get("format") for f in m.get("files", [])})
             except Exception:  # noqa: BLE001 — listing must survive bad entries
                 item["fileCount"] = None
-            # pack-time verification report (deep checks on the real bytes)
-            vpath = entry.get("verificationPath")
-            if vpath and (self.catalog_dir / vpath).is_file():
-                try:
-                    v = json.loads((self.catalog_dir / vpath).read_text())
-                    item["checks"] = v.get("summary")
-                    failed = [c for c in v.get("checks", []) if c.get("status") == "fail"]
-                    item["checksOk"] = not failed
-                except ValueError:
-                    pass
+            # pack-time verification report (deep checks on the real bytes at
+            # pack time, unsigned): a *report*, not a verdict
+            report = self._catalog_verification(entry, m)
+            if report is not None:
+                item["checksSource"] = "catalog"
+                item["reportedRevision"] = report.get("revision")
+                item["reportedChecksDigest"] = report.get("checksDigest")
+                if report.get("rejected"):
+                    item["reportedChecksOk"] = None
+                    item["checksNote"] = report.get("detail")
+                else:
+                    item["reportedChecks"] = report.get("summary") or {}
+                    item["reportedChecksOk"] = (report.get("summary") or {}).get(
+                        checks.FAIL, 0
+                    ) == 0
             # community endorsements (revocation-aware, revision-bound)
-            try:
-                count, _valid, _p = en.count_endorsements(m, str(self.catalog_dir), revoked=revoked)
-                item["endorsements"] = count
-            except Exception:  # noqa: BLE001
-                item["endorsements"] = 0
+            if m is not None:
+                try:
+                    count, _valid, _p = en.count_endorsements(
+                        m, str(self.catalog_dir), revoked=revoked
+                    )
+                    item["endorsements"] = count
+                except Exception:  # noqa: BLE001
+                    item["endorsements"] = 0
             # webseed health, cached 60s per URL (with size cross-check)
             health = []
+            first = None
+            try:
+                first = sorted((m or {}).get("files", []), key=lambda f: f["path"])[0]
+            except (KeyError, IndexError):
+                pass
             for ws in entry.get("webseeds") or []:
-                ts, ok, note = self._ws_health.get(ws, (0.0, False, ""))
-                if now - ts > 60:
-                    try:
-                        first = sorted(m["files"], key=lambda f: f["path"])[0]
-                        status, note = checks.probe_webseed(ws, first["path"], first["size"])
-                        ok = status == "pass"
-                    except Exception as e:  # noqa: BLE001
-                        ok, note = False, str(e)
-                    self._ws_health[ws] = (now, ok, note)
+                if first is None:
+                    health.append({"url": ws, "ok": None, "note": "no files to probe"})
+                    continue
+                ok, note = self._webseed_health(ws, first["path"], first["size"])
                 health.append({"url": ws, "ok": ok, "note": note})
             item["webseedHealth"] = health
             out.append(item)
-        self._catalog_cache = (now, out)
         return out
+
+    def _webseed_health(self, ws: str, path: str, size: int) -> tuple[bool | None, str]:
+        """Cached health; a stale value is served while a refresh runs in the
+        background, so a dead mirror can never stall the catalog request."""
+        now = time.monotonic()
+        ts, ok, note = self._ws_health.get(ws, (0.0, False, ""))
+        fresh = now - ts <= 60
+        if not fresh and ws not in self._ws_pending:
+            with self._ws_lock:
+                self._ws_pending.add(ws)
+
+            def probe() -> None:
+                try:
+                    status, text = checks.probe_webseed(
+                        ws,
+                        path,
+                        size,
+                        allow_private=self.allow_private_webseeds,
+                        timeout=6.0,
+                    )
+                    self._ws_health[ws] = (time.monotonic(), status == "pass", text)
+                except Exception as e:  # noqa: BLE001
+                    self._ws_health[ws] = (time.monotonic(), False, str(e))
+                finally:
+                    with self._ws_lock:
+                        self._ws_pending.discard(ws)
+
+            threading.Thread(target=probe, daemon=True).start()
+        if fresh:
+            return ok, note
+        return (ok, note) if ts else (None, "checking…")
 
     def _start_get(self, body: dict) -> dict:
         model_id = body.get("modelId")
@@ -163,12 +327,32 @@ class WebUI:
                 raise WebError("catalog entry has no .torrent file")
             cat.verify_torrent_matches(torrent_file, m)
             source = torrent_file
-            dest = self.download_root / model_id.replace("/", "__")
+            try:
+                dest = fsutil.safe_join(self.download_root, model_id.replace("/", "__"))
+            except ValueError as e:
+                raise WebError(f"bad model id for a directory name: {e}") from e
         elif source:
-            source = str(Path(source).expanduser())
-            if not Path(source).exists() and not source.startswith("magnet:"):
-                raise WebError(f"no such source: {source}")
-            dest = self.download_root / Path(source).stem
+            if not str(source).startswith("magnet:"):
+                try:
+                    source = str(
+                        fsutil.safe_join(Path(source).expanduser().parent, Path(source).name)
+                    )
+                except ValueError as e:
+                    raise WebError(f"bad source path: {e}") from e
+                if not Path(source).exists():
+                    raise WebError(f"no such source: {source}")
+                # only material this node already owns may be seeded — a token
+                # holder must not be able to exfiltrate ~/.ssh through a swarm
+                if not fsutil.is_within(self.download_root, source):
+                    raise WebError(
+                        "source must live under the download root (use the CLI to seed elsewhere)"
+                    )
+            # the stem is attacker-chosen (`...torrent` -> ".."), so it is one
+            # segment inside the root or it is refused
+            try:
+                dest = fsutil.safe_join(self.download_root, _dest_name(str(source)))
+            except ValueError as e:
+                raise WebError(f"bad destination name: {e}") from e
         else:
             raise WebError("body needs modelId or source")
 
@@ -180,7 +364,10 @@ class WebUI:
                 "dest": str(self.downloads.get(tid, {}).get("dest", "")),
                 "alreadyActive": True,
             }
-        res = self.daemon.add(source, str(dest), seed=True)
+        # seed_mode is for `planula seed` (data already present). A fresh
+        # download that claims to be a seeder announces zero pieces, which
+        # produces hashfails instead of progress.
+        res = self.daemon.add(source, str(dest))
         tid = res["id"]
         self.downloads[tid] = {
             "modelId": model_id,
@@ -212,7 +399,7 @@ class WebUI:
         run the deep checks on the real bytes, then optionally run the
         requested landing zone."""
         try:
-            res = mf.verify_manifest(rec["manifest"], accept_new_key=True)  # TOFU
+            res = mf.verify_manifest(rec["manifest"])  # pinned key; rotation is a hard fail
             bad = mf.verify_directory(Path(rec["dest"]), rec["manifest"])
             if bad:
                 rec["verified"] = False
@@ -223,9 +410,14 @@ class WebUI:
                 rec["manifest"],
                 content_dir=Path(rec["dest"]),
                 check_webseeds=False,
-                tofu=False,
+                tofu=True,
+                # First contact pins the publisher; a *rotated* key is never
+                # accepted from the web UI — that needs the user's own
+                # `planula verify --accept-new-key` after out-of-band contact.
+                accept_new_key=False,
             )
             rec["checks"] = report.summary
+            rec["checksReport"] = report.as_dict()
             failed = [c for c in report.checks if c.status == checks.FAIL]
             if failed:
                 rec["verified"] = False
@@ -297,9 +489,20 @@ class WebUI:
             job["error"] = str(e)
         except Exception as e:  # noqa: BLE001
             job["state"] = "error"
-            job["error"] = f"{e}\n{traceback.format_exc(limit=3)}"
+            # Log the traceback; a job record is served over HTTP, so the body
+            # carries the exception class and message only.
+            traceback.print_exc()
+            job["error"] = f"{type(e).__name__}: {e}"
 
     def _start_publish(self, body: dict) -> dict:
+        """Queue a publish job. Reached only through the token-gated POST path.
+
+        The token is the authorisation to read the operator's files: `content`
+        is any path this process can read, and `pack_model` copies it into the
+        catalog. There is deliberately no allowlist of publishable directories
+        — packing from wherever the operator's data lives is the normal case —
+        so the gate is the bearer token, never the bind address or the path.
+        """
         content = body.get("content")
         name = body.get("name")
         license_spdx = body.get("license")
@@ -343,20 +546,27 @@ class WebUI:
     def pump(self) -> None:
         """Background loop: daemon alert pump + post-settle verification."""
         while not self.stopping.is_set():
-            self.daemon.pump_once()
-            for tid, rec in self.downloads.items():
-                if rec["verified"] is not None:
-                    continue
-                st = None
-                for t in self.daemon.status()["torrents"]:
-                    if t["id"] == tid:
-                        st = t
-                        break
-                if st and st["settled"] and rec.get("manifest") and not rec.get("_vt"):
-                    rec["_vt"] = True  # verify once
-                    threading.Thread(
-                        target=self._verify_thread, args=(tid, rec), daemon=True
-                    ).start()
+            try:
+                self.daemon.pump_once()
+                # snapshot: HTTP threads insert downloads while we iterate
+                pending = [tid for tid, r in list(self.downloads.items()) if r["verified"] is None]
+                if pending:
+                    by_id = {t["id"]: t for t in self.daemon.status()["torrents"]}
+                    for tid in pending:
+                        rec = self.downloads.get(tid)
+                        if not rec or rec["verified"] is not None:
+                            continue
+                        st = by_id.get(tid)
+                        if st and st["settled"] and rec.get("manifest") and not rec.get("_vt"):
+                            rec["_vt"] = True  # verify once
+                            threading.Thread(
+                                target=self._verify_thread, args=(tid, rec), daemon=True
+                            ).start()
+            except Exception as e:  # noqa: BLE001 — a dead pump silently ends seeding
+                if os.environ.get("PLANULA_DEBUG"):
+                    traceback.print_exc()
+                print(f"planula web: pump error: {e}", file=sys.stderr, flush=True)
+            time.sleep(0.25)
 
     # -- HTTP -------------------------------------------------------------------------
 
@@ -365,16 +575,25 @@ class WebUI:
 
         class Handler(_BaseHandler):
             def do_GET(self):  # noqa: N802
+                if reject := netguard.check(self, bind_host=webui.bind_host, require_json=False):
+                    self._json(*reject)
+                    return
                 try:
                     self._route_get()
                 except WebError as e:
                     self._json(e.status, {"error": str(e)})
+                except TimeoutError:
+                    raise  # the request deadline fired: the transport answers 408
                 except Exception as e:  # noqa: BLE001
-                    self._json(500, {"error": str(e)})
+                    traceback.print_exc()  # log it; never put a traceback in a body
+                    self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
             def do_POST(self):  # noqa: N802
+                if reject := netguard.check(self, bind_host=webui.bind_host):
+                    self._json(*reject)
+                    return
                 try:
-                    if webui.token and not self._token_ok(webui.token):
+                    if not self._authenticated(webui.token):
                         self._json(
                             401, {"error": "missing or invalid token (X-Planula-Token header)"}
                         )
@@ -382,14 +601,34 @@ class WebUI:
                     self._route_post()
                 except WebError as e:
                     self._json(e.status, {"error": str(e)})
+                except ValueError as e:
+                    self._json(400, {"error": str(e)})
+                except TimeoutError:
+                    raise  # the request deadline fired: the transport answers 408
                 except Exception as e:  # noqa: BLE001
-                    self._json(500, {"error": str(e)})
+                    traceback.print_exc()  # log it; never put a traceback in a body
+                    self._json(500, {"error": f"{type(e).__name__}: {e}"})
+
+            def do_OPTIONS(self):  # noqa: N802
+                # No CORS preflight, deliberately: a cross-origin write cannot
+                # even ask for permission.
+                self._json(405, {"error": "method not allowed"})
 
             def _route_get(self):
                 path = urllib.parse.urlparse(self.path).path
                 if path == "/" or path == "/index.html":
                     body = HTML_FILE.read_bytes()
-                    self._raw(200, body, "text/html; charset=utf-8")
+                    self._raw(200, body, "text/html; charset=utf-8", html=True)
+                elif path == "/api/config":
+                    self._json(
+                        200,
+                        {
+                            "ok": True,
+                            "version": __version__,
+                            "authRequired": bool(webui.token),
+                            "licenses": sorted(mf.SPDX_ALLOWLIST),
+                        },
+                    )
                 elif path == "/api/catalog":
                     self._json(200, {"ok": True, "models": webui._catalog_listing()})
                 elif path.startswith("/api/catalog/"):
@@ -399,14 +638,11 @@ class WebUI:
                         cat.check_not_revoked(m, revoked)
                     except cat.CatalogError as e:
                         raise WebError(str(e), status=404) from e
-                    # pack-time verification report + community endorsements
-                    vreport = None
-                    vpath = entry.get("verificationPath")
-                    if vpath and (webui.catalog_dir / vpath).is_file():
-                        try:
-                            vreport = json.loads((webui.catalog_dir / vpath).read_text())
-                        except ValueError:
-                            pass
+                    # our own report beats the catalog's: only a local run
+                    # touched the bytes (see _catalog_verification)
+                    vreport = webui._local_verification(m.get("modelId"))
+                    if vreport is None:
+                        vreport = webui._catalog_verification(entry, m)
                     try:
                         ecount, evalid, _eproblems = en.count_endorsements(
                             m, str(webui.catalog_dir)
@@ -420,6 +656,7 @@ class WebUI:
                             "entry": entry,
                             "manifest": _public_manifest(m),
                             "verification": vreport,
+                            "verificationSource": (vreport or {}).get("source"),
                             "endorsements": ecount,
                             "endorsers": [
                                 {
@@ -433,12 +670,17 @@ class WebUI:
                         },
                     )
                 elif path == "/api/status":
+                    # A GET, so it is served without the token: ids, progress,
+                    # rates and peers are public, everything that names a path
+                    # on this disk (or carries an error string) is not.
                     st = webui.daemon.status()
                     recs = webui._model_records()
                     for t in st["torrents"]:
                         t.update(recs.get(t["id"], {}))
                     st["downloads"] = list(recs.values())
                     st["jobs"] = _snapshot_jobs(webui)
+                    if not self._authenticated(webui.token):
+                        st = _redact_status(st)
                     self._json(200, st)
                 elif path == "/api/version":
                     self._json(200, {"ok": True, "version": __version__})
@@ -448,6 +690,9 @@ class WebUI:
                     self._json(404, {"error": "not found"})
 
             def _route_post(self):
+                # Reached only after do_POST's token check: /api/publish (which
+                # reads the operator's files) and /api/get (which writes the
+                # download root) are both behind that single gate.
                 path = urllib.parse.urlparse(self.path).path
                 body = self._body()
                 if path == "/api/get":
@@ -486,6 +731,17 @@ class WebUI:
                             },
                         },
                     )
+                elif path == "/api/stop":
+                    tid = body.get("id")
+                    if not tid:
+                        raise WebError("body needs id")
+                    try:
+                        webui.daemon.stop(str(tid), bool(body.get("remove")))
+                    except dm.DaemonError as e:
+                        raise WebError(str(e), status=404) from e
+                    if body.get("remove"):
+                        webui.downloads.pop(str(tid), None)
+                    self._json(200, {"ok": True})
                 elif path == "/api/verify":
                     tid = body.get("id")
                     rec = webui.downloads.get(tid)
@@ -502,25 +758,90 @@ class WebUI:
 
             def _serve_catalog_file(self, path: str):
                 rel = urllib.parse.unquote(path[len(CATALOG_MOUNT) :])
-                root = webui.catalog_dir.resolve()
-                target = (root / rel).resolve()
-                if not str(target).startswith(str(root)) or not target.is_file():
+                try:
+                    target = fsutil.safe_join(webui.catalog_dir, rel)
+                except ValueError:
                     self._json(404, {"error": "not found"})
+                    return
+                if not target.is_file():
+                    self._json(404, {"error": "not found"})
+                    return
+                st = target.stat()
+                etag = f'"{st.st_size:x}-{int(st.st_mtime):x}"'
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "public, max-age=60")
+                    self.end_headers()
                     return
                 ctype = {
                     ".json": "application/json",
                     ".torrent": "application/x-bittorrent",
                 }.get(target.suffix, "application/octet-stream")
-                self._raw(200, target.read_bytes(), ctype)
+                self._raw(
+                    200,
+                    target.read_bytes(),
+                    ctype,
+                    extra={"ETag": etag, "Cache-Control": "public, max-age=60"},
+                )
 
         return Handler
 
-    def run(self, host: str = "127.0.0.1", port: int = 8080) -> None:
-        import http.server
+    def resolve_token(self) -> str | None:
+        """Decide write authentication. The bind address has no say in it.
 
-        server = http.server.ThreadingHTTPServer((host, port), self.make_handler())
+        `127.0.0.1` does not mean private: the shipped systemd unit and
+        Caddyfile both run `--bind 127.0.0.1` behind a public proxy, and that
+        deployment used to get *no* write auth at all because the bind looked
+        loopback. So a token is the default everywhere, kept in
+        `$PLANULA_HOME/web.token` (0600) so a restart does not invalidate the
+        one already pasted into the browser. `--token`/PLANULA_TOKEN overrides
+        it; `--no-token` is the explicit, warned-about opt-out.
+        """
+        if self.token:
+            return self.token
+        if self.no_token:
+            print(
+                "planula web: WARNING: --no-token disables write authentication — "
+                "use it only for loopback development",
+                file=sys.stderr,
+                flush=True,
+            )
+            return None
+        self.token_from_file = True
+        self.token = tokens.ensure(tokens.WEB_TOKEN)
+        return self.token
+
+    def _print_token_line(self) -> None:
+        """Startup line: the path always, the secret only on a TTY.
+
+        stdout usually ends up in a service log or a CI transcript, where a
+        bearer token must not be written; a terminal is the one place the value
+        is both needed (paste it into the UI) and not persisted.
+        """
+        if not self.token:
+            print("  write auth:  disabled (--no-token) — loopback development only", flush=True)
+            return
+        if self.token_from_file:
+            source = f"{tokens.path(tokens.WEB_TOKEN)} (0600)"
+        else:
+            source = "from --token / $PLANULA_TOKEN"
+        print(f"  write token: {source}", flush=True)
+        if sys.stdout.isatty():
+            print(f"               {self.token}", flush=True)
+        print(
+            "               (paste it in the UI under “node”; writes need X-Planula-Token)",
+            flush=True,
+        )
+
+    def run(self, host: str = "127.0.0.1", port: int = 8080) -> None:
+        self.bind_host = host
+        self.resolve_token()
+
+        server = netguard.ThreadBoundedHTTPServer((host, port), self.make_handler())
         bound = server.server_address[1]
         self.http_port = bound
+        resumed = self.daemon.recover()
         pump_thread = threading.Thread(target=self.pump, daemon=True)
         pump_thread.start()
         print(f"planula web {__version__} on http://{host}:{bound}", flush=True)
@@ -529,6 +850,9 @@ class WebUI:
             f"(remote: planula get org/model --catalog http://{host}:{bound}/catalog/)",
             flush=True,
         )
+        self._print_token_line()
+        if resumed:
+            print(f"  resumed:     {resumed} torrent(s) from disk", flush=True)
         print("  ctrl-c to stop", flush=True)
         try:
             server.serve_forever()
@@ -551,56 +875,122 @@ def _snapshot_jobs(webui: WebUI) -> list[dict]:
     return out
 
 
+def _redact_status(payload: dict) -> dict:
+    """The status payload for a request that did not present the token.
+
+    `/api/status` is a GET, so anyone who can reach the port can read it. Ids,
+    progress, rates, peers and the shape of the job list stay (the UI and
+    `planula status` need them), but every absolute path is blanked: `savePath`
+    names the operator's home directory, a job's `content` is whatever they are
+    publishing, and an error string can embed both. Keys are kept with a null
+    value so the client sees the same schema either way.
+    """
+
+    def scrub(value):
+        if isinstance(value, dict):
+            return {k: None if k in REDACTED_STATUS_FIELDS else scrub(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [scrub(v) for v in value]
+        return value
+
+    return scrub(payload)
+
+
 def _torrent_name_for(rec: dict) -> str:
     return (rec.get("modelId") or "download").split("/")[-1]
 
 
-def _public_manifest(m: dict) -> dict:
-    """Manifest fields safe/useful for the browser."""
-    keep = (
-        "modelId",
-        "revision",
-        "description",
-        "license",
-        "magnet",
-        "webseeds",
-        "files",
-        "created",
-        "attribution",
-        "publisher",
-    )
-    out = {k: m[k] for k in keep if k in m}
-    if "publisher" in out:
-        p = dict(out["publisher"])
-        p.pop("publicKey", None)  # key stays in the manifest file; trim the view
-        out["publisher"] = p
+def _report_checks(raw: dict) -> list[dict]:
+    """The check rows of an untrusted report, coerced to plain strings."""
+    out = []
+    checks_ = raw.get("checks")
+    if not isinstance(checks_, list):
+        return out
+    for c in checks_:
+        if not isinstance(c, dict):
+            continue
+        out.append(
+            {
+                "id": str(c.get("id", "")),
+                "title": str(c.get("title", "")),
+                "status": str(c.get("status", "")),
+                "detail": str(c.get("detail", "")),
+            }
+        )
     return out
 
 
-class _BaseHandler(http.server.BaseHTTPRequestHandler):
-    """Minimal mixin so the handler body above stays terse."""
+def _public_manifest(m: dict) -> dict:
+    """The signed manifest, verbatim — a manifest is public by design.
 
-    protocol_version = "HTTP/1.1"
+    It ships inside every pack, is served at /catalog/, and its signature only
+    verifies if every signed field survives the trip. Trimming fields (the old
+    view dropped `signatures`/`createdAt`/`baseModel`, and popped a
+    `publicKey` that is actually called `pubkey`) left a third party unable to
+    re-verify what the API showed. Nothing in a manifest is private, so nothing
+    is dropped: `files`, `publisher.pubkey`, `signatures`, `createdAt` and
+    `baseModel` all stay.
+    """
+    return dict(m)
+
+
+def _dest_name(source: str) -> str:
+    """One safe directory name for a source: its stem, never `.`/`..`/dotfile.
+
+    `Path("...torrent").stem` is `".."`, so the payload used to land in the
+    *parent* of the download root; a source called `.bashrc` would collide with
+    a dotfile. Anything that is not a single, non-dot segment is refused.
+    """
+    stem = Path(source).stem
+    if not stem or stem in (".", "..") or stem.startswith(".") or len(Path(stem).parts) != 1:
+        raise WebError(f"cannot derive a safe download directory name from {source!r}")
+    return stem
+
+
+class _BaseHandler(netguard.GuardedHTTPRequestHandler):
+    """Minimal mixin so the handler body above stays terse.
+
+    The transport guards (per-request deadline, 408) live in
+    :class:`planula.netguard.GuardedHTTPRequestHandler` so `planula daemon`
+    gets exactly the same behaviour.
+    """
 
     def _json(self, code: int, obj) -> None:
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        netguard.security_headers(self)
         self.end_headers()
         self.wfile.write(body)
 
-    def _raw(self, code: int, body: bytes, ctype: str) -> None:
+    def _refuse(self, code: int, body: bytes) -> None:
+        """Deadline/busy replies keep the JSON wire format the UI parses."""
+        self.close_connection = True
+        payload = json.dumps({"error": body.decode("utf-8", "replace").strip()}).encode()
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            netguard.security_headers(self)
+            self.end_headers()
+            self.wfile.write(payload)
+        except OSError:
+            pass
+
+    def _raw(self, code: int, body: bytes, ctype: str, *, html: bool = False, extra=None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        netguard.security_headers(self, html=html, cache=bool(extra and "Cache-Control" in extra))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
     def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+        return netguard.read_json(self)
 
     def _token_ok(self, expected: str) -> bool:
         got = (
@@ -608,6 +998,10 @@ class _BaseHandler(http.server.BaseHTTPRequestHandler):
             or self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
         )
         return bool(got) and hmac.compare_digest(got, expected)
+
+    def _authenticated(self, expected: str | None) -> bool:
+        """True when no token is configured (--no-token) or the token matches."""
+        return expected is None or self._token_ok(expected)
 
     def log_message(self, *a):
         pass
