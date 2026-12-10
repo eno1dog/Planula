@@ -1,7 +1,7 @@
 # Quickstart
 
-Five minutes, two terminals, one model. This uses only your machine, so it works
-offline and does not depend on any public catalog.
+Two terminals and a few minutes, using only your machine. It works offline
+and does not depend on any public catalog.
 
 You need a model directory — any open-weight model you already have, or a small
 synthetic one for a dry run:

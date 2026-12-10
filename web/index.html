@@ -413,13 +413,15 @@
   <section id="checks" class="wrap" aria-labelledby="checks-title">
     <div class="split">
       <div>
-        <p class="kicker">A gate, not a badge</p>
-        <h2 id="checks-title">Twelve checks.<br>Eleven can fail a download.</h2>
+        <p class="kicker">What runs before install</p>
+        <h2 id="checks-title">Twelve checks.<br>Any failure stops the install.</h2>
         <p class="sub">
-          The twelfth, <code>chat-template</code>, only warns. A check that cannot run is
-          <code>skip</code>, never a silent pass, and every failure stops the install.
-          Format checks follow the file's real extension, not the label an attacker wrote
-          next to it.
+          <code>chat-template</code> is advisory and normally only warns.
+          <code>webseed-floor</code> is probed by <code>verify</code> and
+          <code>catalog verify</code>, not by <code>get</code>, so a finished download
+          does not wait on the network. A check that cannot run is <code>skip</code>,
+          never a silent pass. Format checks follow the file's real extension, not the
+          label an attacker wrote next to it.
         </p>
         <div class="note">
           <strong>What a signature does not prove.</strong> It proves who published these
@@ -454,7 +456,7 @@
 
   <section class="wrap" aria-labelledby="look-title">
     <p class="kicker">The node</p>
-    <h2 id="look-title">One page for the whole node.</h2>
+    <h2 id="look-title">What a node looks like in a browser.</h2>
     <p class="sub">
       A small web UI over the catalog other people fetch from. Paste a token to write;
       reads stay public.

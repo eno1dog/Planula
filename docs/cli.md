@@ -29,7 +29,7 @@ planula [--version] <command> [options]
 | `doctor` | Check Python, libraries, disk, HF cache, keys, catalog, daemon, Ollama, and ports. |
 | `catalog init` | Create an empty catalog (`index.json`, `manifests/`, `torrents/`, `revoked.json`). |
 | `catalog add` | Index a packed model directory into a catalog. |
-| `catalog list` | List a catalog's models with revision, licence, size and publisher. |
+| `catalog list` | List a catalog's models with revision, license, size and publisher. |
 | `catalog verify` | Verify every catalog entry; exits `1` on any failure. The CI gate. |
 | `catalog revoke` | Revoke a publisher key in a catalog. |
 

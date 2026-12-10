@@ -31,10 +31,10 @@ whoever pays the egress bill, and fragile when the host rate-limits, deplatforms
 or disappears.
 
 Torrenting fixes the bandwidth and availability problems. Redistribution is a
-licence question, not a piracy one: Apache-2.0, MIT and BSD allow it outright,
-and Llama, Gemma and Qwen allow it with conditions. Planula refuses licences
+license question, not a piracy one: Apache-2.0, MIT and BSD allow it outright,
+and Llama, Gemma and Qwen allow it with conditions. Planula refuses licenses
 that are not on an SPDX allowlist, and requires `--allow-restricted` plus the
-upstream LICENSE and NOTICE before it will pack a conditional one. The licence
+upstream LICENSE and NOTICE before it will pack a conditional one. The license
 is a required manifest field, gated repos are refused, and twelve checks run
 between the swarm and your disk.
 

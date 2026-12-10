@@ -71,11 +71,9 @@ nav:
       - BitTorrent v2 and libtorrent: reference/01-bittorrent-v2-and-libtorrent.md
       - Trust and manifests: reference/02-trust-and-manifests.md
       - Discovery, trackers, DHT: reference/03-discovery-tracker-dht.md
-      - Competitive landscape: reference/04-competitive-landscape.md
       - Local runner integration: reference/05-local-runner-integration.md
       - Legal and licensing: reference/06-legal-and-licensing.md
       - Seeding economics: reference/07-seeding-economics.md
-      - M0 playbook: reference/08-m0-playbook.md
       - M0 results: reference/09-m0-results.md
 
 markdown_extensions:

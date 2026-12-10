@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-14 · **Planula 0.1.0** · libtorrent 2.1.1.0 (PyPI wheel) · Python 3.13
 
-M0 goal (per `docs/reference/08-m0-playbook.md`): prove the core loop on one
+M0 goal: prove the core loop on one
 machine — pack → seed → get → verify → land — with a real open-weight model,
 plus independent-client interop.
 

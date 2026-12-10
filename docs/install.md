@@ -17,7 +17,7 @@ supported, and the packager will not pretend otherwise.
 
 ## From source
 
-`0.1.0` is not on PyPI yet, so this is the channel that cannot fail. Install
+`0.1.0` is not on PyPI yet, so this is the channel that works today. Install
 straight from the repository with [uv](https://docs.astral.sh/uv/):
 
 ```bash

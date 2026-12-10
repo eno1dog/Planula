@@ -163,7 +163,7 @@ planula 0.1.0 — install check
 │ libtorrent                │ ✓ ok      │ 2.1.3, v2 support                 │
 │ publisher key             │ ⚠ warn    │ none yet — `planula init`         │
 └───────────────────────────┴───────────┴───────────────────────────────────┘
-11 ok, 4 warnings, 0 failures
+12 ok, 4 warnings, 0 failures    (three rows shown)
 ```
 
 Warnings are fine — a fresh install has no key, no catalog and no daemon yet.
@@ -346,7 +346,8 @@ planula catalog verify ./catalog     # the gate: exits 1 on any failure
 
 For a shared community catalog, the workflow is a pull request against the
 catalog repo: add the manifest, torrent, and your endorsement file. CI runs
-`planula catalog verify`. No server, no account, moderation by review.
+`planula catalog verify`. The catalog is a git repository, so contributing needs
+an account on whatever host runs it; moderation is review, not a moderator.
 
 ### 4. Keep it alive
 
@@ -491,6 +492,7 @@ bytes exist.
 | `license` | Non-open-source licenses (protocol-level allowlist) |
 | `exec-risk` | Pickle-family files — `.bin/.pt/.pkl` execute code on load |
 | `payload-paths` | `../`, absolute paths, NUL bytes, symlinks escaping the root |
+| `format-labels` | A manifest label that disagrees with the file's real extension |
 | `gguf-format` | Bad magic, unsupported version, pathological tensor/key counts |
 | `safetensors-format` | Hostile headers: absurd lengths, out-of-bounds or overlapping regions |
 | `json-format` | Unparseable `config.json` and friends |
