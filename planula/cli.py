@@ -1279,12 +1279,16 @@ def get(
     # landing zones
     if m and "hf" in runners:
         snapshot = hf_cache.install_to_hf_cache(m["modelId"], m, dest, torrent_name)
-        console.print(f"[green]✓[/green] Installed to HF cache: {snapshot}")
+        console.print(f"[green]✓[/green] Installed to HF cache: {snapshot}", soft_wrap=True)
         ggufs = hf_cache.find_in_snapshot(snapshot, ".gguf")
         if ggufs:
             g = ggufs[0]
-            console.print(f"  llama.cpp: {hf_cache.llamacpp_hint(g)}")
-            console.print(f"  lmstudio: {hf_cache.lmstudio_import_hint(g, m['modelId'])}")
+            # soft_wrap: these are commands to copy, not prose to reflow.
+            console.print(f"  llama.cpp: {hf_cache.llamacpp_hint(g)}", soft_wrap=True)
+            console.print(
+                f"  lmstudio: {hf_cache.lmstudio_import_hint(g, m['modelId'])}",
+                soft_wrap=True,
+            )
         console.print(
             f"  load with transformers: from_pretrained({m['modelId']!r}, local_files_only=True)"
         )

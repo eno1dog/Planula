@@ -240,7 +240,10 @@ def install_to_hf_cache(
                 continue
             raise FileExistsError(f"refusing to replace a non-symlink: {link}")
         try:
-            link.symlink_to(os.path.relpath(blob, link.parent))
+            # Relative to the *resolved* cache root: `snapshot` above is resolved,
+            # so an unresolved blob path (macOS /tmp -> /private/tmp) produced
+            # a symlink with nine ".." segments that pointed back through /.
+            link.symlink_to(os.path.relpath(blob.resolve(), link.parent))
         except OSError:
             # Windows without developer mode or SeCreateSymbolicLink cannot make
             # symlinks. huggingface_hub falls back to a copy for the same reason;

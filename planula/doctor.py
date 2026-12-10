@@ -322,6 +322,16 @@ def _check_catalog() -> Check:
     from . import keys
 
     source = os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
+    if "://" not in source and not Path(source).exists():
+        # FileNotFoundError's own text repeats the absolute path, which reads
+        # badly next to the shortened one and buries the actual next step.
+        return Check(
+            "catalog",
+            "Catalog (optional)",
+            WARN,
+            "not created yet",
+            "`planula init` creates one; downloading works with --catalog URL.",
+        )
     try:
         index = cat.load_index(source)
     except Exception as e:  # noqa: BLE001
