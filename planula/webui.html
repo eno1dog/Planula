@@ -109,6 +109,10 @@
     padding: 10px 14px; font-size: 13px;
   }
   .authbar[hidden] { display: none; }
+  /* Let the sentence shrink so the button stays on the same line when there
+     is room; on a narrow screen it wraps under the text instead of pushing a
+     tall empty block. */
+  .authbar > span { flex: 1 1 240px; min-width: 0; }
   .authbar button { margin-left: auto; }
 
   /* ---------- catalog ---------- */
@@ -383,8 +387,8 @@
     <!-- CATALOG -->
     <section class="view" id="tab-catalog" role="tabpanel" aria-label="Catalog">
       <div class="authbar" id="authBar" hidden>
-        <span><b>This node is locked.</b> Downloads, publishing and endorsing need the write
-          token <code>planula web</code> printed.</span>
+        <span><b>This node is locked.</b> Writes need the token printed at startup — or the
+          one in <code>web.token</code>.</span>
         <button class="btn sm" id="authBarBtn">Unlock</button>
       </div>
       <div class="bar">
