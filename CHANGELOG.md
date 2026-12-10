@@ -57,13 +57,40 @@ changes are called out explicitly.
   `GOVERNANCE.md`, `MAINTAINERS.md`, `ROADMAP.md`, `CITATION.cff`, issue and PR
   templates.
 - `planula --version` and `planula doctor` for install diagnostics.
+- `planula catalog list [--json]` reads a local or served catalog and marks
+  revoked keys.
+- `planula status --json`, an id column, and `stop` accepting a unique id
+  prefix.
+- `python -m planula` as an entry point for containers without the console
+  script on `PATH`.
 - Standalone PyInstaller binaries per platform on each GitHub Release, with
   `SHA256SUMS.txt` and build provenance.
 
 ### Changed
 
+- `planula --help` groups commands by task and lists them in the order they are
+  needed.
+- `planula doctor` runs the installed entry point (or `python -m planula`),
+  not just module imports, and prints the next step that clears each warning.
+- Asking `get` for a torrent the node already has attaches to the existing
+  transfer; after `planula stop` it resumes from the pieces on disk. A
+  different destination is refused with the path the node already uses.
+- Verification verdicts persist across restarts and are scoped to the download
+  path and revision they describe. A resumed transfer only shows a verdict for
+  the same files.
 - `pyproject.toml` uses PEP 639 license expressions and declares classifiers,
   keywords, project URLs, and a `dev` extra.
+
+### Fixed
+
+- `recover()` no longer renames resume data that belongs to a different
+  download root (the resume directory is shared); it skips those blobs and
+  reports how many at startup.
+- A `None` or `bytes` path in `is_within` reads as outside the root instead of
+  raising `TypeError`.
+- A refused `--dest` no longer leaves an empty directory behind before the
+  daemon rejects it.
+- Long hints containing commands keep their paths on one line.
 
 ## [0.1.0] — 2026-11-15
 
