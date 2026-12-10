@@ -124,6 +124,12 @@ jobs:
           python -m venv .venv-test
           if [ "$RUNNER_OS" = "Windows" ]; then BIN=.venv-test/Scripts; else BIN=.venv-test/bin; fi
           "$BIN/python" -m pip install -U pip
+          # The artifact under test first, with no index and no deps: on a
+          # re-run after the version is on PyPI, "planula" would otherwise
+          # resolve to the index copy and this step would test the wrong
+          # thing. The second line adds only the dependencies, because the
+          # requirement is already satisfied by the wheel on disk.
+          "$BIN/python" -m pip install --no-index --no-deps --find-links dist planula
           "$BIN/python" -m pip install --find-links dist planula
           "$BIN/python" -m pip check
           "$BIN/planula" --version
@@ -216,7 +222,9 @@ jobs:
           enable-cache: true
           python-version: ${{ env.PYTHON_VERSION }}
       - run: uv sync --locked --no-dev
-      - run: uv pip install pyinstaller
+      # Pinned: an unpinned build tool makes the binary differ between two
+      # runs of the same tag, and provenance then attests to the wrong thing.
+      - run: uv pip install "pyinstaller==6.22.3"
       - name: build
         run: uv run pyinstaller packaging/pyinstaller/planula.spec --distpath dist/bin --workpath build/pyinstaller --clean
       - name: smoke test
