@@ -1129,14 +1129,24 @@ def get(
     model_id = m["modelId"] if m else (src_path.stem if src_path else "magnet-download")
     if dest is None:
         dest = DEFAULT_DOWNLOADS / model_id.replace("/", "__")
+    # Absolute from here on. The daemon resolves `dest` (and a relative
+    # .torrent path) against *its* working directory, so `--dest ./downloads`
+    # used to land the files next to whatever directory the daemon was
+    # started in, which is not what the person typing the command meant.
+    dest = Path(dest).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
+    dest = dest.resolve()
 
     # --- transfer: daemon if available, else inline ---------------------------
     alive = None if no_daemon else dm.ping(daemon_url_opt)
     if alive is not None:
         # always a download here; seed_mode is only for `planula seed`
+        # A relative source is resolved here, not in the daemon's cwd.
+        daemon_source = (
+            source if source.startswith("magnet:") else str(Path(source).expanduser().resolve())
+        )
         try:
-            res = dm.add(daemon_url_opt, source, str(dest), peers=peer, seed=False)
+            res = dm.add(daemon_url_opt, daemon_source, str(dest), peers=peer, seed=False)
         except urllib.error.HTTPError as e:
             # The daemon confines writes to its download root; say why rather
             # than printing a traceback for what is usually a `--downloads` typo.
