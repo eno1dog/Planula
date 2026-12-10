@@ -67,8 +67,18 @@ def _version() -> str:
 
 def _python_floor() -> str:
     requires = _pyproject()["project"].get("requires-python", ">=3.11")
-    # ">=3.11" -> "3.11+"; keep it short, that is all a badge can say.
-    return requires.replace(">=", "").replace(" ", "") + "+"
+    # ">=3.11,<3.14" -> "3.11-3.13": the upper bound is exclusive, so the last
+    # supported minor is one below it. A bare floor becomes "3.11+".
+    parts = [p.strip() for p in requires.split(",")]
+    lower = next((p[2:] for p in parts if p.startswith(">=")), "3.11")
+    upper = next((p[1:] for p in parts if p.startswith("<") and not p.startswith("<=")), "")
+    if upper:
+        try:
+            major, minor = upper.split(".")[:2]
+            return f"{lower}-{major}.{int(minor) - 1}"
+        except ValueError:
+            return f"{lower}+"
+    return f"{lower}+"
 
 
 def _values() -> dict:

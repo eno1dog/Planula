@@ -32,6 +32,9 @@ npx wrangler@3 pages deploy dist-site --project-name planula-dev --branch main
 
 The production alias is <https://planula-dev.pages.dev/>. Each deploy also gets
 an immutable preview URL (`https://<hash>.planula-dev.pages.dev`).
+`scripts/deploy_site.sh` does the build and deploy in one step and refuses to
+run when wrangler is not logged in; `PLANULA_PAGES_PROJECT` overrides the
+project name.
 
 Wrangler 4 needs Node 22.19+; `wrangler@3` is used here because it runs on the
 Node already installed. `npx wrangler login` (once) stores an OAuth token under

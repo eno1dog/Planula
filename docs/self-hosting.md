@@ -115,6 +115,21 @@ The units are hardened (`ProtectSystem=strict`, `ProtectHome=true`,
 `NoNewPrivileges`, a restricted address-family list) and keep the control API on
 loopback. If you change a flag, change the unit in the same commit.
 
+A proxied deployment needs two settings that the unit only points at. Put them
+in `/etc/planula/web.env` (mode `0600`, loaded by `EnvironmentFile=`):
+
+```bash
+PLANULA_TOKEN=<openssl rand -hex 16>
+PLANULA_ALLOWED_HOSTS=planula.example.com
+```
+
+`PLANULA_ALLOWED_HOSTS` is not optional behind Caddy or nginx: the node sees
+`Host: 127.0.0.1` from the proxy otherwise, rejects the forwarded public name,
+and answers `421 Misdirected Request` to every request. Without
+`PLANULA_TOKEN` the node generates `/var/lib/planula/web.token` (mode `0600`) on
+first start; read it once to paste into the UI. Do not use `--no-token` behind a
+proxy.
+
 ## What to back up
 
 | Path | Why |
