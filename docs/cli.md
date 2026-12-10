@@ -269,9 +269,10 @@ and tests.
 planula doctor [--json]
 ```
 
-Checks Python, libtorrent and v2 support, PyNaCl, RFC 8785, the state directory,
-free disk, the HF cache filesystem, a publisher key, a catalog, a running
-daemon, Ollama, and the default ports. Exit code `1` if any check fails;
+Checks Python, libtorrent and v2 support, PyNaCl, RFC 8785, the installed
+`planula` entry point (by running it), the state directory, free disk, the HF
+cache filesystem, a publisher key, a catalog, a running daemon, Ollama, and the
+default ports. Exit code `1` if any check fails;
 warnings are optional components and do not fail.
 
 ## `catalog`

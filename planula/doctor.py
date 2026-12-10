@@ -13,6 +13,7 @@ import os
 import platform
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -364,6 +365,44 @@ def _check_ports() -> Check:
     return Check("ports", "Default ports", OK, "7337, 7338, 8080 free on 127.0.0.1")
 
 
+def _check_entry_point() -> Check:
+    """Run the installed console script, not this interpreter's imports.
+
+    A package can import cleanly here and still be dead for the user: an
+    undeclared module imported lazily inside `main()` (which happened once)
+    passes every module check above and fails on the first command. The only
+    honest check is to execute the thing the PATH resolves to.
+    """
+    exe = shutil.which("planula")
+    if exe is None:
+        return Check(
+            "cli",
+            "CLI entry point",
+            WARN,
+            "planula is not on PATH",
+            "Run `planula doctor` from the environment that has it, or reinstall: "
+            "`uv tool install --force planula` / `pipx reinstall planula`.",
+        )
+    try:
+        proc = subprocess.run(
+            [exe, "--version"], capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        return Check("cli", "CLI entry point", FAIL, f"cannot run {exe}: {e}", "Reinstall Planula.")
+    lines = (proc.stdout + proc.stderr).strip().splitlines()
+    last = lines[-1] if lines else "no output"
+    if proc.returncode != 0 or not last.lower().startswith("planula"):
+        return Check(
+            "cli",
+            "CLI entry point",
+            FAIL,
+            f"`{exe} --version` exited {proc.returncode}: {last}",
+            "The install is broken: reinstall with `uv tool install --force planula` "
+            "or `pipx reinstall planula`.",
+        )
+    return Check("cli", "CLI entry point", OK, last)
+
+
 def run_checks() -> Report:
     checks = [
         _check_python(),
@@ -373,6 +412,7 @@ def run_checks() -> Report:
         _check_module("rfc8785", "RFC 8785 canonical JSON"),
         _check_module("typer", "Typer CLI"),
         _check_module("rich", "Rich terminal UI"),
+        _check_entry_point(),
         _check_home(),
         _check_disk(),
         _check_hf_cache(),

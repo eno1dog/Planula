@@ -143,9 +143,10 @@ Windows on those versions — there is no compiler step and no system
 `libtorrent` to install.
 
 **After installing, run the doctor.** It checks the things that actually break:
-libtorrent import and v2 support, disk space, HF cache writability, publisher
-keys, catalog validity, a running daemon, Ollama's model store, and whether the
-default control ports 7337/7338/8080 are free. (6881 is the peer port; it is
+the installed `planula` command (by running it), libtorrent import and v2
+support, disk space, HF cache writability, publisher keys, catalog validity, a
+running daemon, Ollama's model store, and whether the default control ports
+7337/7338/8080 are free. (6881 is the peer port; it is
 expected to be in use while a daemon is seeding, so the doctor does not probe it.)
 
 ```bash
