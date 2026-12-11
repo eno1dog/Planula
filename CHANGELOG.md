@@ -89,6 +89,11 @@ changes are called out explicitly.
 
 ### Fixed
 
+- The TOFU pin store is looked up in `$PLANULA_HOME` when a pin is read or
+  written, not once when the module is imported. A process that sets the
+  variable after import — a test suite, an embedding, a wrapper that switches
+  homes — used to pin into the home it started with, so the next run saw a pin
+  it never wrote and refused a genuine publisher.
 - A model resolved through a catalog keeps its signed manifest beside the cached
   torrent, so fetching that cached torrent again still checks the publisher.
   Before, only a `manifest.json` in the same directory counted, and the flat

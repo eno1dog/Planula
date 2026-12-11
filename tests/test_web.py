@@ -132,7 +132,16 @@ def test_publish_browse_get_verify(ui, content, webseed):
     models = listing["models"]
     assert [m["modelId"] for m in models] == ["acme/sharemodel"]
     assert models[0]["license"] == "Apache-2.0"
-    assert models[0]["webseedHealth"][0]["ok"] is True
+    # The health probe runs off the request thread and answers "checking…"
+    # until it lands, so the browser polls; wait the same way it does.
+    deadline = time.monotonic() + 30
+    health = models[0]["webseedHealth"][0]
+    while health["ok"] is None and time.monotonic() < deadline:
+        time.sleep(0.25)
+        code, listing = _get(base, "/api/catalog")
+        assert code == 200
+        health = listing["models"][0]["webseedHealth"][0]
+    assert health["ok"] is True, health
 
     # detail endpoint serves the manifest
     code, detail = _get(base, "/api/catalog/acme%2Fsharemodel")

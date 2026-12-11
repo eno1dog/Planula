@@ -156,7 +156,9 @@ def test_webseed_probe(packed, tmp_path, signing_key):
     mfile.write_text(json.dumps(m))
 
     try:
-        report = cat.verify(str(cdir), check_webseeds=True)
+        # the webseed is loopback; the probe refuses private addresses unless
+        # the caller opts in, and this test's whole point is the 206 check.
+        report = cat.verify(str(cdir), check_webseeds=True, allow_private_webseeds=True)
         assert report[0]["ok"], report
         assert report[0]["webseeds"][0]["ok"], report[0]["webseeds"]
     finally:

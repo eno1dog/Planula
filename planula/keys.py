@@ -32,6 +32,20 @@ KEY_FILE = KEYS_DIR / "publisher.json"
 TOFU_FILE = DEFAULT_DIR / "known_publishers.json"
 
 
+def _tofu_file() -> Path:
+    """The pin store belonging to the home in force *now*.
+
+    ``TOFU_FILE`` is resolved at import, which is right for a CLI process and
+    wrong for anything that sets ``PLANULA_HOME`` later: a test suite, an
+    embedding program, a wrapper that switches homes. Pinning into a home the
+    caller is not looking at is the one mistake this store cannot recover from
+    — the next run sees a pin it never wrote and refuses a genuine publisher.
+    """
+    env = os.environ.get("PLANULA_HOME")
+    base = Path(env) if env else Path.home() / ".planula"
+    return base / "known_publishers.json"
+
+
 class KeyMismatchError(Exception):
     """A publisher's key differs from the locally pinned key (possible spoof)."""
 
@@ -179,21 +193,22 @@ def _record_pin(known: dict, org: str, pubkey_b64: str) -> None:
     known[org] = {"pubkey": pubkey_b64, "keyId": key_id(pubkey_b64)}
 
 
-def pin_publisher(org: str, pubkey_b64: str, store: Path = TOFU_FILE) -> None:
+def pin_publisher(org: str, pubkey_b64: str, store: Path | None = None) -> None:
     """Record a trusted pubkey for ``org`` (atomic + 0600).
 
     The read and the write both happen under the store lock, so a concurrent
     pin for a different org cannot be lost between them.
     """
-    store = Path(store)
+    store = _tofu_file() if store is None else Path(store)
     with _pin_lock(store):
         known = _load_tofu(store)
         _record_pin(known, org, pubkey_b64)
         fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
 
 
-def get_pinned(org: str, store: Path = TOFU_FILE) -> str | None:
+def get_pinned(org: str, store: Path | None = None) -> str | None:
     """Return the pinned pubkey (b64) for org, or None if not pinned."""
+    store = _tofu_file() if store is None else Path(store)
     entry = _load_tofu(store).get(org)
     if entry is None:
         return None
@@ -208,7 +223,7 @@ def get_pinned(org: str, store: Path = TOFU_FILE) -> str | None:
 def verify_or_pin(
     org: str,
     pubkey_b64: str,
-    store: Path = TOFU_FILE,
+    store: Path | None = None,
     accept_new_key: bool = False,
 ) -> None:
     """TOFU check: pin on first use; abort on mismatch unless accepted.
@@ -216,7 +231,7 @@ def verify_or_pin(
     The read, the decision and the write happen under one lock so two racing
     processes cannot each pin a different key for the same org.
     """
-    store = Path(store)
+    store = _tofu_file() if store is None else Path(store)
     with _pin_lock(store):
         known = _load_tofu(store)
         entry = known.get(org)
