@@ -658,9 +658,13 @@
         </p>
         <div class="note">
           <strong>What a signature does not prove.</strong> It proves who published these
-          bytes. It does not prove the weights are safe to load, or that the license claim
-          is true. Read the <a href="/docs/trust-model/">trust model</a> before running
-          anything you did not pack yourself.
+          bytes. It does not prove the weights are safe to load, that they are the model the
+          name promises, or that the license claim is true. Read the
+          <a href="/docs/trust-model/">trust model</a> before running anything you did not
+          pack yourself. If you already have a copy,
+          <a href="/docs/cli/#identity"><code>planula identity --compare</code></a> reads both
+          containers and says whether the shapes and the vocabulary agree — which cannot
+          prove two models are the same, but can prove they are not.
         </div>
       </div>
 
