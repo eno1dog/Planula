@@ -44,9 +44,13 @@ def test_install_to_hf_cache(tmp_path):
 
 
 def test_snapshot_relpath():
-    assert hf_cache.snapshot_relpath("mymodel/a/b.gguf", "mymodel") == "a/b.gguf"
+    # The result is joined onto a directory, so it carries the native
+    # separator; manifest paths are always forward-slashed.
+    from pathlib import Path
+
+    assert hf_cache.snapshot_relpath("mymodel/a/b.gguf", "mymodel") == str(Path("a/b.gguf"))
     assert hf_cache.snapshot_relpath("single.gguf", "single.gguf") == "single.gguf"
-    assert hf_cache.snapshot_relpath("x/a.gguf", "other") == "x/a.gguf"  # prefix mismatch: keep
+    assert hf_cache.snapshot_relpath("x/a.gguf", "other") == str(Path("x/a.gguf"))
 
 
 def test_modelfile(tmp_path):

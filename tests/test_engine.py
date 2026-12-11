@@ -15,6 +15,27 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _assert_payload(path, expected: bytes) -> None:
+    """Compare a downloaded file to what was seeded, without a 2 MB diff.
+
+    Two multi-megabyte byte strings in a failing assert make pytest build a
+    sequence diff that can outlive the job's timeout; a first-offset report
+    says more in one line and costs one pass.
+    """
+    assert path.is_file(), f"{path} was not written"
+    got = path.read_bytes()
+    if got == expected:
+        return
+    assert len(got) == len(expected), f"{path}: {len(got)} bytes, expected {len(expected)}"
+    first = next(i for i, (a, b) in enumerate(zip(got, expected, strict=True)) if a != b)
+    differing = sum(1 for a, b in zip(got, expected, strict=True) if a != b)
+    pytest.fail(
+        f"{path}: {differing} of {len(expected)} bytes differ, first at offset {first}\n"
+        f"  got  {got[first : first + 24].hex()}\n"
+        f"  want {expected[first : first + 24].hex()}"
+    )
+
+
 @pytest.fixture()
 def content(tmp_path):
     d = tmp_path / "swarmtest"
@@ -52,12 +73,7 @@ def test_two_session_transfer(content, tmp_path):
     # 4. downloaded bytes must match the seeder's exactly
     src = seed_dir / content.name / "weights.safetensors"
     dst = dl_dir / content.name / "weights.safetensors"
-    assert dst.is_file()
-    # Compare digests, not the bytes: two 2 MB values in a failing assert make
-    # pytest build a megabyte-scale diff, which on a slow runner outlives the
-    # job's timeout and hides every other failure in the run.
-    assert dst.stat().st_size == src.stat().st_size
-    assert _digest(dst.read_bytes()) == _digest(src.read_bytes())
+    _assert_payload(dst, src.read_bytes())
     readme_dst = dl_dir / content.name / "README.md"
     assert readme_dst.read_text() == "# swarm test\n"
 
@@ -139,7 +155,6 @@ def test_webseed_floor(content, tmp_path):
         engine.run_until_complete(dl_ses, dl_handle, timeout=120)
 
         got = dl_dir / content.name / "weights.safetensors"
-        assert got.stat().st_size == 2_000_000
-        assert _digest(got.read_bytes()) == _digest(b"\x5a" * 2_000_000)
+        _assert_payload(got, b"\x5a" * 2_000_000)
     finally:
         server.shutdown()

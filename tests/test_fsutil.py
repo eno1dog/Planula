@@ -3,17 +3,29 @@
 from __future__ import annotations
 
 import stat
+import sys
 
 import pytest
 from planula import fsutil
 
+# Windows has no POSIX mode bits: chmod only toggles the read-only attribute and
+# stat() reports 0o666 for every file. Access there is decided by NTFS ACLs
+# inherited from the profile directory, so these two assertions can only hold
+# on a POSIX filesystem.
+posix_modes = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows has no POSIX mode bits; NTFS ACLs decide access",
+)
 
+
+@posix_modes
 def test_atomic_write_is_0644_by_default(tmp_path):
     """Catalog files, manifests and torrents are meant to be served or committed."""
     p = fsutil.atomic_write_text(tmp_path / "index.json", "{}")
     assert stat.S_IMODE(p.stat().st_mode) == 0o644
 
 
+@posix_modes
 def test_atomic_write_honours_an_explicit_private_mode(tmp_path):
     p = fsutil.atomic_write_text(tmp_path / "token", "secret", mode=0o600)
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
