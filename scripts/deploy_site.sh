@@ -32,7 +32,7 @@ if ! npx --yes wrangler@3 whoami >/dev/null 2>&1; then
     exit 2
 fi
 
-uv run python scripts/build_site.py
+uv run --group docs python scripts/build_site.py
 
 # Wrangler reads _headers and _redirects from the output root, which is why
 # they are copied into dist-site/ instead of living at the repo root.

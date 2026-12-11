@@ -191,6 +191,27 @@ Planula explicitly does not provide:
 - **A trusted catalog.** The catalog is a convenience. If it disappears, the
   manifests and torrents you already have still work.
 
+## Known limits of a self-hosted node
+
+Three are worth knowing before you put `planula web` behind a public proxy:
+
+- **The catalog listing is unauthenticated work.** `/api/catalog` reads the
+  index and every manifest, and verifies every endorsement for every model.
+  The result is cached for five seconds and rebuilt under one lock, so the cost
+  is bounded per five seconds rather than per request — but a large endorsement
+  store still makes that one rebuild expensive. Keep it small or put the node
+  behind a cache.
+- **One thread per connection, capped at 128.** A client that keeps that many
+  connections open, sending only enough to stay alive, gets a 503 for everyone
+  else until they close. The cap is a backstop against runaway threads, not a
+  defence against a deliberate flood; terminate at a proxy that limits
+  connections per address.
+- **A hostname that resolves privately counts as your choice.** `planula get
+  --catalog http://your-mirror/` is allowed to reach a private address because
+  the URL came from you, and that decision is made from the DNS answer. Name
+  resolution you do not control can therefore point a request at your LAN. Use
+  an address you can see, and keep catalogs you do not control on public hosts.
+
 The full threat model, including parser denial-of-service, SSRF, and archive
 extraction, is in [SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md).
 To report a vulnerability, use private reporting, never a public issue.
