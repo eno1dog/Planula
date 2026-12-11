@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import fsutil, keys
+from . import fsutil, hf_cache, keys
 from . import manifest as mf
 from . import torrent as tr
 
@@ -47,6 +47,7 @@ def pack_model(
     v2_only: bool = False,
     allow_restricted: bool = False,
     out: Path | None = None,
+    upstream: dict | None = None,
     publisher: dict | None = None,
     signing_key=None,
     auto_keygen: bool = True,
@@ -129,6 +130,7 @@ def pack_model(
         org=org,
         publisher_pubkey_b64=publisher["public"],
         allow_restricted=allow_restricted,
+        upstream=upstream or hf_cache.upstream_of(content),
     )
     mf.sign_manifest(m, signing_key)
     manifest_path = mf.save_manifest(m, out / "manifest.json")

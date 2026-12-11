@@ -362,3 +362,45 @@ def test_a_pin_records_when_it_was_made(signing_key, files, tmp_path):
     entry = keys.load_pins(store)["test"]
     assert entry["keyId"] == keys.key_id(pub)
     assert entry["pinnedAt"].endswith("+00:00")
+
+
+def test_upstream_is_validated_when_present(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    good = {"repoId": "acme/model", "commit": "a" * 40, "path": "sub"}
+    m = mf.build_manifest(
+        model_id="test/model",
+        files=files,
+        license_spdx="Apache-2.0",
+        publisher_pubkey_b64=pub,
+        upstream=good,
+    )
+    mf.sign_manifest(m, signing_key)
+    mf.check_shape(m)
+    for bad in (
+        {"repoId": "acme/model", "commit": "A" * 40},
+        {"repoId": "acme/model", "commit": "a" * 39},
+        {"repoId": "not a repo", "commit": "a" * 40},
+        {"repoId": "acme/model", "commit": "a" * 40, "path": "../escape"},
+    ):
+        m = mf.build_manifest(
+            model_id="test/model",
+            files=files,
+            license_spdx="Apache-2.0",
+            publisher_pubkey_b64=pub,
+            upstream=bad,
+        )
+        mf.sign_manifest(m, signing_key)
+        with pytest.raises(mf.VerificationError):
+            mf.check_shape(m)
+
+
+def test_upstream_is_detected_inside_a_hf_snapshot(tmp_path):
+    from planula import hf_cache
+
+    commit = "b" * 40
+    snap = tmp_path / "models--acme--seven" / "snapshots" / commit / "sub"
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text("{}")
+    found = hf_cache.upstream_of(snap)
+    assert found == {"repoId": "acme/seven", "commit": commit, "path": "sub"}
+    assert hf_cache.upstream_of(tmp_path) is None

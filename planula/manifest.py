@@ -262,6 +262,7 @@ def build_manifest(
     org: str | None = None,
     publisher_pubkey_b64: str | None = None,
     allow_restricted: bool = False,
+    upstream: dict | None = None,
 ) -> dict:
     if "/" not in model_id:
         raise ManifestError(f"model id must look like org/name, got {model_id!r}")
@@ -286,6 +287,10 @@ def build_manifest(
         "revision": revision_for(files),
         "description": description,
         "baseModel": base_model,
+        # Only present when the payload came from a named upstream revision.
+        # A pack of a local directory has nothing to bind to, and inventing a
+        # field would be a claim about provenance nobody made.
+        **({"upstream": upstream} if upstream else {}),
         # "redistributable" means unconditionally so; a restricted license
         # that the publisher opted into is recorded as conditional, not as a
         # blanket grant the publisher cannot make.
@@ -356,6 +361,23 @@ def check_shape(manifest: dict) -> None:
         raise VerificationError(f"manifest modelId is not org/name: {model_id!r}")
     if not isinstance(manifest.get("revision"), str):
         raise VerificationError("manifest has no revision")
+    upstream = manifest.get("upstream")
+    if upstream is not None:
+        if not isinstance(upstream, dict):
+            raise VerificationError("manifest upstream is not an object")
+        repo = upstream.get("repoId")
+        if not isinstance(repo, str) or not MODEL_ID_RE.match(repo):
+            raise VerificationError(f"manifest upstream.repoId is not org/name: {repo!r}")
+        commit = upstream.get("commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise VerificationError("manifest upstream.commit is not a 40-hex git sha")
+        rel = upstream.get("path", "")
+        if not isinstance(rel, str):
+            raise VerificationError("manifest upstream.path is not a string")
+        if rel:
+            bad = check_rel_path(rel)
+            if bad:
+                raise VerificationError(f"manifest upstream.path {rel!r}: {bad}")
     digest = manifest.get("manifestDigest")
     if digest is not None and (not isinstance(digest, str) or not SHA256_RE.match(digest)):
         raise VerificationError("manifest manifestDigest is not a lowercase hex sha256")

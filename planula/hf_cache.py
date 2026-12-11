@@ -30,6 +30,9 @@ from . import fsutil
 
 REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 REVISION_RE = re.compile(r"^[0-9a-f]{16}$")
+# A Hugging Face commit is a full 40-hex git SHA; the local cache slot
+# Planula writes is the 16-hex revision above. Do not confuse them.
+HF_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 BLOB_BUFSIZE = 1 << 20
 BLOB_STAGE_ATTEMPTS = 8
@@ -277,3 +280,32 @@ def lmstudio_import_hint(gguf_path: Path, repo_id: str) -> str:
 
 def llamacpp_hint(gguf_path: Path) -> str:
     return f"llama-server -m {gguf_path}"
+
+
+def upstream_of(path: Path | str) -> dict | None:
+    """If this path lives in an HF cache snapshot, name the immutable revision.
+
+    The layout is ``models--<org>--<name>/snapshots/<commit>/<relpath>``. A
+    branch moves; a commit does not. Recording the commit inside the signed
+    manifest turns "the bytes I signed" into "the bytes I signed, at revision X
+    of repo Y", which is the one claim a digest cannot make on its own.
+    """
+    p = Path(path).expanduser().resolve()
+    for candidate in [p, *p.parents]:
+        if not HF_COMMIT_RE.match(candidate.name):
+            continue
+        if candidate.parent.name != "snapshots":
+            continue
+        repo_dir = candidate.parent.parent
+        if not repo_dir.name.startswith("models--"):
+            continue
+        repo_id = repo_dir.name[len("models--") :].replace("--", "/", 1)
+        if not REPO_ID_RE.match(repo_id):
+            return None
+        rel = p.relative_to(candidate)
+        return {
+            "repoId": repo_id,
+            "commit": candidate.name,
+            "path": "" if str(rel) == "." else rel.as_posix(),
+        }
+    return None

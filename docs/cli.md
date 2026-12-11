@@ -81,6 +81,7 @@ planula pack CONTENT --name ORG/NAME --license SPDX [options]
 | `--out` | `./<org>__<name>.planula` | Output directory. |
 | `--webseed` | none | Webseed root URL. Repeatable. |
 | `--base-model` | none | Upstream base model id, recorded in the manifest. |
+| `--upstream` | auto | `org/name@<40-hex commit>` — the immutable source revision. Detected automatically when the payload is inside a Hugging Face cache snapshot. |
 | `--description` | `""` | Free text shown in the catalog and web UI. |
 | `--v2-only` | off | Pure v2 torrent. Smaller swarm: older clients cannot join. |
 | `--allow-restricted` | off | Permit a restricted license, if `LICENSE` and `NOTICE` are in the payload. |

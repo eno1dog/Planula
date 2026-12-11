@@ -58,6 +58,13 @@ are torrent-relative, so a pack of `./my-model` lists `my-model/weights.gguf`.
 A single-file payload (for example one `.gguf`) packs flat, with no wrapper
 directory.
 
+If the payload was packed from a Hugging Face cache snapshot
+(`models--org--name/snapshots/<commit>/…`), the manifest records
+`upstream: {repoId, commit, path}`. A branch moves and a commit does not, so
+this is the field that answers "which revision of which repo is this", which no
+digest can answer by itself. `--upstream org/name@<commit>` sets it for payloads
+that came from somewhere else.
+
 `revision` is the first 16 hex characters of `sha256(SHA256SUMS)`. It is stable
 for identical file sets and doubles as the Hugging Face cache snapshot id, so the
 same release lands in the same cache slot on every machine. `manifestDigest` is

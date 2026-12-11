@@ -1046,6 +1046,12 @@ def pack(
     out: Path = typer.Option(None, "--out", help="Output dir (default: ./<safe-name>.planula)"),
     webseed: list[str] = typer.Option(None, "--webseed", help="Webseed URL root (repeatable)"),
     base_model: str = typer.Option(None, "--base-model", help="Upstream base model id"),
+    upstream: str = typer.Option(
+        None,
+        "--upstream",
+        help="Pin the source revision: org/name@<40-hex commit>. Detected "
+        "automatically when the payload is inside a Hugging Face cache snapshot.",
+    ),
     description: str = typer.Option("", "--description"),
     v2_only: bool = typer.Option(False, "--v2-only", help="Pure v2 torrent (smaller swarm)"),
     allow_restricted: bool = typer.Option(
@@ -1071,6 +1077,14 @@ def pack(
         )
         raise typer.Exit(2)
 
+    upstream_ref = None
+    if upstream:
+        repo, _, commit = upstream.partition("@")
+        if "/" not in repo or len(commit) != 40 or not all(c in "0123456789abcdef" for c in commit):
+            err.print("[red]--upstream must look like org/name@<40-hex commit>[/red]")
+            raise typer.Exit(2)
+        upstream_ref = {"repoId": repo, "commit": commit, "path": ""}
+
     content = Path(content).resolve()
     _ensure_publisher()  # keygen on first run; keys are loaded inside pack_model
     if out is None:
@@ -1093,6 +1107,7 @@ def pack(
             v2_only=v2_only,
             allow_restricted=allow_restricted,
             out=out,
+            upstream=upstream_ref,
             progress=prog,
         )
     except publish.PublishError as e:
@@ -1121,6 +1136,9 @@ def pack(
     t.add_row("v1 infohash", creation.info_hash_v1 or "—")
     t.add_row("v2 infohash", creation.info_hash_v2 or "—")
     t.add_row("hybrid", "yes" if (creation.info_hash_v1 and creation.info_hash_v2) else "no")
+    up = result.manifest.get("upstream") or {}
+    if up.get("repoId"):
+        t.add_row("upstream", f"{up['repoId']} @ {up['commit'][:12]}")
     console.print(t)
     # Never soft-wrap a magnet: the line is meant to be copied, and a wrap
     # inside the URI breaks it in terminals and transcripts.

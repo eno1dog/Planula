@@ -23,6 +23,12 @@ assets and the PyPI upload are cut from this commit; until they exist,
   because the signature really was valid. `catalog verify` already made those
   comparisons; `get` did not. Both go through one `bind_entry()` now, and the
   refusal names both the model you asked for and the one that was signed.
+- **A pack can name the upstream revision it came from.** When the content
+  sits in a Hugging Face cache snapshot, `pack` records `repoId`, `commit` and
+  the relative path inside the snapshot in the signed manifest; `--upstream
+  org/name@<commit>` does the same by hand. Branches move, commits do not, so
+  this binds the signed bytes to an immutable revision of a named repository —
+  the one part of "which model is this" that a digest cannot state.
 - **First contact is now checkable out loud.** `planula keys fingerprint`
   prints a 24-digit safety number for a key, and `--all` shows every pin with
   its age. TOFU has no defence against a catalog that serves the wrong key on
