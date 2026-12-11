@@ -5,6 +5,7 @@ miniature (no tracker, no DHT, no webseed: pure peer transfer)."""
 from __future__ import annotations
 
 import hashlib
+import time
 
 import pytest
 from planula import engine
@@ -155,6 +156,21 @@ def test_webseed_floor(content, tmp_path):
         engine.run_until_complete(dl_ses, dl_handle, timeout=120)
 
         got = dl_dir / content.name / "weights.safetensors"
-        _assert_payload(got, b"\x5a" * 2_000_000)
+        expected = b"\x5a" * 2_000_000
+        # is_seeding can be reported while the disk thread is still flushing;
+        # on Windows a fresh handle has read zero-filled stretches of a file
+        # that libtorrent has already hash-checked. Flush and look again before
+        # calling it a bad download.
+        deadline = time.monotonic() + 30
+        while True:
+            if got.read_bytes() == expected:
+                break
+            if time.monotonic() > deadline:
+                _assert_payload(got, expected)  # reports count and first offset
+            try:
+                dl_handle.flush_cache()
+            except Exception:  # noqa: BLE001 — flush is best effort
+                pass
+            time.sleep(0.25)
     finally:
         server.shutdown()
