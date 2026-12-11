@@ -206,6 +206,12 @@ Three are worth knowing before you put `planula web` behind a public proxy:
   else until they close. The cap is a backstop against runaway threads, not a
   defence against a deliberate flood; terminate at a proxy that limits
   connections per address.
+- **A failed download is not deleted.** libtorrent writes payload files at
+  their final paths while the transfer runs, so a manifest or check failure
+  stops the *landing* step (HF cache, Ollama) but leaves the bytes in the
+  download directory. `get` says where they are; treat that path as untrusted
+  until `planula verify --content` passes on it. A staging directory would
+  remove the distinction, but it also doubles peak disk use for a 70 GB model.
 - **Only an address you typed counts as your choice.** `planula get --catalog
   http://10.0.0.5:8080/catalog/` and `http://localhost:8080/catalog/` reach a
   private address without a flag, because the URL names one. A *hostname* that

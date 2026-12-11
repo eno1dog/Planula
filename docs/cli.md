@@ -294,6 +294,10 @@ Serves files with HTTP Range support, which BEP 19 requires. For production,
 put an object store or nginx in front instead: this command is for self-hosting
 and tests.
 
+The server applies the same Host allowlist as the rest of the node, so a page
+that rebinds its own domain to your address gets `421`. To serve a public name,
+list it in `PLANULA_ALLOWED_HOSTS`; an IP literal always works.
+
 ## `doctor`
 
 ```bash
@@ -347,7 +351,7 @@ Prints the parsed metadata as JSON.
 | `PLANULA_HOME` | `~/.planula` | State root: keys, downloads, daemon, default catalog. |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for `get`, `verify`, `catalog`, and `web`. |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon URL for `status`, `stop`, and `get`. |
-| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon`; a `--dest` outside it is refused. `web` takes `--downloads`. |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get` and `daemon`; a `--dest` outside the daemon's root is refused. `web` takes `--downloads`. |
 | `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: read from (or created in) `$PLANULA_HOME/web.token`. |
 | `PLANULA_ALLOWED_HOSTS` | the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
 | `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`. |

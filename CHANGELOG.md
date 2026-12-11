@@ -91,6 +91,25 @@ First public release: the whole loop, end to end.
 - Every GitHub Actions `uses:` is pinned to a commit SHA, checked by
   `scripts/check_actions_pinned.py` in CI. The PyPI publish step previously ran
   from a mutable branch.
+- Outbound fetches have one wall-clock deadline for every hop and body read,
+  so a server that drips a byte just inside each socket timeout can no longer
+  pin the calling thread forever.
+- An IPv6 address is judged by the IPv4 it carries: NAT64
+  (`64:ff9b::7f00:1`), 6to4, Teredo and IPv4-compatible forms are unwrapped
+  and checked, because `is_global` treats some of them as public on some
+  CPython releases.
+- `webseed` uses the same Host allowlist, per-request deadline and pre-thread
+  concurrency cap as `web` and `daemon`. A rebinding page previously got a
+  same-origin view of every file under the served directory.
+- Torrent metadata is checked by Planula before any byte is written: a file
+  named with `..`, a backslash, a drive letter or a control character is
+  refused when the metadata arrives, including for magnets.
+- The publisher key is tightened to `0600` on load and the reason is printed;
+  a signing key another local user could read is not a secret. A key that
+  cannot be tightened is a refusal, not a silent warning.
+- The catalog listing caps and type-checks the manifest's `webseeds` before
+  probing them: a string field used to iterate per character and spawn a
+  request per character on an unauthenticated GET.
 
 ### Added
 
@@ -215,6 +234,16 @@ First public release: the whole loop, end to end.
   with — or creates — the real key in the developer's home.
 - `*.torrent` is ignored by git and Docker. A sample pack was protected only by
   its parent directory's name, so a renamed fixture would have been committable.
+- Payload symlink detection in `verify_directory` ran on the path `safe_join`
+  had already resolved, so it could never fire. It now tests the name as
+  written.
+- Reading the process umask is serialised. Two interleaved writers could leave
+  it at zero, making every directory created afterwards world-writable.
+- `$PLANULA_DOWNLOADS` is honoured by the CLI, not only by the daemon.
+- `--accept-new-key` prints a warning when it actually re-pinned a changed key,
+  instead of the same success line as a routine verification.
+- A failed verification or check now says the bytes remain in the download
+  directory, instead of "files will not be installed" while they sat there.
 
 - Windows: manifest file paths are written with forward slashes. They
   were built with `str(Path)`, which yields `catmodel\\config.json`
