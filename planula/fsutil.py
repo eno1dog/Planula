@@ -19,6 +19,7 @@ import json
 import os
 import tempfile
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -132,3 +133,21 @@ def atomic_write_json(
 ) -> Path:
     text = json.dumps(data, indent=2, sort_keys=sort_keys) + "\n"
     return atomic_write_text(path, text, mode=mode)
+
+
+def reproducible_timestamp() -> str:
+    """ISO-8601 UTC now, or the SOURCE_DATE_EPOCH instant when it is set.
+
+    Anything that ends up inside signed or published bytes has to be
+    reproducible, or two people packing the same directory produce different
+    bytes and agreement between them stops being evidence. `SOURCE_DATE_EPOCH`
+    is the established way to say "pretend it is this moment".
+    """
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch is None:
+        return datetime.now(UTC).isoformat()
+    try:
+        seconds = int(epoch)
+    except ValueError as e:
+        raise ValueError(f"SOURCE_DATE_EPOCH is not an integer: {epoch!r}") from e
+    return datetime.fromtimestamp(seconds, UTC).isoformat()

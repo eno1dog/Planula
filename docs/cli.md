@@ -365,6 +365,7 @@ Prints the parsed metadata as JSON.
 | `PLANULA_HOME` | `~/.planula` | State root: keys, downloads, daemon, default catalog. |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for `get`, `verify`, `catalog`, and `web`. |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon URL for `status`, `stop`, and `get`. |
+| `SOURCE_DATE_EPOCH` | unset | Unix seconds to stamp `createdAt` and the pack report with, so `pack` is reproducible. Two packers, one set of signed bytes. |
 | `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get`, `daemon` and `web`; `--dest`/`--downloads` win. A `--dest` outside the daemon's root is refused. |
 | `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: read from (or created in) `$PLANULA_HOME/web.token`. |
 | `PLANULA_ALLOWED_HOSTS` | `localhost`, `127.0.0.1`, `::1`, the machine hostname, the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |

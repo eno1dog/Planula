@@ -283,3 +283,59 @@ def test_a_publisher_may_not_sign_another_orgs_namespace(signing_key, files):
     mf.sign_manifest(m, signing_key)
     with pytest.raises(mf.VerificationError, match="does not match the org"):
         mf.verify_manifest(m, tofu=False)
+
+
+def test_the_same_input_packs_to_the_same_signed_bytes(files, monkeypatch):
+    """SOURCE_DATE_EPOCH is what makes independent packing an argument."""
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1765000000")
+    sk = nacl.signing.SigningKey.generate()
+    pub = _b64(bytes(sk.verify_key))
+    a = _manifest(files, pub)
+    mf.sign_manifest(a, sk)
+    b = _manifest(files, pub)
+    mf.sign_manifest(b, sk)
+    assert a == b
+    assert a["createdAt"].startswith("2025-12-06T05:46:40")
+    # and without it, the clock is still the clock
+    monkeypatch.delenv("SOURCE_DATE_EPOCH")
+    c = _manifest(files, pub)
+    assert c["manifestDigest"] != a["manifestDigest"]
+
+
+def test_manifest_digest_covers_every_signed_field(files):
+    m = _manifest(files, _b64(bytes(nacl.signing.SigningKey.generate().verify_key)))
+    baseline = m["manifestDigest"]
+    assert len(baseline) == 64
+    m2 = dict(m)
+    m2["description"] = "a word"
+    assert mf.manifest_digest(m2) != baseline
+
+
+def test_a_signed_manifest_with_a_wrong_digest_is_refused(signing_key, files):
+    """A signature over a body that contradicts its own digest is still wrong.
+
+    This is the shape of a publisher-side bug, or of a key holder signing
+    whatever bytes someone handed them. It has to be produced by hand, because
+    `sign_manifest` stamps the digest itself.
+    """
+    import base64
+
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    m["manifestDigest"] = "0" * 64
+    canonical = mf._canonical_bytes(m)
+    sums = mf.sums_text(m["files"]).encode()
+    m["signatures"] = {
+        "manifest": base64.b64encode(signing_key.sign(canonical).signature).decode(),
+        "sums": base64.b64encode(signing_key.sign(sums).signature).decode(),
+    }
+    with pytest.raises(mf.VerificationError, match="manifest digest mismatch"):
+        mf.verify_manifest(m, tofu=False)
+
+
+def test_a_manifest_from_before_the_digest_still_verifies(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    del m["manifestDigest"]
+    mf.sign_manifest(m, signing_key)
+    assert mf.verify_manifest(m, tofu=False)["verified"] is True

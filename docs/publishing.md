@@ -60,7 +60,15 @@ directory.
 
 `revision` is the first 16 hex characters of `sha256(SHA256SUMS)`. It is stable
 for identical file sets and doubles as the Hugging Face cache snapshot id, so the
-same release lands in the same cache slot on every machine.
+same release lands in the same cache slot on every machine. `manifestDigest` is
+the full 256-bit SHA-256 of the canonical signed body: `revision` is a directory
+name and only 64 bits, which is enough to fill a cache slot and not enough to be
+an identity someone could not grind.
+
+Packing is reproducible. Set `SOURCE_DATE_EPOCH` and two people packing the same
+directory produce byte-identical `manifest.json`, `.torrent` and
+`SHA256SUMS`, including the signature — which is what makes "we independently
+got the same signed bytes" a checkable claim instead of a promise.
 
 Paths are validated before that digest is trusted (`..`, absolute paths, control
 characters, backslashes and drive letters are refused at verification time),

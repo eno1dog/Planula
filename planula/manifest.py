@@ -20,7 +20,6 @@ import base64
 import hashlib
 import json
 import re
-from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -228,6 +227,28 @@ def revision_for(files: list[dict]) -> str:
     return hashlib.sha256(sums_text(files).encode()).hexdigest()[:16]
 
 
+def manifest_digest(manifest: dict) -> str:
+    """Full 256-bit identity of the signed body.
+
+    `revision` is 64 bits because it is a directory name; that is enough for a
+    cache slot and not enough for an identity an adversary could try to grind
+    (2^32 work). This digest covers every field the signature covers, so two
+    manifests that differ anywhere — including `createdAt` — differ here too,
+    and a mirror that serves the wrong one is caught even if it keeps the
+    revision.
+    """
+    payload = {k: v for k, v in manifest.items() if k not in ("signatures", "manifestDigest")}
+    return hashlib.sha256(rfc8785.dumps(payload)).hexdigest()
+
+
+def _created_at() -> str:
+    """`createdAt`, honouring SOURCE_DATE_EPOCH (see `fsutil`)."""
+    try:
+        return fsutil.reproducible_timestamp()
+    except ValueError as e:
+        raise ManifestError(str(e)) from e
+
+
 def build_manifest(
     *,
     model_id: str,
@@ -259,7 +280,7 @@ def build_manifest(
                 )
         else:
             raise ManifestError(f"license {license_spdx!r} is not on the allowlist")
-    return {
+    manifest = {
         "schemaVersion": 1,
         "modelId": model_id,
         "revision": revision_for(files),
@@ -281,8 +302,12 @@ def build_manifest(
             "keyId": key_id(publisher_pubkey_b64) if publisher_pubkey_b64 else None,
             "pubkey": publisher_pubkey_b64,
         },
-        "createdAt": datetime.now(UTC).isoformat(),
+        "createdAt": _created_at(),
+        "manifestDigest": None,  # filled below; excluded from its own input
     }
+
+    manifest["manifestDigest"] = manifest_digest(manifest)
+    return manifest
 
 
 # --- signing & verification -------------------------------------------------
@@ -294,7 +319,14 @@ def _canonical_bytes(manifest: dict) -> bytes:
 
 
 def sign_manifest(manifest: dict, signing_key: SigningKey) -> dict:
-    """Sign the canonical JSON and the sums text; fills manifest['signatures']."""
+    """Sign the canonical JSON and the sums text; fills manifest['signatures'].
+
+    The identity digest is stamped here as well, not only in ``build_manifest``:
+    a caller that edits a field and re-signs (a test wiring in a webseed, an
+    operator fixing a description) would otherwise ship a valid signature over
+    a body that contradicts its own digest.
+    """
+    manifest["manifestDigest"] = manifest_digest(manifest)
     canonical = _canonical_bytes(manifest)
     sums = sums_text(manifest["files"]).encode()
     manifest["signatures"] = {
@@ -324,6 +356,9 @@ def check_shape(manifest: dict) -> None:
         raise VerificationError(f"manifest modelId is not org/name: {model_id!r}")
     if not isinstance(manifest.get("revision"), str):
         raise VerificationError("manifest has no revision")
+    digest = manifest.get("manifestDigest")
+    if digest is not None and (not isinstance(digest, str) or not SHA256_RE.match(digest)):
+        raise VerificationError("manifest manifestDigest is not a lowercase hex sha256")
     license_ = manifest.get("license")
     if not isinstance(license_, dict) or not isinstance(license_.get("spdx"), str):
         raise VerificationError("manifest has no usable license.spdx")
@@ -428,6 +463,17 @@ def verify_manifest(
             f"revision mismatch: manifest says {manifest.get('revision')!r}, "
             f"file list hashes to {expected_revision}"
         )
+
+    # The full-strength identity, recomputed from the signed body. A manifest
+    # without one predates this field; one with a wrong value is not the
+    # manifest its own digest describes.
+    stored_digest = manifest.get("manifestDigest")
+    if stored_digest is not None:
+        actual = manifest_digest(manifest)
+        if stored_digest != actual:
+            raise VerificationError(
+                f"manifest digest mismatch: says {stored_digest}, body hashes to {actual}"
+            )
 
     # keyId consistency
     expected = key_id(pubkey_b64)

@@ -23,6 +23,14 @@ assets and the PyPI upload are cut from this commit; until they exist,
   because the signature really was valid. `catalog verify` already made those
   comparisons; `get` did not. Both go through one `bind_entry()` now, and the
   refusal names both the model you asked for and the one that was signed.
+- **A manifest carries a full-strength identity and can be reproduced.**
+  `revision` is 64 bits because it is a cache directory name; a mirror could
+  grind a collision in it for about 2^32 work. `manifestDigest` is the SHA-256
+  of the canonical signed body, so the identity an endorsement or a mirror
+  comparison uses is 256 bits. `pack` also honours `SOURCE_DATE_EPOCH`, which
+  makes two independent packs of one directory byte-identical — signature
+  included — so "we both packed it and got the same bytes" is checkable rather
+  than asserted.
 - **A revocation is remembered.** The list is fetched from the catalog it
   defends against, so a catalog that changed hands could answer
   `{"revoked": []}` and a revoked key was valid again. Revocations seen on any

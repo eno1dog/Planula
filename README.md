@@ -690,6 +690,7 @@ Flags that decide behaviour:
 | `PLANULA_HOME` | `~/.planula` | Keys, catalog, downloads, TOFU pins, fastresume |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for every command that takes `--catalog` |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon control URL |
+| `SOURCE_DATE_EPOCH` | unset | Fixed timestamp for `pack`, so independent packers produce identical signed bytes |
 | `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get`, `daemon` and `web`; `--dest`/`--downloads` win, and a `--dest` outside the daemon's root is refused |
 | `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: read from (or created in) `$PLANULA_HOME/web.token` (0600); `--no-token` opts out |
 | `PLANULA_ALLOWED_HOSTS` | bind address | Extra `Host` values the node answers, for a proxy in front |

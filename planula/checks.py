@@ -21,7 +21,6 @@ import binascii
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
 
@@ -721,7 +720,7 @@ def run_checks(
     report = Report(
         model_id=manifest.get("modelId", "?"),
         revision=manifest.get("revision", "?"),
-        generated_at=datetime.now(UTC).isoformat(),
+        generated_at=fsutil.reproducible_timestamp(),
     )
 
     # 1. signature — the trust root
