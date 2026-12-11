@@ -42,8 +42,8 @@ npx --yes wrangler@3 pages deploy dist-site \
     --commit-dirty=true
 
 # The deploy above can succeed while the public URL still serves an older build
-# or nothing at all, so compare the two. The ETag differs on every build; the
-# byte size is enough to spot "not the same document".
+# or nothing at all. Compare the build stamp rather than the bytes: Cloudflare
+# rewrites the HTML at the edge.
 echo
 echo "checking https://$domain/"
 if ! command -v dig >/dev/null 2>&1; then
@@ -61,12 +61,12 @@ if [ "$code" != "200" ]; then
     exit 0
 fi
 
-remote=$(command -v shasum >/dev/null 2>&1 && shasum -a 256 /tmp/planula-domain.html | cut -d' ' -f1 || echo "")
-local=$(shasum -a 256 dist-site/index.html | cut -d' ' -f1)
-if [ "$remote" = "$local" ]; then
-    echo "  200, serving this build"
+stamp=$(sed -n 's/.*name="planula-build" content="\([^"]*\)".*/\1/p' dist-site/index.html | head -1)
+if [ -n "$stamp" ] && grep -q "planula-build\" content=\"$stamp\"" /tmp/planula-domain.html; then
+    echo "  200, serving this build ($stamp)"
 else
-    echo "  200, but the document differs from dist-site/index.html"
-    echo "  (expected if Cloudflare injected anything; check the deploy URL above)"
+    echo "  200, but the live page is not this build."
+    echo "  local stamp: ${stamp:-none}; check the deploy URL above and the"
+    echo "  Pages project's production branch."
 fi
 rm -f /tmp/planula-domain.html

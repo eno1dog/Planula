@@ -15,6 +15,7 @@ they are copied verbatim. Nothing here needs a network connection.
 
 from __future__ import annotations
 
+import datetime as dt
 import shutil
 import subprocess
 import sys
@@ -82,6 +83,21 @@ def main() -> int:
         ]
     )
     _copy_tree(WEB, OUT)
+
+    # Stamp the landing page with when it was built. Cloudflare rewrites HTML
+    # at the edge (it injects its analytics snippet), so comparing the deployed
+    # document byte for byte always says "different"; comparing this marker
+    # answers the question actually being asked, which is "is that build mine".
+    index = OUT / "index.html"
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    html_text = index.read_text(encoding="utf-8")
+    if "</head>" in html_text:
+        index.write_text(
+            html_text.replace(
+                "</head>", f'<meta name="planula-build" content="{stamp}">\n</head>', 1
+            ),
+            encoding="utf-8",
+        )
     # One copy of the screenshots, in docs/assets so the README, the docs and
     # the landing page cannot drift. `web/` used to carry its own copies.
     shots = ROOT / "docs" / "assets" / "screenshots"
