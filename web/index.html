@@ -19,16 +19,19 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/assets/reef.svg" type="image/svg+xml">
 <style>
+  /* The page is a dive. The background gradient is one tall linear-gradient on
+     the document, so scrolling moves you down it: surface light at the top,
+     near-black at the footer. Every other effect is decoration on top of that
+     one idea — nothing here needs a library or a network request. */
   :root {
     --bg: #06111b;
-    --bg-2: #081722;
     --panel: #0a1d2b;
     --panel-2: #0c2231;
     --line: #163448;
     --line-soft: #102838;
-    --ink: #e6eff6;
-    --dim: #90adc1;
-    --mute: #648093;
+    --ink: #e8f1f7;
+    --dim: #a3c0d3;
+    --mute: #6f8ea3;
     --coral: #ff6f59;
     --teal: #3ecfc0;
     --teal-dim: #2b9d93;
@@ -38,40 +41,67 @@
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
     --r: 14px;
     --max: 1120px;
+    --depth: 0;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body {
-    margin: 0; color: var(--ink); background: var(--bg);
-    font: 16px/1.6 var(--sans);
+    margin: 0; color: var(--ink);
+    font: 16px/1.65 var(--sans);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-  }
-  body::before {
-    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background:
-      radial-gradient(720px 460px at 76% -8%, rgba(62, 207, 192, .13), transparent 68%),
-      radial-gradient(620px 420px at 4% 12%, rgba(255, 111, 89, .07), transparent 70%),
-      linear-gradient(180deg, #071420, var(--bg) 42%);
+      linear-gradient(180deg,
+        #123d55 0px,      /* just under the surface */
+        #0d2f45 420px,
+        #0a2233 900px,
+        #071a28 1500px,
+        #051320 2200px,
+        #030d17 3000px,
+        #02080f 4000px,
+        #01050a 100%);
+    background-color: #01050a;
   }
   a { color: var(--teal); text-decoration: none; }
   a:hover { text-decoration: underline; text-underline-offset: 3px; }
   code, pre, .mono { font-family: var(--mono); }
   .wrap { width: min(calc(100% - 40px), var(--max)); margin-inline: auto; }
   .skip { position: absolute; left: -999px; }
-  .skip:focus { left: 12px; top: 12px; z-index: 10; background: var(--panel); padding: 8px 12px; border-radius: 8px; }
+  .skip:focus { left: 12px; top: 12px; z-index: 40; background: var(--panel); padding: 8px 12px; border-radius: 8px; }
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; border-radius: 4px; }
 
-  /* --- nav ------------------------------------------------------------- */
+  /* --- water: light shafts and marine snow ----------------------------- */
+  .rays {
+    position: fixed; inset: 0 0 auto; height: 78vh; z-index: 0; pointer-events: none;
+    opacity: var(--rays, .55); transition: opacity .2s linear;
+    background:
+      linear-gradient(103deg, transparent 34%, rgba(190, 235, 255, .09) 36%, transparent 39%),
+      linear-gradient(97deg, transparent 52%, rgba(190, 235, 255, .07) 54%, transparent 57%),
+      linear-gradient(110deg, transparent 66%, rgba(190, 235, 255, .06) 68%, transparent 71%),
+      radial-gradient(1100px 420px at 50% -12%, rgba(150, 225, 255, .22), transparent 70%);
+    mask-image: linear-gradient(180deg, #000 55%, transparent);
+  }
+  .snow { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .snow i {
+    position: absolute; top: -4vh; width: 3px; height: 3px; border-radius: 50%;
+    background: rgba(214, 240, 255, .55);
+    animation: fall linear infinite;
+  }
+  @keyframes fall {
+    from { transform: translateY(-6vh) translateX(0); opacity: 0; }
+    12%  { opacity: .7; }
+    88%  { opacity: .5; }
+    to   { transform: translateY(106vh) translateX(var(--drift, 14px)); opacity: 0; }
+  }
+
+  /* --- nav + depth gauge ------------------------------------------------ */
   header.nav {
-    position: sticky; top: 0; z-index: 20;
-    background: rgba(6, 17, 27, .82);
-    backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--line-soft);
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(4, 14, 22, .72);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(22, 52, 72, .7);
   }
-  .nav-in {
-    display: flex; align-items: center; gap: 26px;
-    height: 62px;
-  }
+  .nav-in { display: flex; align-items: center; gap: 26px; height: 62px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -.01em; color: var(--ink); }
   .brand svg { width: 22px; height: 22px; color: var(--teal); flex: none; }
   .brand small { color: var(--mute); font: 500 11px/1 var(--mono); margin-left: 2px; }
@@ -84,27 +114,60 @@
     color: #04120f; background: var(--teal); border: 1px solid transparent;
   }
   .nav-cta:hover { background: #57e0d2; text-decoration: none; }
-  @media (max-width: 780px) {
-    /* Keep one route into the manual; a hidden nav with no hamburger is a
-       dead end on a phone. */
-    .nav-links { margin-left: auto; gap: 16px; }
-    .nav-links a:not(.keep) { display: none; }
-    .nav-cta { margin-left: 0; }
+  .progress { position: absolute; left: 0; bottom: -1px; height: 2px; width: 100%; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; background: linear-gradient(90deg, var(--teal), var(--coral)); }
+
+  /* Under 940px the row of links does not fit beside the brand and the button,
+     so it folds into a menu that opens under the bar. */
+  .navmenu { display: none; margin-left: auto; position: relative; }
+  .navmenu summary {
+    list-style: none; cursor: pointer; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--line); font: 600 13px/1 var(--sans); color: var(--dim);
+  }
+  .navmenu summary::-webkit-details-marker { display: none; }
+  .navmenu[open] summary { color: var(--ink); border-color: var(--teal-dim); }
+  .navmenu nav {
+    position: absolute; right: 0; top: calc(100% + 8px); z-index: 31;
+    display: grid; gap: 2px; min-width: 196px; padding: 8px;
+    background: #081a26; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 26px 60px -30px rgba(0,0,0,.95);
+  }
+  .navmenu nav a { padding: 9px 10px; border-radius: 7px; color: var(--dim); font-size: 14px; }
+  .navmenu nav a:hover { background: rgba(62,207,192,.08); color: var(--ink); text-decoration: none; }
+  @media (max-width: 940px) {
+    .nav-links { display: none; }
+    .navmenu { display: block; }
+    .nav-cta { margin-left: 10px; }
   }
 
-  /* --- hero ------------------------------------------------------------ */
-  .hero { padding: 76px 0 6px; }
+  .gauge {
+    position: fixed; right: 18px; top: 50%; transform: translateY(-50%);
+    z-index: 25; display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+    font: 500 10.5px/1 var(--mono); color: var(--mute); letter-spacing: .06em;
+    pointer-events: none;
+  }
+  .gauge .now { color: var(--teal); font-size: 13px; letter-spacing: .02em; }
+  .gauge .ticks { display: flex; flex-direction: column; gap: 26px; align-items: flex-end; }
+  .gauge .tick { display: flex; align-items: center; gap: 8px; }
+  .gauge .tick b { font-weight: 500; }
+  .gauge .tick s { display: block; width: 14px; height: 1px; background: currentColor; opacity: .4; text-decoration: none; }
+  .gauge .tick.on { color: var(--teal); }
+  .gauge .tick.on s { width: 24px; opacity: 1; }
+  @media (max-width: 1080px) { .gauge { display: none; } }
+
+  /* --- hero ------------------------------------------------------------- */
+  main { position: relative; z-index: 1; }
+  .hero { padding: 84px 0 8px; }
   .hero-grid { display: grid; grid-template-columns: 1.02fr .98fr; gap: 56px; align-items: center; }
   .hero-grid > * { min-width: 0; }
   .eyebrow {
     display: inline-flex; align-items: center; gap: 8px;
     font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase;
     color: var(--teal); padding: 7px 11px; border-radius: 999px;
-    border: 1px solid rgba(62, 207, 192, .28); background: rgba(62, 207, 192, .06);
+    border: 1px solid rgba(62, 207, 192, .32); background: rgba(62, 207, 192, .07);
   }
   .eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 3px rgba(62,207,192,.15); }
   h1 {
-    margin: 22px 0 0; font-size: clamp(40px, 5.2vw, 62px); line-height: 1.03;
+    margin: 22px 0 0; font-size: clamp(40px, 5.2vw, 64px); line-height: 1.02;
     letter-spacing: -.035em; font-weight: 680; text-wrap: balance;
   }
   h1 .reef { color: var(--coral); }
@@ -112,14 +175,14 @@
   .lede strong { color: var(--ink); font-weight: 600; }
 
   .install {
-    margin-top: 30px; display: flex; align-items: stretch; gap: 0;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
+    margin-top: 30px; display: flex; align-items: stretch;
+    background: rgba(10, 29, 43, .86); border: 1px solid var(--line); border-radius: 11px;
     overflow: hidden; max-width: 620px;
   }
   .install .sigil { display: grid; place-items: center; width: 40px; color: var(--teal-dim); border-right: 1px solid var(--line-soft); font: 500 13px/1 var(--mono); }
   /* The command may wrap between "install" and the URL, never inside the URL:
      a half-shown repository path reads as a broken link. */
-  .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13px; color: #cfe6f2;
+  .install code { flex: 1; min-width: 0; padding: 12px 4px 12px 12px; font-size: 13px; color: #d5e8f3;
     white-space: normal; overflow-wrap: anywhere; }
   .install code .url { white-space: nowrap; }
   .install code .p { color: var(--mute); }
@@ -127,7 +190,7 @@
     border: 0; border-left: 1px solid var(--line-soft); background: transparent;
     color: var(--dim); padding: 0 14px; cursor: pointer; font: 600 12px/1 var(--sans);
   }
-  .copy:hover { background: rgba(62, 207, 192, .08); color: var(--ink); }
+  .copy:hover { background: rgba(62, 207, 192, .1); color: var(--ink); }
   .copy.done { color: var(--green); }
   .under-install { margin: 10px 0 0; color: var(--mute); font-size: 12.5px; }
   .under-install a { color: var(--dim); }
@@ -136,16 +199,15 @@
   .btn {
     display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px;
     border-radius: 10px; font-size: 14px; font-weight: 600; border: 1px solid var(--line);
-    color: var(--ink); background: var(--panel);
+    color: var(--ink); background: rgba(10, 29, 43, .8);
   }
   .btn:hover { border-color: var(--teal-dim); text-decoration: none; }
   .btn.primary { background: var(--coral); border-color: transparent; color: #200804; }
   .btn.primary:hover { background: #ff836f; }
 
-  /* --- window chrome --------------------------------------------------- */
   .window {
     border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
-    background: var(--panel); box-shadow: 0 30px 80px -40px rgba(0, 0, 0, .9), 0 0 0 1px rgba(62,207,192,.04);
+    background: var(--panel); box-shadow: 0 40px 90px -50px rgba(0, 0, 0, .95), 0 0 0 1px rgba(62,207,192,.05);
   }
   .window .bar {
     display: flex; align-items: center; gap: 7px; padding: 10px 13px;
@@ -160,67 +222,91 @@
   }
   .window img { display: block; width: 100%; height: auto; }
 
-  /* --- sections -------------------------------------------------------- */
-  section { padding: 58px 0 0; }
-  .kicker { font: 500 11.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--coral); }
-  h2 { margin: 12px 0 0; font-size: clamp(26px, 3vw, 34px); letter-spacing: -.025em; line-height: 1.15; font-weight: 660; }
-  .sub { margin: 12px 0 0; color: var(--dim); max-width: 46em; }
+  /* --- sections --------------------------------------------------------- */
+  section { padding: 96px 0 0; }
+  .zone {
+    display: flex; align-items: center; gap: 12px; margin: 0 0 4px;
+    font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--coral);
+  }
+  .zone .m { color: var(--mute); }
+  .zone .dash { flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,111,89,.35), transparent); }
+  /* The zone note is the first thing to go when the row has no room; the depth
+     label is the part that carries meaning. */
+  @media (max-width: 720px) { .zone .m { display: none; } }
+  /* Anchors from the nav must not land under the sticky bar. */
+  section[id], [id="main"] { scroll-margin-top: 80px; }
+  h2 { margin: 12px 0 0; font-size: clamp(26px, 3vw, 36px); letter-spacing: -.025em; line-height: 1.14; font-weight: 660; }
+  .sub { margin: 14px 0 0; color: var(--dim); max-width: 46em; }
+  .sub code { color: #d5e8f3; }
 
   .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 34px; }
   .card {
-    background: linear-gradient(180deg, var(--panel), rgba(10,29,43,.55));
+    background: linear-gradient(180deg, rgba(12, 34, 49, .92), rgba(8, 23, 34, .72));
     border: 1px solid var(--line-soft); border-radius: var(--r); padding: 22px 22px 24px;
   }
-  .card .glyph { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: rgba(62,207,192,.08); border: 1px solid rgba(62,207,192,.2); color: var(--teal); }
+  .card .glyph { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: rgba(62,207,192,.09); border: 1px solid rgba(62,207,192,.22); color: var(--teal); }
   .card h3 { margin: 16px 0 0; font-size: 16.5px; letter-spacing: -.01em; }
   .card p { margin: 8px 0 0; color: var(--dim); font-size: 14.5px; }
   .card .fine { margin-top: 14px; font: 500 11.5px/1.5 var(--mono); color: var(--mute); }
+
+  /* --- reading: the case for many hosts -------------------------------- */
+  .reading { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 36px; }
+  .src {
+    border: 1px solid var(--line-soft); border-left: 2px solid var(--teal-dim);
+    border-radius: 0 12px 12px 0; padding: 20px 22px;
+    background: rgba(9, 26, 38, .62);
+  }
+  .src .who { font: 500 11px/1.5 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--mute); }
+  .src h3 { margin: 8px 0 0; font-size: 16px; letter-spacing: -.01em; line-height: 1.35; }
+  .src h3 a { color: var(--ink); }
+  .src h3 a:hover { color: var(--teal); text-decoration: none; }
+  .src p { margin: 10px 0 0; color: var(--dim); font-size: 14px; }
+  .src blockquote {
+    margin: 12px 0 0; padding: 0 0 0 14px; border-left: 1px solid rgba(62,207,192,.3);
+    color: #cfe2ee; font-size: 14px; font-style: italic;
+  }
+  .src blockquote cite { display: block; margin-top: 6px; font: 500 11px/1.4 var(--mono); font-style: normal; color: var(--mute); }
+  @media (max-width: 860px) { .reading { grid-template-columns: 1fr; } }
 
   /* --- steps ----------------------------------------------------------- */
   .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 34px; counter-reset: step; }
   .step { border-top: 1px solid var(--line); padding-top: 18px; position: relative; min-width: 0; }
   .step::before {
     counter-increment: step; content: "0" counter(step);
-    position: absolute; top: -9px; left: 0; padding-right: 8px; background: var(--bg);
+    position: absolute; top: -9px; left: 0; padding-right: 8px; background: #061520;
     font: 600 11px/1 var(--mono); color: var(--teal); letter-spacing: .06em;
   }
   .step h3 { margin: 8px 0 6px; font-size: 15.5px; }
   .step p { margin: 0; color: var(--dim); font-size: 14px; }
   .term {
-    margin-top: 14px; background: #05121b; border: 1px solid var(--line-soft);
-    border-radius: 10px; padding: 12px 13px; overflow-x: auto;
-    font: 12.5px/1.7 var(--mono); color: #b9d3e2;
+    margin-top: 14px; background: rgba(3, 12, 19, .82); border: 1px solid var(--line-soft);
+    border-radius: 10px; padding: 12px 13px;
+    font: 12.5px/1.7 var(--mono); color: #bcd6e5;
+    /* Commands wrap rather than scroll: the long comment lines are the part
+       people read, and a clipped line hides the explanation. */
+    white-space: pre-wrap; overflow-wrap: anywhere;
   }
   .term .p { color: var(--teal-dim); user-select: none; }
   .term .c { color: var(--mute); }
   /* A phone cannot scroll a clipped command into view without guessing that it
      can; wrap instead, and prefer the break points already in the markup. */
   @media (max-width: 560px) {
-    .term { white-space: pre-wrap; overflow-wrap: anywhere; }
     .install code { font-size: 12.5px; }
-    /* The copy button takes its own row rather than sitting over the URL. */
     .install { flex-wrap: wrap; }
     .install .copy { flex: 1 0 100%; border-left: 0; border-top: 1px solid var(--line-soft); padding: 9px 0; }
   }
-  @media (max-width: 380px) {
-    /* 40 characters of mono still has to fit a 360px viewport. */
-    .install code { font-size: 11.5px; }
-  }
-  @media (max-width: 340px) {
-    /* Below this the URL cannot fit on one line; break it rather than clip it. */
-    .install code .url { white-space: normal; overflow-wrap: anywhere; }
-  }
+  @media (max-width: 380px) { .install code { font-size: 11.5px; } }
+  @media (max-width: 340px) { .install code .url { white-space: normal; overflow-wrap: anywhere; } }
 
   /* --- checks ---------------------------------------------------------- */
   .split { display: grid; grid-template-columns: .92fr 1.08fr; gap: 46px; align-items: start; margin-top: 34px; }
   .checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin: 0; padding: 0; list-style: none; }
   .checklist li { display: flex; gap: 9px; align-items: baseline; color: var(--dim); font-size: 14px; }
-  .checklist code { color: #cfe6f2; font-size: 12.5px; }
+  .checklist code { color: #d5e8f3; font-size: 12.5px; }
   .checklist li::before { content: "✓"; color: var(--green); font-size: 11px; }
-  .note { margin-top: 22px; padding: 16px 18px; border: 1px solid var(--line-soft); border-left: 2px solid var(--amber); border-radius: 0 10px 10px 0; background: rgba(245,196,81,.04); color: var(--dim); font-size: 14px; }
+  .note { margin-top: 22px; padding: 16px 18px; border: 1px solid var(--line-soft); border-left: 2px solid var(--amber); border-radius: 0 10px 10px 0; background: rgba(245,196,81,.05); color: var(--dim); font-size: 14px; }
   .note strong { color: var(--ink); }
-
-  .quote { border: 1px solid var(--line); border-radius: var(--r); padding: 26px 28px; background: var(--panel); }
+  .quote { border: 1px solid var(--line); border-radius: var(--r); padding: 26px 28px; background: rgba(9, 26, 38, .7); }
   .quote p { margin: 0; font-size: clamp(18px, 2vw, 21px); line-height: 1.45; letter-spacing: -.015em; }
   .quote p span { color: var(--teal); }
   .quote footer { margin-top: 16px; color: var(--mute); font: 500 12px/1.5 var(--mono); }
@@ -236,26 +322,20 @@
   /* --- faq ------------------------------------------------------------- */
   .faq { margin-top: 30px; border-top: 1px solid var(--line-soft); }
   .faq details { border-bottom: 1px solid var(--line-soft); }
-  .faq summary {
-    cursor: pointer; list-style: none; padding: 18px 30px 18px 0; position: relative;
-    font-weight: 600; letter-spacing: -.01em; color: var(--ink);
-  }
+  .faq summary { cursor: pointer; list-style: none; padding: 18px 30px 18px 0; position: relative; font-weight: 600; letter-spacing: -.01em; color: var(--ink); }
   .faq summary::-webkit-details-marker { display: none; }
-  .faq summary::after {
-    content: "+"; position: absolute; right: 4px; top: 16px;
-    color: var(--teal); font: 400 20px/1 var(--mono);
-  }
+  .faq summary::after { content: "+"; position: absolute; right: 4px; top: 16px; color: var(--teal); font: 400 20px/1 var(--mono); }
   .faq details[open] summary::after { content: "–"; }
   .faq details p { margin: 0; padding: 0 60px 20px 0; color: var(--dim); font-size: 14.5px; }
-  .faq details p code { color: #cfe6f2; font-size: 13px; white-space: nowrap; }
+  .faq details p code { color: #d5e8f3; font-size: 13px; white-space: nowrap; }
   @media (max-width: 640px) { .faq details p { padding-right: 0; } }
 
   /* --- cta + footer ---------------------------------------------------- */
   .cta {
-    margin-top: 72px; border: 1px solid var(--line); border-radius: 18px;
-    padding: 44px 42px; background:
-      radial-gradient(520px 240px at 88% 0%, rgba(62,207,192,.14), transparent 70%),
-      linear-gradient(180deg, var(--panel-2), var(--panel));
+    margin-top: 76px; border: 1px solid var(--line); border-radius: 18px;
+    padding: 46px 42px; background:
+      radial-gradient(520px 240px at 88% 0%, rgba(62,207,192,.16), transparent 70%),
+      linear-gradient(180deg, rgba(12,34,49,.95), rgba(6,17,27,.9));
     display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap;
   }
   .cta h2 { margin: 0; max-width: 22em; }
@@ -268,23 +348,42 @@
   .foot .brand svg { width: 16px; height: 16px; }
 
   @media (max-width: 940px) {
-    .hero { padding-top: 56px; }
+    .hero { padding-top: 60px; }
     .hero-grid, .split, .shots.two { grid-template-columns: 1fr; }
     .hero-grid { gap: 34px; }
     .cards, .steps { grid-template-columns: 1fr; }
     .cards { gap: 12px; }
     .shots { grid-template-columns: 1fr; }
     .cta { padding: 30px 24px; }
-    /* The screenshot is unreadable at phone width; the headline goes first. */
+    section { padding-top: 76px; }
   }
+
+  /* --- reveal on scroll ------------------------------------------------- */
+  /* IntersectionObserver adds .in; the transition does the rest. Nothing is
+     hidden if scripting is off, because the class is only ever added. */
+  .reveal { opacity: 0; transform: translateY(22px); }
+  .reveal.in {
+    opacity: 1; transform: none;
+    transition: opacity .85s cubic-bezier(.22,.7,.2,1) var(--d, 0s),
+                transform .85s cubic-bezier(.22,.7,.2,1) var(--d, 0s);
+  }
+  /* The hero is above the fold on every screen; it rises once, on load. */
+  .hero .reveal { animation: rise .9s cubic-bezier(.22,.7,.2,1) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     * { transition: none !important; animation: none !important; }
+    .reveal { opacity: 1; transform: none; }
+    .snow, .rays { display: none; }
   }
 </style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+
+<div class="rays" aria-hidden="true"></div>
+<div class="snow" aria-hidden="true" id="snow"></div>
 
 <header class="nav">
   <div class="wrap nav-in">
@@ -300,19 +399,42 @@
     </a>
     <nav class="nav-links" aria-label="Primary">
       <a href="#why">Why a swarm</a>
+      <a href="#reading">Reading</a>
       <a href="#checks">What it checks</a>
       <a href="#start">Get started</a>
       <a href="/docs/" class="keep">Docs</a>
       <a href="https://github.com/eno1dog/Planula" rel="noopener">GitHub</a>
     </nav>
+    <details class="navmenu">
+      <summary>Menu</summary>
+      <nav aria-label="Sections">
+        <a href="#why">Why a swarm</a>
+        <a href="#reading">Reading</a>
+        <a href="#checks">What it checks</a>
+        <a href="#start">Get started</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/eno1dog/Planula" rel="noopener">GitHub</a>
+      </nav>
+    </details>
     <a class="nav-cta" href="/docs/install/">Install</a>
   </div>
+  <div class="progress" aria-hidden="true"></div>
 </header>
+
+<div class="gauge" aria-hidden="true">
+  <span class="now" id="depth">0 m</span>
+  <div class="ticks">
+    <span class="tick" data-at="0"><b>surface</b><s></s></span>
+    <span class="tick" data-at="1200"><b>twilight</b><s></s></span>
+    <span class="tick" data-at="2400"><b>midnight</b><s></s></span>
+    <span class="tick" data-at="3800"><b>abyss</b><s></s></span>
+  </div>
+</div>
 
 <main id="main">
   <section class="hero wrap" aria-labelledby="hero-title">
     <div class="hero-grid">
-      <div>
+      <div class="reveal">
         <span class="eyebrow"><span class="dot"></span> open models · shared by swarm</span>
         <h1 id="hero-title">Every download<br>founds a <span class="reef">reef</span>.</h1>
         <p class="lede">
@@ -338,7 +460,7 @@
         </div>
       </div>
 
-      <figure class="window" style="margin:0">
+      <figure class="window reveal" style="margin:0; --d:.12s">
         <div class="bar" aria-hidden="true">
           <i></i><i></i><i></i>
           <span class="addr">127.0.0.1:8080 — this node</span>
@@ -350,16 +472,16 @@
   </section>
 
   <section id="why" class="wrap" aria-labelledby="why-title">
-    <p class="kicker">The problem</p>
-    <h2 id="why-title">One host is a single point of failure.</h2>
-    <p class="sub">
+    <p class="zone reveal"><span>0 m · the surface</span><span class="dash"></span><span class="m">where every request starts</span></p>
+    <h2 id="why-title" class="reveal">One host is a single point of failure.</h2>
+    <p class="sub reveal">
       A 70 GB model usually comes down one HTTP connection, from one origin, at the exact
       moment everyone else wants it. That is slow on release day, expensive for whoever
       pays the egress bill, and fragile when the host rate-limits, deplatforms or disappears.
     </p>
 
     <div class="cards">
-      <article class="card">
+      <article class="card reveal">
         <span class="glyph" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="5" r="2.6"/><circle cx="5" cy="18" r="2.6"/><circle cx="19" cy="18" r="2.6"/><path d="M12 7.6 6.5 15.6M12 7.6l5.5 8"/></svg>
         </span>
@@ -368,7 +490,7 @@
         <p class="fine">BEP 52 · hybrid v1+v2 · per-file Merkle trees</p>
       </article>
 
-      <article class="card">
+      <article class="card reveal" style="--d:.08s">
         <span class="glyph" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l7 3v5.5c0 4.2-2.9 7.7-7 9.5-4.1-1.8-7-5.3-7-9.5V6l7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
         </span>
@@ -377,7 +499,7 @@
         <p class="fine">RFC 8785 JCS · TOFU pins that fail closed</p>
       </article>
 
-      <article class="card">
+      <article class="card reveal" style="--d:.16s">
         <span class="glyph" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h10M4 12h16M4 17h7"/><path d="m17 7 3 0M17 7l2-2M17 7l2 2"/></svg>
         </span>
@@ -388,32 +510,97 @@
     </div>
   </section>
 
+  <section id="reading" class="wrap" aria-labelledby="reading-title">
+    <p class="zone reveal"><span>200 m · sunlight zone</span><span class="dash"></span><span class="m">still enough light to read by</span></p>
+    <h2 id="reading-title" class="reveal">Why distribution matters, from people who studied it.</h2>
+    <p class="sub reveal">
+      The case for open models is not only philosophical. It is about who can build on a
+      model, what happens when one host decides you may not, and where the evidence about
+      risk actually comes from. Three pieces of reporting, two primary documents and one
+      study — each linked, each quoted from its own text.
+    </p>
+
+    <div class="reading">
+      <article class="src reveal">
+        <p class="who">NTIA · US Department of Commerce · July 2024</p>
+        <h3><a href="https://www.ntia.gov/sites/default/files/publications/ntia-ai-open-model-report.pdf" rel="noopener">Dual-Use Foundation Models with Widely Available Model Weights</a></h3>
+        <p>The report that set current US policy: no restrictions on publishing weights, because the evidence did not support them. It is also the clearest official statement of what open weights are <em>for</em>.</p>
+        <blockquote>They decentralize AI market control from a few large AI developers.
+          <cite>NTIA, executive summary</cite></blockquote>
+      </article>
+
+      <article class="src reveal" style="--d:.07s">
+        <p class="who">TechCrunch · 29 July 2024</p>
+        <h3><a href="https://techcrunch.com/2024/07/29/u-s-commerce-department-report-endorses-open-ai-models/" rel="noopener">New U.S. Commerce Department report endorses &lsquo;open&rsquo; AI models</a></h3>
+        <p>The plain-language version of the same finding, for people who will not read a 100-page PDF: open weights widen who gets to build with these systems.</p>
+        <blockquote>Open-weight models broaden generative AI&rsquo;s availability to small companies, researchers, nonprofits and individual developers.
+          <cite>TechCrunch, summarising the report</cite></blockquote>
+      </article>
+
+      <article class="src reveal" style="--d:.14s">
+        <p class="who">WIRED · 19 November 2025</p>
+        <h3><a href="https://www.wired.com/story/us-needs-open-source-ai-model-intervention-china/" rel="noopener">The US Needs an Open Source AI Intervention to Beat China</a></h3>
+        <p>Reporting on what happens when a country&rsquo;s builders depend on models they cannot keep: the weights can be withdrawn, the license can change, and the host can decide the terms after you have built on them.</p>
+        <blockquote>The US needs open models to cement its lead at every level of the AI stack.
+          <cite>Nathan Lambert, ATOM Project, quoted in WIRED</cite></blockquote>
+      </article>
+
+      <article class="src reveal" style="--d:.21s">
+        <p class="who">The Guardian · 5 August 2025</p>
+        <h3><a href="https://www.theguardian.com/technology/2025/aug/05/openai-meta-launching-free-customisable-ai-models" rel="noopener">OpenAI takes on Meta and DeepSeek with free and customisable AI models</a></h3>
+        <p>Even the labs that once shipped only APIs now publish weights, because the ecosystem around a downloadable model is worth more than a metered one. The argument has moved from whether open weights exist to how they reach people.</p>
+        <blockquote>Two &ldquo;open weight&rdquo; large language models, which are free to download and can be customised by developers.
+          <cite>The Guardian</cite></blockquote>
+      </article>
+
+      <article class="src reveal" style="--d:.28s">
+        <p class="who">Kapoor et al. · arXiv 2403.07918 · 2024</p>
+        <h3><a href="https://arxiv.org/abs/2403.07918" rel="noopener">On the Societal Impact of Open Foundation Models</a></h3>
+        <p>A multi-author assessment of what open weights actually change. Its finding is narrower and more useful than either side of the debate: most marginal risk comes from capabilities that already exist elsewhere, while the benefits — outside scrutiny, independent evaluation, competition — depend on the weights being downloadable.</p>
+      </article>
+
+      <article class="src reveal" style="--d:.35s">
+        <p class="who">Mozilla · 30 July 2025</p>
+        <h3><a href="https://blog.mozilla.org/netpolicy/2025/07/30/open-by-design-how-nations-can-compete-in-the-age-of-ai/" rel="noopener">Open by Design: How Nations Can Compete in the Age of AI</a></h3>
+        <p>A year later, the policy argument has moved from permission to competition: if the ecosystem concentrates, the models, the compute and the terms all belong to the same few firms. Mozilla&rsquo;s point is that openness has to reach the whole stack, not just the weights.</p>
+      </article>
+    </div>
+
+    <div class="note reveal">
+      <strong>What none of these settle.</strong> Open distribution is a property of the transport,
+      not a safety claim about the model. Those are separate questions, and the
+      <a href="/docs/trust-model/">trust model</a> is where Planula says which one it answers.
+    </div>
+  </section>
+
   <section id="start" class="wrap" aria-labelledby="start-title">
-    <p class="kicker">Five commands</p>
-    <h2 id="start-title">From a directory to a verified download.</h2>
-    <p class="sub">
+    <p class="zone reveal"><span>1,200 m · twilight zone</span><span class="dash"></span><span class="m">where the last sunlight gives out</span></p>
+    <h2 id="start-title" class="reveal">From a directory to a verified download.</h2>
+    <p class="sub reveal">
       A catalog is a plain directory, so any static host can serve one.
       <code>planula web</code> adds a UI and a transfer session on top. No account, and no
       Planula service to depend on.
     </p>
 
     <div class="steps">
-      <div class="step">
+      <div class="step reveal">
         <h3>Set up, pack and sign</h3>
         <p>Create a publisher key and a catalog, hash the payload, build a hybrid torrent, sign the manifest.</p>
         <pre class="term"><span class="p">$</span> planula init
 <span class="p">$</span> planula pack ./my-model \
-    --name acme/my-model --license Apache-2.0
-<span class="c"># acme__my-model.planula/{manifest.json, SHA256SUMS, .torrent}</span></pre>
+    --name acme/my-model \
+    --license Apache-2.0
+<span class="c"># acme__my-model.planula/ holds</span>
+<span class="c">#   manifest.json  SHA256SUMS  .torrent</span></pre>
       </div>
-      <div class="step">
+      <div class="step reveal" style="--d:.08s">
         <h3>Seed and index</h3>
         <p>Index the release in the catalog <code>init</code> made, then serve it.</p>
         <pre class="term"><span class="p">$</span> planula catalog add ./acme__my-model.planula
 <span class="p">$</span> planula web --bind 0.0.0.0
 <span class="c"># UI on :8080 · peers on :6881</span></pre>
       </div>
-      <div class="step">
+      <div class="step reveal" style="--d:.16s">
         <h3>Fetch and verify</h3>
         <p>Anyone can now fetch by id. The signature and every file hash are checked before
         a download is installed; path safety, exec-risk and format structure follow on the
@@ -426,9 +613,9 @@
   </section>
 
   <section id="checks" class="wrap" aria-labelledby="checks-title">
+    <p class="zone reveal"><span>2,400 m · midnight zone</span><span class="dash"></span><span class="m">no light reaches here</span></p>
     <div class="split">
-      <div>
-        <p class="kicker">What runs before install</p>
+      <div class="reveal">
         <h2 id="checks-title">Twelve checks.<br>Any failure stops the install.</h2>
         <p class="sub">
           <code>chat-template</code> is advisory and normally only warns.
@@ -446,7 +633,7 @@
         </div>
       </div>
 
-      <div>
+      <div class="reveal" style="--d:.08s">
         <ul class="checklist">
           <li><code>signature</code></li>
           <li><code>license</code></li>
@@ -470,26 +657,26 @@
   </section>
 
   <section class="wrap" aria-labelledby="look-title">
-    <p class="kicker">The node</p>
-    <h2 id="look-title">What a node looks like in a browser.</h2>
-    <p class="sub">
+    <p class="zone reveal"><span>3,200 m · the bottom</span><span class="dash"></span><span class="m">what a node looks like from here</span></p>
+    <h2 id="look-title" class="reveal">What a node looks like in a browser.</h2>
+    <p class="sub reveal">
       A small web UI over the catalog other people fetch from. Paste a token to write;
       reads stay public.
     </p>
     <div class="shots">
-      <figure class="shot" style="margin:0">
+      <figure class="shot reveal" style="margin:0">
         <img src="/assets/screenshots/web-model-detail.png" width="1280" height="1260"
              alt="Model detail: revision, license, publisher key, file list, verification report and endorsements.">
         <figcaption>model detail — checks, files, publisher, endorsements</figcaption>
       </figure>
     </div>
     <div class="shots two">
-      <figure class="shot" style="margin:0">
+      <figure class="shot reveal" style="margin:0">
         <img src="/assets/screenshots/web-downloads.png" width="1280" height="752"
              alt="Transfers view with live progress, rates and peer counts.">
         <figcaption>transfers — live rates, peers, verification state</figcaption>
       </figure>
-      <figure class="shot" style="margin:0">
+      <figure class="shot reveal" style="margin:0; --d:.08s">
         <img src="/assets/screenshots/web-publish.png" width="1280" height="752"
              alt="Publish form: directory, model id, license, description and webseeds.">
         <figcaption>publish — pack, sign and seed from the browser</figcaption>
@@ -498,9 +685,9 @@
   </section>
 
   <section class="wrap" aria-labelledby="faq-title">
-    <p class="kicker">Questions</p>
-    <h2 id="faq-title">The short answers.</h2>
-    <div class="faq">
+    <p class="zone reveal"><span>3,800 m · abyssal zone</span><span class="dash"></span><span class="m">pressure, cold, and animals that make their own light</span></p>
+    <h2 id="faq-title" class="reveal">The short answers.</h2>
+    <div class="faq reveal">
       <details>
         <summary>Is this legal?</summary>
         <p>Sharing open-weight models is, when the license says so. Planula gates
@@ -534,7 +721,7 @@
   </section>
 
   <section class="wrap">
-    <div class="cta">
+    <div class="cta reveal">
       <div>
         <h2>Start a node. Or just fetch a model.</h2>
         <p>Apache-2.0 code, CC0 catalog metadata. Mirror the catalog, or run a node on whatever machine you already have.</p>
@@ -585,6 +772,7 @@
 }
 </script>
 <script>
+/* Copy buttons. */
 document.querySelectorAll(".copy").forEach(function (btn) {
   btn.addEventListener("click", async function () {
     var el = document.querySelector(btn.dataset.copy);
@@ -606,6 +794,88 @@ document.querySelectorAll(".copy").forEach(function (btn) {
     setTimeout(function () { btn.textContent = old; btn.classList.remove("done"); }, 1400);
   });
 });
+
+/* The phone menu closes itself after a jump; <details> has no reason to stay
+   open over the section the visitor just asked to see. */
+document.querySelectorAll(".navmenu nav a").forEach(function (a) {
+  a.addEventListener("click", function () {
+    var menu = a.closest(".navmenu");
+    if (menu) menu.open = false;
+  });
+});
+
+/* Marine snow. Generated rather than hard-coded so the count can follow the
+   viewport: 26 specks are ambient on a phone and a rainstorm on a 390px screen.
+   Skipped entirely when the visitor asked for reduced motion. */
+(function () {
+  var calm = matchMedia("(prefers-reduced-motion: reduce)");
+  if (calm.matches) return;
+  var host = document.getElementById("snow");
+  if (!host) return;
+  var n = Math.min(40, Math.round(window.innerWidth / 34));
+  for (var i = 0; i < n; i++) {
+    var s = document.createElement("i");
+    var size = 1 + Math.random() * 2.6;
+    s.style.left = (Math.random() * 100).toFixed(2) + "%";
+    s.style.width = s.style.height = size.toFixed(1) + "px";
+    s.style.opacity = (0.25 + Math.random() * 0.5).toFixed(2);
+    s.style.animationDuration = (14 + Math.random() * 20).toFixed(1) + "s";
+    s.style.animationDelay = (-Math.random() * 30).toFixed(1) + "s";
+    s.style.setProperty("--drift", (Math.random() * 60 - 30).toFixed(0) + "px");
+    host.appendChild(s);
+  }
+})();
+
+/* Reveal on scroll. One observer, unobserved after firing: a section that has
+   already appeared must not re-animate when it scrolls back into view. */
+(function () {
+  var items = document.querySelectorAll(".reveal");
+  if (!("IntersectionObserver" in window)) {
+    items.forEach(function (el) { el.classList.add("in"); });
+    return;
+  }
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      e.target.classList.add("in");
+      io.unobserve(e.target);
+    });
+  }, { rootMargin: "0px 0px -14% 0px", threshold: 0.08 });
+  items.forEach(function (el) { io.observe(el); });
+})();
+
+/* Depth readout: the dive is the page, so the gauge is just scroll position
+   mapped onto a plausible depth. Reads are batched into one frame. */
+(function () {
+  var depth = document.getElementById("depth");
+  var ticks = [].slice.call(document.querySelectorAll(".tick"));
+  var root = document.documentElement;
+  var queued = false;
+
+  function paint() {
+    queued = false;
+    var max = document.body.scrollHeight - window.innerHeight;
+    var p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    var m = Math.round(p * 3800);
+    root.style.setProperty("--p", p.toFixed(4));
+    /* The shafts fade out within the first screen or so of descent. */
+    root.style.setProperty("--rays", Math.max(0, 0.6 - p * 2.6).toFixed(3));
+    if (depth) depth.textContent = m.toLocaleString("en-US") + " m";
+    var current = 0;
+    ticks.forEach(function (t, i) { if (m >= +t.dataset.at) current = i; });
+    ticks.forEach(function (t, i) { t.classList.toggle("on", i === current); });
+  }
+
+  function onScroll() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(paint);
+  }
+
+  addEventListener("scroll", onScroll, { passive: true });
+  addEventListener("resize", onScroll);
+  paint();
+})();
 </script>
 </body>
 </html>
