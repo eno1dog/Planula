@@ -425,7 +425,77 @@ def _check_entry_point() -> Check:
     return Check("cli", "CLI entry point", OK, last)
 
 
-def run_checks() -> Report:
+def _check_interface(name: str) -> Check:
+    """Does the interface a user asked to bind actually exist?"""
+    from . import engine
+
+    if engine.interface_exists(name):
+        return Check("interface", "Bind interface", OK, f"{name} exists")
+    return Check(
+        "interface",
+        "Bind interface",
+        FAIL,
+        f"no interface named {name!r}",
+        "`socket.if_nameindex()` names are what --bind-interface takes; "
+        "Planula refuses to start rather than fall back to the default route.",
+    )
+
+
+def _check_egress(device: str | None) -> Check:
+    """Where do outbound connections actually leave from?
+
+    Opt-in, because it contacts a public IP-echo service. Binding the socket
+    to a device is the only way to make the answer mean anything: an unbound
+    fetch reports the default route's address no matter what else is
+    configured.
+    """
+    from . import netguard
+
+    try:
+        local = netguard.interface_ipv4(device) if device else None
+    except (OSError, ValueError) as e:
+        return Check(
+            "egress",
+            "Outbound egress",
+            WARN,
+            f"cannot bind a socket to {device}: {e}",
+            "On Linux, SO_BINDTODEVICE needs CAP_NET_RAW (or root). libtorrent "
+            "binding is unaffected; this check is just the proof.",
+        )
+    try:
+        seen = netguard.fetch("https://api.ipify.org", timeout=10, device=device).body
+        public = seen.decode("ascii", "replace").strip()
+    except (OSError, ValueError) as e:
+        return Check(
+            "egress",
+            "Outbound egress",
+            WARN,
+            f"could not reach the echo service: {e}",
+            "The check needs internet access; skip it if this host is offline.",
+        )
+    if not device:
+        return Check(
+            "egress",
+            "Outbound egress",
+            OK,
+            f"public IP {public} (default route)",
+            "Add --bind-interface DEVICE to see the address that device uses.",
+        )
+    same = local is not None and public == local
+    return Check(
+        "egress",
+        "Outbound egress",
+        OK if not same else WARN,
+        f"{device}: local {local or '?'}, seen as {public}"
+        + (" — the same address as the default route" if same else ""),
+        ""
+        if not same
+        else "This interface is the default route, so a match proves nothing. Point "
+        "--bind-interface at your tunnel (utun*, wg*) to check a VPN.",
+    )
+
+
+def run_checks(interface: str | None = None, egress: bool = False) -> Report:
     checks = [
         _check_python(),
         _check_module("libtorrent", "libtorrent", dist="libtorrent"),
@@ -444,4 +514,8 @@ def run_checks() -> Report:
         _check_ollama(),
         _check_ports(),
     ]
+    if interface:
+        checks.append(_check_interface(interface))
+    if egress:
+        checks.append(_check_egress(interface))
     return Report(checks)

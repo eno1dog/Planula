@@ -10,6 +10,7 @@ already-complete data.
 from __future__ import annotations
 
 import os
+import socket
 import time
 from pathlib import Path
 
@@ -112,11 +113,38 @@ class EngineError(Exception):
     pass
 
 
+INTERFACE_NOTE = (
+    "Planula pins libtorrent's sockets to {device}: peers, the DHT and UDP "
+    "trackers leave by that device or not at all. It does not pin libtorrent's "
+    "webseed fetches, and it does not pin Planula's own HTTP fetches (catalog, "
+    "manifest, revocation), which use the normal route. For an enforced "
+    "boundary use a network namespace or a container; see docs/privacy.md."
+)
+
+
+def interface_exists(device: str) -> bool:
+    """Is ``device`` an interface this machine has?
+
+    Checked before the session, because libtorrent does not fail on a name it
+    cannot resolve — it comes up listening on nothing, and the first symptom is
+    a download that never starts. BiglyBT makes this a separate checkbox
+    precisely because their default is fail-open.
+    """
+    try:
+        names = {name for _, name in socket.if_nameindex()}
+    except (OSError, AttributeError):
+        return True  # cannot enumerate: let the post-check decide
+    # Windows wants the adapter GUID (or its friendly name); both are
+    # GUID-shaped or enumerated above, so anything else is a typo.
+    return device in names or (os.name == "nt" and ("{" in device or "-" in device))
+
+
 def make_session(
     listen: str = "0.0.0.0:0",
     dht: bool = True,
     allow_private_webseeds: bool = False,
     upnp: bool = True,
+    interface: str | None = None,
 ) -> lt.session:
     """A Planula-tuned libtorrent session.
 
@@ -127,10 +155,24 @@ def make_session(
     user meets to forward the BitTorrent port for the life of the process. It
     stays on because a swarm behind NAT needs it, but it is now a documented
     flag (`--no-upnp`) rather than a side effect nobody was told about.
+
+    ``interface`` pins libtorrent to one network device: both the listening
+    socket and outgoing connections. That is what makes a VPN-interface setup
+    honest — the traffic is on the tunnel because the socket is on the tunnel,
+    not because a route table was edited. Everything that would punch a hole
+    around it (UPnP, NAT-PMP, LSD) is forced off in this mode, and a device
+    that does not come up is an error rather than a silent fallback.
     """
+    if interface and not interface_exists(interface):
+        raise EngineError(
+            f"no network interface named {interface!r} on this machine — "
+            "check `planula doctor` for the list. Refusing to start without "
+            "the interface you asked for: falling back to the default route is "
+            "the leak this flag exists to prevent."
+        )
     settings = {
         "user_agent": f"planula/{__version__}",
-        "listen_interfaces": listen,
+        "listen_interfaces": (f"{interface}:{parse_listen_port(listen)}" if interface else listen),
         "alert_mask": (
             lt.alert.category_t.status_notification
             | lt.alert.category_t.error_notification
@@ -146,7 +188,21 @@ def make_session(
         "announce_to_all_tiers": True,
         "ssrf_mitigation": not allow_private_webseeds,
     }
+    if interface:
+        settings["outgoing_interfaces"] = interface
+        # These three are the ways libtorrent can be talked into a socket the
+        # caller did not choose: NAT traversal asks the router to forward, and
+        # LSD multicasts on every interface it can find.
+        settings["enable_upnp"] = False
+        settings["enable_natpmp"] = False
+        settings["enable_lsd"] = False
     ses = lt.session(lt.session_params(settings))
+    if interface and listening_port(ses) == 0:
+        raise EngineError(
+            f"interface {interface!r} did not come up (libtorrent bound no "
+            "listening socket). Check that it exists and is up; Planula will "
+            "not silently use the default route instead."
+        )
     if dht:
         for node in DHT_BOOTSTRAP_NODES:
             try:

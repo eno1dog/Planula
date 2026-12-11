@@ -185,6 +185,7 @@ class Daemon:
         *,
         listen: str = "0.0.0.0:6881",
         allow_private_webseeds: bool = False,
+        interface: str | None = None,
         resume_base: Path | None = None,
         download_root: Path | None = None,
         no_token: bool = False,
@@ -193,11 +194,13 @@ class Daemon:
     ):
         # Remembered so the banner can explain a moved peer port.
         self.wanted_peer_port = engine.parse_listen_port(listen)
+        self.interface = interface
         self.ses = engine.make_session(
             listen=listen,
             dht=dht,
             allow_private_webseeds=allow_private_webseeds,
             upnp=upnp,
+            interface=interface,
         )
         self.torrents: dict[str, dict[str, Any]] = {}  # id -> {handle, settled}
         self.lock = threading.Lock()
@@ -800,6 +803,12 @@ class Daemon:
                 f"download root than {self.download_root}",
                 flush=True,
             )
+        if self.interface:
+            print(
+                f"  egress:       pinned to {self.interface} (UPnP, NAT-PMP and LSD off)",
+                flush=True,
+            )
+            print(f"  {engine.INTERFACE_NOTE.format(device=self.interface)}", flush=True)
         if self.auth_token:
             print(f"  control token: {token_file()} (0600)", flush=True)
         elif self.no_token:

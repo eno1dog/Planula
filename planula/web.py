@@ -117,6 +117,7 @@ class WebUI:
         listen: str = "0.0.0.0:0",
         dht: bool = True,
         upnp: bool = True,
+        interface: str | None = None,
     ):
         self.catalog_dir = Path(catalog_dir).expanduser()
         if not (self.catalog_dir / cat.INDEX_NAME).is_file():
@@ -142,6 +143,7 @@ class WebUI:
                 download_root=self.download_root,
                 dht=dht,
                 upnp=upnp,
+                interface=interface,
             )
         except dm.DaemonError as e:
             # A refused root (one that contains the trust root) is an operator
@@ -1139,6 +1141,15 @@ class WebUI:
                     "qBittorrent included, may hold it)"
                 )
             print(f"  peers:       {host}:{peer_port}{note}", flush=True)
+        if self.daemon.interface:
+            print(
+                f"  egress:      pinned to {self.daemon.interface} (UPnP, NAT-PMP and LSD off)",
+                flush=True,
+            )
+            print(
+                f"  {engine.INTERFACE_NOTE.format(device=self.daemon.interface)}",
+                flush=True,
+            )
         self._print_token_line()
         if resumed:
             print(f"  resumed:     {resumed} torrent(s) from disk", flush=True)

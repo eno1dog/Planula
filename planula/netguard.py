@@ -30,6 +30,8 @@ import ipaddress
 import json
 import os
 import socket
+import struct
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -529,7 +531,75 @@ def webseed_refusal(urls: list[str], *, allow_private: bool) -> str | None:
     return None
 
 
-def _pinned_connection(scheme: str, ip: str, host: str, port: int, timeout: float):
+def bind_socket_to_device(sock: socket.socket, device: str) -> None:
+    """Bind an outbound socket to a network device, or raise ``OSError``.
+
+    Linux needs ``CAP_NET_RAW`` for ``SO_BINDTODEVICE``; macOS uses
+    ``IP_BOUND_IF`` with the interface index and works unprivileged. Both are
+    numeric options the stdlib can set, so no dependency is needed — and no
+    privileged helper, which is the property that keeps this codebase
+    auditable.
+    """
+    if sys.platform.startswith("linux"):
+        # SO_BINDTODEVICE is 25 on Linux, SOL_SOCKET level.
+        sock.setsockopt(socket.SOL_SOCKET, 25, device.encode() + b"\0")
+        return
+    if sys.platform == "darwin":
+        # IP_BOUND_IF is 25 at IPPROTO_IP level and takes the interface index.
+        index = socket.if_nametoindex(device)
+        sock.setsockopt(socket.IPPROTO_IP, 25, struct.pack("I", index))
+        return
+    raise OSError(f"binding a socket to a device is not implemented on {sys.platform}")
+
+
+def interface_ipv4(device: str) -> str:
+    """The IPv4 address ``device`` would source traffic from.
+
+    A UDP socket is bound to the device and connected to a documentation
+    address: no packet is sent, but the kernel fills in the source address it
+    would use, which is the address an egress check has to compare against.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        bind_socket_to_device(sock, device)
+        sock.connect(("192.0.2.1", 9))  # TEST-NET-1, RFC 5737
+        return sock.getsockname()[0]
+    finally:
+        sock.close()
+
+
+def _dial(
+    ip: str,
+    port: int,
+    timeout: float,
+    source_address: tuple[str, int] | None = None,
+    device: str | None = None,
+) -> socket.socket:
+    """One TCP connection to a validated address, optionally pinned to a device."""
+    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        if source_address is not None:
+            sock.bind(source_address)
+        if device is not None:
+            bind_socket_to_device(sock, device)
+        sock.connect((ip, port))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def _pinned_connection(
+    scheme: str,
+    ip: str,
+    host: str,
+    port: int,
+    timeout: float,
+    source_address: tuple[str, int] | None = None,
+    device: str | None = None,
+):
     """An ``http.client`` connection that dials ``ip`` but speaks for ``host``.
 
     This is the part that makes the SSRF check real: the address that was
@@ -545,9 +615,7 @@ def _pinned_connection(scheme: str, ip: str, host: str, port: int, timeout: floa
             _ip = ip
 
             def connect(self):  # pragma: no cover - network
-                sock = socket.create_connection(
-                    (self._ip, self.port), self.timeout, self.source_address
-                )
+                sock = _dial(self._ip, self.port, self.timeout, source_address, device)
                 self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
         return PinnedHTTPS(host, port, timeout=timeout, context=context)
@@ -556,9 +624,7 @@ def _pinned_connection(scheme: str, ip: str, host: str, port: int, timeout: floa
         _ip = ip
 
         def connect(self):  # pragma: no cover - network
-            self.sock = socket.create_connection(
-                (self._ip, self.port), self.timeout, self.source_address
-            )
+            self.sock = _dial(self._ip, self.port, self.timeout, source_address, device)
 
     return PinnedHTTP(host, port, timeout=timeout)
 
@@ -576,6 +642,8 @@ def fetch(
     max_bytes: int = MAX_MANIFEST_BYTES,
     headers: dict[str, str] | None = None,
     allow_private: bool | None = None,
+    source_address: tuple[str, int] | None = None,
+    device: str | None = None,
 ) -> Response:
     """GET ``url`` with a size cap, a redirect cap and an SSRF policy.
 
@@ -629,7 +697,9 @@ def fetch(
         send.update(headers or {})
         send["Host"] = _host_header(host, port, parts.scheme)
 
-        conn = _pinned_connection(parts.scheme, ip, host, port, max(0.1, left))
+        conn = _pinned_connection(
+            parts.scheme, ip, host, port, max(0.1, left), source_address, device
+        )
         body = b""
         try:
             conn.request("GET", path, headers=send)

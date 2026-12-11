@@ -176,3 +176,43 @@ def test_webseed_floor(content, tmp_path):
             time.sleep(0.25)
     finally:
         server.shutdown()
+
+
+def test_binding_to_a_missing_interface_is_refused(monkeypatch):
+    """libtorrent does not fail on an unresolvable device; it listens on
+    nothing and the traffic goes out the default route."""
+    from planula import engine
+
+    monkeypatch.setattr(engine, "interface_exists", lambda name: False)
+    with pytest.raises(engine.EngineError, match="no network interface named"):
+        engine.make_session(interface="utun-no-such-device")
+
+
+def test_interface_exists_accepts_a_real_device():
+    import socket
+
+    from planula import engine
+
+    names = [name for _, name in socket.if_nameindex()]
+    assert names
+    assert engine.interface_exists(names[0])
+    assert not engine.interface_exists("planula-nonexistent0")
+
+
+def test_listen_port_parsing_handles_brackets():
+    from planula import engine
+
+    assert engine.parse_listen_port("0.0.0.0:6881") == 6881
+    assert engine.parse_listen_port("[::1]:6881") == 6881
+    assert engine.parse_listen_port("0.0.0.0:0") == 0
+
+
+def test_a_bound_session_comes_up_on_the_device():
+    import socket
+
+    from planula import engine
+
+    name = [n for _, n in socket.if_nameindex()][0]
+    ses = engine.make_session(listen="0.0.0.0:0", dht=False, upnp=True, interface=name)
+    assert ses.listen_port() > 0
+    ses.pause()

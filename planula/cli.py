@@ -153,11 +153,22 @@ def _progress_line(st) -> None:
 @app.command(rich_help_panel="Start here")
 def doctor(
     json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
+    interface: str = typer.Option(
+        None,
+        "--bind-interface",
+        help="Check this interface exists, and use it for --egress.",
+    ),
+    egress: bool = typer.Option(
+        False,
+        "--egress",
+        help="Contact a public IP-echo service and report the address your "
+        "traffic leaves from. Off by default: it is a network call.",
+    ),
 ) -> None:
     """Check this installation: libraries, disk, HF cache, keys, daemon, ports."""
     from planula import doctor as doc
 
-    report = doc.run_checks()
+    report = doc.run_checks(interface=interface, egress=egress)
     if json_out:
         # plain stdout, not rich's print_json: rich soft-wraps long values
         # (paths, versions), which turns `planula doctor --json | jq` into a
@@ -217,6 +228,13 @@ def daemon(
     port: int = typer.Option(7337, "--port", help="Control API port"),
     bind: str = typer.Option("127.0.0.1", "--bind", help="Control API bind address"),
     listen: str = typer.Option("0.0.0.0:6881", "--listen", help="BitTorrent listen interface:port"),
+    bind_interface: str = typer.Option(
+        None,
+        "--bind-interface",
+        help="Pin libtorrent to this network device (a VPN tun/utun name, for "
+        "example). Refuses to start if the device is missing; UPnP, NAT-PMP and "
+        "LSD are off in this mode. Does not cover webseed or catalog fetches.",
+    ),
     downloads: Path = typer.Option(
         None,
         "--downloads",
@@ -251,6 +269,7 @@ def daemon(
         d = dm.Daemon(
             listen=listen,
             allow_private_webseeds=allow_private_webseeds,
+            interface=bind_interface,
             download_root=downloads,
             no_token=no_token,
             dht=not no_dht,
@@ -392,6 +411,13 @@ def web(
         None, "--downloads", help="Where downloads land (default: ~/.planula/downloads)"
     ),
     listen: str = typer.Option("0.0.0.0:6881", "--listen", help="BitTorrent listen interface:port"),
+    bind_interface: str = typer.Option(
+        None,
+        "--bind-interface",
+        help="Pin libtorrent to this network device (a VPN tun/utun name, for "
+        "example). Refuses to start if the device is missing; UPnP, NAT-PMP and "
+        "LSD are off in this mode. Does not cover webseed or catalog fetches.",
+    ),
 ) -> None:
     """Serve the web UI + an embedded daemon + the catalog itself.
 
@@ -429,6 +455,7 @@ def web(
             listen=listen,
             dht=not no_dht,
             upnp=not no_upnp,
+            interface=bind_interface,
         )
     except (FileNotFoundError, WebError) as e:
         err.print(f"[red]{e}[/red]")
@@ -1064,6 +1091,13 @@ def seed(
         "--bind",
         help="Listen interface (use 127.0.0.1 to avoid firewall prompts when testing locally)",
     ),
+    bind_interface: str = typer.Option(
+        None,
+        "--bind-interface",
+        help="Pin libtorrent to this network device (a VPN tun/utun name, for "
+        "example). Refuses to start if the device is missing; UPnP, NAT-PMP and "
+        "LSD are off in this mode. Does not cover webseed or catalog fetches.",
+    ),
     allow_private_webseeds: bool = typer.Option(
         False,
         "--allow-private-webseeds",
@@ -1097,7 +1131,10 @@ def seed(
         listen=f"{bind}:{port}",
         allow_private_webseeds=allow_private_webseeds,
         upnp=not no_upnp,
+        interface=bind_interface,
     )
+    if bind_interface:
+        console.print(f"[dim]{engine.INTERFACE_NOTE.format(device=bind_interface)}[/dim]")
     handle = engine.add_torrent(
         ses,
         torrent_file,
@@ -1169,6 +1206,13 @@ def get(
         "--no-upnp",
         help="Do not ask the router to forward the BitTorrent port (UPnP/NAT-PMP). "
         "It is on by default, which changes state on the router for the life of the process.",
+    ),
+    bind_interface: str = typer.Option(
+        None,
+        "--bind-interface",
+        help="Pin libtorrent to this network device (a VPN tun/utun name, for "
+        "example). Refuses to start if the device is missing; UPnP, NAT-PMP and "
+        "LSD are off in this mode. Does not cover webseed or catalog fetches.",
     ),
     catalog: str = typer.Option(
         None,
@@ -1434,7 +1478,10 @@ def get(
             dht=not no_dht,
             allow_private_webseeds=allow_private_webseeds,
             upnp=not no_upnp,
+            interface=bind_interface,
         )
+        if bind_interface:
+            console.print(f"[dim]{engine.INTERFACE_NOTE.format(device=bind_interface)}[/dim]")
         peers = _parse_peers(peer)
         handle = engine.add_torrent(
             ses,
