@@ -14,6 +14,7 @@ planula [--version] <command> [options]
 | Command | What it does |
 |---|---|
 | `keygen` | Create a publisher Ed25519 key at `~/.planula/keys/publisher.json` (mode `600`). |
+| `keys fingerprint` | Your key's 24-digit safety number, or a pinned org's, for comparing out of band. |
 | `init` | First-run setup: a publisher key and a local catalog. Idempotent. |
 | `pack` | Hash a model directory or single file, build a hybrid v1+v2 torrent, and write a signed manifest plus `SHA256SUMS` and `verification.json`. |
 | `seed` | Seed an already-downloaded payload from a `.torrent` file. Ctrl-C to stop. |
@@ -50,6 +51,22 @@ planula keygen
 Refuses to overwrite an existing key. The key ID is a stable
 `ed25519:sha256:…` fingerprint of the public key; that is what other people
 pin and what a catalog revokes.
+
+## `keys fingerprint`
+
+```bash
+planula keys fingerprint            # your own key
+planula keys fingerprint --org acme # the key you have pinned for an org
+planula keys fingerprint --all      # every pin, with its age
+```
+
+Prints the key ID and a 24-digit safety number — six groups of four, about
+80 bits — meant to be read aloud or pasted into a chat on a *different* channel
+from the one the key arrived on. First contact is unauthenticated by
+construction: whatever key the catalog served is the key that gets pinned, so
+this number is the only thing that turns the pin into a decision. `--all` also
+shows how old each pin is; a pin nobody has re-confirmed in years is a decision
+nobody has re-made.
 
 ## `pack`
 

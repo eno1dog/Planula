@@ -78,6 +78,29 @@ def key_id(pubkey_b64: str) -> str:
     return "ed25519:sha256:" + hashlib.sha256(raw).hexdigest()[:16]
 
 
+SAFETY_DIGITS = 24  # 80 bits, six groups of four
+
+
+def safety_number(pubkey_b64: str) -> str:
+    """A 24-digit number a person can read to another person over a call.
+
+    The fingerprint has to survive the channel it is checked over. Hex is
+    exact and unreadable; a word list would be nicer and needs 7776 words of
+    data this project does not ship. Twenty-four digits carry about 80 bits,
+    which is more than the 32 bits a phone call loses to transcription anyway,
+    and the comparison is the point: a digest nobody re-checks is theatre.
+    """
+    raw = base64.b64decode(pubkey_b64)
+    n = int.from_bytes(hashlib.sha256(raw).digest()[:10], "big")
+    digits = str(n % 10**SAFETY_DIGITS).zfill(SAFETY_DIGITS)
+    return " ".join(digits[i : i + 4] for i in range(0, SAFETY_DIGITS, 4))
+
+
+def load_pins(store: Path | None = None) -> dict:
+    """Every pin, as recorded (org -> {pubkey, keyId, pinnedFrom, pinnedAt})."""
+    return _load_tofu(_tofu_file() if store is None else Path(store))
+
+
 def key_id_of(manifest: dict) -> str | None:
     """The key id computed from the manifest's actual pubkey.
 
@@ -250,7 +273,11 @@ def _record_pin(known: dict, org: str, pubkey_b64: str, source: str | None = Non
     chose the key they trusted. It is recorded and never compared — a pack
     fetched from a mirror must keep working.
     """
-    entry = {"pubkey": pubkey_b64, "keyId": key_id(pubkey_b64)}
+    entry = {
+        "pubkey": pubkey_b64,
+        "keyId": key_id(pubkey_b64),
+        "pinnedAt": datetime.now(UTC).isoformat(),
+    }
     if source:
         entry["pinnedFrom"] = str(source)
     known[org] = entry

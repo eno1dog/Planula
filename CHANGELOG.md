@@ -23,6 +23,12 @@ assets and the PyPI upload are cut from this commit; until they exist,
   because the signature really was valid. `catalog verify` already made those
   comparisons; `get` did not. Both go through one `bind_entry()` now, and the
   refusal names both the model you asked for and the one that was signed.
+- **First contact is now checkable out loud.** `planula keys fingerprint`
+  prints a 24-digit safety number for a key, and `--all` shows every pin with
+  its age. TOFU has no defence against a catalog that serves the wrong key on
+  the first request — that is what TOFU means — so the honest design gives the
+  user a number to compare over a second channel instead of asking them to
+  trust a hex digest they will not read.
 - **A manifest carries a full-strength identity and can be reproduced.**
   `revision` is 64 bits because it is a cache directory name; a mirror could
   grind a collision in it for about 2^32 work. `manifestDigest` is the SHA-256

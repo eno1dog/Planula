@@ -339,3 +339,26 @@ def test_a_manifest_from_before_the_digest_still_verifies(signing_key, files):
     del m["manifestDigest"]
     mf.sign_manifest(m, signing_key)
     assert mf.verify_manifest(m, tofu=False)["verified"] is True
+
+
+def test_the_safety_number_is_readable_and_stable():
+    sk = nacl.signing.SigningKey.generate()
+    pub = _b64(bytes(sk.verify_key))
+    n = keys.safety_number(pub)
+    groups = n.split(" ")
+    assert len(groups) == 6
+    assert all(len(g) == 4 and g.isdigit() for g in groups)
+    assert keys.safety_number(pub) == n  # stable for the same key
+    other = _b64(bytes(nacl.signing.SigningKey.generate().verify_key))
+    assert keys.safety_number(other) != n
+
+
+def test_a_pin_records_when_it_was_made(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    mf.sign_manifest(m, signing_key)
+    mf.verify_manifest(m, tofu=True, tofu_store=store)
+    entry = keys.load_pins(store)["test"]
+    assert entry["keyId"] == keys.key_id(pub)
+    assert entry["pinnedAt"].endswith("+00:00")

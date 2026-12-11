@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import urllib.error
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -70,6 +71,8 @@ catalog_app = typer.Typer(
     help="Build and verify a model catalog. Discovery only: trust stays in manifests."
 )
 app.add_typer(catalog_app, name="catalog", rich_help_panel="Publish")
+keys_app = typer.Typer(help="Your key, and the keys you have pinned. Compare them out of band.")
+app.add_typer(keys_app, name="keys", rich_help_panel="Publish")
 console = Console()
 err = Console(stderr=True)
 
@@ -969,6 +972,70 @@ def keygen() -> None:
     rec = keys.keygen()
     console.print(f"[green]✓[/green] Publisher key: {rec['keyId']}")
     console.print(f"  private: {keys.KEY_FILE} (keep secret)", soft_wrap=True)
+
+
+@keys_app.command("fingerprint")
+def keys_fingerprint(
+    org: str = typer.Option(None, "--org", help="Print the pinned key for this org"),
+    all_pins: bool = typer.Option(False, "--all", help="Every pinned org"),
+) -> None:
+    """A 24-digit number you can read aloud to check a key.
+
+    First contact is unauthenticated: whatever key the catalog served is the
+    key that gets pinned. This is the number to compare over a different
+    channel — a call, a signed release note, the publisher's site — before you
+    trust a download.
+    """
+    if org:
+        raw = keys.get_pinned(org)
+        if raw is None:
+            err.print(f"[red]no pin for {org!r}[/red]")
+            raise typer.Exit(1)
+        console.print(f"{org}: [bold]{keys.safety_number(raw)}[/bold]")
+        console.print(f"  {keys.key_id(raw)}", soft_wrap=True)
+        return
+
+    if all_pins or not keys.KEY_FILE.exists():
+        pins = keys.load_pins()
+        if not pins:
+            console.print("no publishers pinned yet")
+            return
+        table = Table(show_header=True, box=None)
+        table.add_column("org")
+        table.add_column("safety number")
+        table.add_column("pinned")
+        for name, entry in sorted(pins.items()):
+            pub = entry.get("pubkey") if isinstance(entry, dict) else None
+            if not isinstance(pub, str):
+                table.add_row(name, "corrupt entry", "—")
+                continue
+            table.add_row(name, keys.safety_number(pub), _age(entry.get("pinnedAt")))
+        console.print(table)
+        return
+
+    rec = keys.load_publisher()
+    console.print(f"publisher [bold]{rec['keyId']}[/bold]")
+    console.print(f"[bold]{keys.safety_number(rec['public'])}[/bold]", soft_wrap=True)
+    console.print("  read this to someone over a different channel to confirm it")
+
+
+def _age(stamp: object) -> str:
+    """Human age of a pin, because a two-year-old TOFU decision is a decision
+    nobody re-made."""
+    if not isinstance(stamp, str):
+        return "unknown"
+    try:
+        then = datetime.fromisoformat(stamp)
+    except ValueError:
+        return "unknown"
+    days = (datetime.now(UTC) - then).days
+    if days < 1:
+        return "today"
+    if days < 60:
+        return f"{days} days ago"
+    if days < 730:
+        return f"{days // 30} months ago"
+    return f"{days // 365} years ago"
 
 
 @app.command(rich_help_panel="Publish")

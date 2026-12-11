@@ -65,6 +65,10 @@ manifests from the same publisher must use the same key.
 - A **changed key** is a hard failure in `get` and in `verify`, not a warning.
   `--accept-new-key` is the deliberate override, and it says in one flag that a
   human decided this rotation is real.
+- `planula keys fingerprint` prints a 24-digit safety number (about 80 bits)
+  for your key or a pinned org's. Compare it over a channel the key did not
+  arrive on — a call, the publisher's site, a signed release note. That
+  comparison is the only part of TOFU that is not a promise.
 - The pin store is `$PLANULA_HOME/known_publishers.json`. Back it up. A store
   that exists but is empty or unparseable is treated as *corruption*, not as
   "no pins": failing open there would silently re-pin whichever key arrived

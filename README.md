@@ -653,6 +653,7 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 |---|---|
 | `planula init [DIR]` | Publisher key + local catalog, idempotently. The one command to start with. |
 | `planula keygen` | Create a publisher Ed25519 key at `~/.planula/keys/publisher.json` (mode 600). Refuses to overwrite. |
+| `planula keys fingerprint [--org ORG \| --all]` | The 24-digit safety number for a key, to compare over a second channel. |
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
