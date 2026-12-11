@@ -773,11 +773,12 @@ Build the docs locally with `uv sync --group docs && uv run mkdocs serve`.
 - **User docs** — [docs/](https://github.com/eno1dog/Planula/tree/main/docs): install, quickstart, publishing,
   self-hosting, trust model, CLI reference, FAQ, troubleshooting.
 - **Design record** — [docs/reference/](https://github.com/eno1dog/Planula/tree/main/docs/reference): protocol internals,
-  trust design, competitive landscape, legal analysis, seeding economics.
+  trust design, legal analysis, seeding economics.
 - **Contributing** — [CONTRIBUTING.md](https://github.com/eno1dog/Planula/blob/main/CONTRIBUTING.md). DCO, not a CLA;
   `git commit -s`. Run `uv run ruff check . && uv run pytest` before a PR.
 - **Security reports** — [SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md), never a public issue.
-- **Releasing** — [RELEASE-CHECKLIST.md](https://github.com/eno1dog/Planula/blob/main/RELEASE-CHECKLIST.md).
+- **Governance** — [governance/](https://github.com/eno1dog/Planula/tree/main/governance): roles, maintainers,
+  roadmap, release process, trademark.
 
 License:
 

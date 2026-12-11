@@ -32,7 +32,7 @@ SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$")
 FOREIGN_ORG = re.compile("planula" + "-ai")
 SCANNED = ("*.md", "*.yml", "*.yaml", "*.toml", "*.py", "*.cff", "*.html", "*.txt", "*.rb")
 SKIPPED_DIRS = {"internal", "dist-site", "site", "dist", "build", "node_modules", ".git", ".venv"}
-SKIPPED_FILES = {"RELEASE-CHECKLIST.md"}
+SKIPPED_FILES = {"governance/RELEASE-CHECKLIST.md"}
 
 
 def _foreign_org_files() -> list[str]:

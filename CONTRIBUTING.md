@@ -166,7 +166,7 @@ Rules for entries:
 
 ## Release process
 
-Maintainers only; see `RELEASE-CHECKLIST.md`. Short version: bump
+Maintainers only; see `governance/RELEASE-CHECKLIST.md`. Short version: bump
 `version` in `pyproject.toml` and `planula/__init__.py`, update `CHANGELOG.md`,
 tag `vX.Y.Z`, push the tag. CI builds, attests, publishes to PyPI, and cuts the
 GitHub Release.

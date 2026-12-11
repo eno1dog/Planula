@@ -68,6 +68,12 @@ changes are called out explicitly.
 
 ### Changed
 
+- Project documents are grouped: governance, maintainers, roadmap, trademark and
+  the release checklist live in `governance/`, and the root is down to the files
+  GitHub reads by name. The v0.1 planning draft that used to be
+  `ARCHITECTURE.md` moved to the private notes; it described a system that has
+  since shipped and been redesigned.
+
 - `planula --help` groups commands by task and lists them in the order they are
   needed.
 - `planula doctor` runs the installed entry point (or `python -m planula`),

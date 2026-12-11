@@ -59,9 +59,9 @@ approve the PyPI environment.
 
 ## Security and conduct
 
-- Vulnerabilities: [SECURITY.md](SECURITY.md). Reports are handled privately by
+- Vulnerabilities: [SECURITY.md](../SECURITY.md). Reports are handled privately by
   the maintainers; the reporter is credited unless they opt out.
-- Behaviour: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Enforcement decisions are
+- Behaviour: [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md). Enforcement decisions are
   made by the maintainers, without the accused present.
 
 ## Trademark and name

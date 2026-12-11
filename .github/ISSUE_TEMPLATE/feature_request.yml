@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Big features start as issues, not PRs. Please check
-        [ROADMAP.md](../blob/main/ROADMAP.md) and its "non-goals" section first —
+        [ROADMAP.md](../blob/main/governance/ROADMAP.md) and its "non-goals" section first —
         some things are deliberately out of scope.
 
   - type: textarea

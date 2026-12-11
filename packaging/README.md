@@ -21,4 +21,4 @@ these are the convenience paths.
   covered by tests, so drift is silent.
 - The Homebrew formula must not fetch inside `install` (Homebrew's sandbox hides
   `HOMEBREW_LOCKS`) and must copy cached wheels under their real filenames. The
-  three known traps are listed in `RELEASE-CHECKLIST.md` §4.1.
+  three known traps are listed in `../governance/RELEASE-CHECKLIST.md` §4.1.

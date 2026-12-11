@@ -46,7 +46,7 @@ BADGES = (
     # Status badges cannot be fetched from a private repository (the
     # github.com/<owner>/<repo>/actions badge 404s without auth), so these
     # render locally too and link to the live page. Swap them for the hosted
-    # status badges once the repository is public — see RELEASE-CHECKLIST.md.
+    # status badges once the repository is public — see governance/RELEASE-CHECKLIST.md.
     ("ci.svg", "ci", "GitHub Actions", True),
     ("codeql.svg", "codeql", "enabled", False),
     ("scorecard.svg", "scorecard", "OpenSSF", True),
