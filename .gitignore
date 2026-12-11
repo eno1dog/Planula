@@ -22,6 +22,10 @@ downloads/
 models/
 *.planula/
 
+# Torrent payloads are never committed. The sample pack was protected only by
+# its parent directory's name, so a renamed fixture would have been committable.
+*.torrent
+
 # Working notes, never published
 internal/
 

@@ -9,6 +9,9 @@ internal
 __pycache__
 *.pyc
 dist
+dist-site
+.wrangler
+*.torrent
 build
 site
 docs
