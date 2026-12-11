@@ -1099,11 +1099,17 @@ async function openDetail(modelId, opener) {
     ["revision", m.revision],
     ["publisher", `${(m.publisher || {}).org || "?"} · ${(m.publisher || {}).keyId || "?"}`],
   ];
-  if ((m.attribution || {}).baseModel) meta.splice(1, 0, ["base model", m.attribution.baseModel]);
+  if (m.baseModel) meta.splice(1, 0, ["base model", m.baseModel]);
+  // The immutable upstream revision, when the pack recorded one. A branch name
+  // would be worse than nothing: it moves.
+  const up = m.upstream;
+  if (up && up.repoId && up.commit) {
+    meta.splice(3, 0, ["upstream", `${up.repoId} @ ${String(up.commit).slice(0, 12)}`]);
+  }
   for (const [k, v] of meta) {
     const r = el("div", "drow");
     r.appendChild(el("dt", null, k));
-    r.appendChild(el("dd", k === "revision" || k === "publisher" ? "mono" : null, v));
+    r.appendChild(el("dd", k === "revision" || k === "publisher" || k === "upstream" ? "mono" : null, v));
     dl.appendChild(r);
   }
   body.appendChild(dl);

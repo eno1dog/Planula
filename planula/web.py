@@ -359,7 +359,11 @@ class WebUI:
                 mpath = cat._resolve_path(str(self.catalog_dir), entry.get("manifestPath") or "")
                 m = json.loads(Path(mpath).read_text())
                 item["description"] = m.get("description")
-                item["baseModel"] = (m.get("attribution") or {}).get("baseModel")
+                # `baseModel` is the signed field; `attribution.baseModel` was
+                # never written by any version of `pack`, so the "base model"
+                # row simply never appeared.
+                item["baseModel"] = m.get("baseModel")
+                item["upstream"] = m.get("upstream")
                 item["fileCount"] = len(m.get("files", []))
                 item["formats"] = sorted({f.get("format") for f in m.get("files", [])})
             except Exception:  # noqa: BLE001 — listing must survive bad entries
