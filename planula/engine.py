@@ -9,6 +9,7 @@ already-complete data.
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -196,6 +197,11 @@ def check_metadata_paths(ti) -> None:
         if fs.file_flags(i) & lt.file_flags_t.flag_pad_file:
             continue
         rel = fs.file_path(i)
+        if os.sep == "\\":
+            # libtorrent reports native separators; a manifest path is always
+            # `/`-separated, and on Windows a backslash *is* a separator, so
+            # normalise before applying the portable-path rule.
+            rel = rel.replace("\\", "/")
         why = mf.check_rel_path(rel)
         if why:
             raise EngineError(f"torrent metadata has an unsafe payload path ({why}): {rel!r}")
