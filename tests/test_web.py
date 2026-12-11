@@ -133,10 +133,12 @@ def test_publish_browse_get_verify(ui, content, webseed):
     assert [m["modelId"] for m in models] == ["acme/sharemodel"]
     assert models[0]["license"] == "Apache-2.0"
     # The health probe runs off the request thread and answers "checking…"
-    # until it lands, so the browser polls; wait the same way it does.
-    deadline = time.monotonic() + 30
+    # until it lands, so the browser polls; wait the same way it does. A failed
+    # probe is retried after ten seconds, so a transient refusal heals instead
+    # of pinning the model to "down" for a minute.
+    deadline = time.monotonic() + 45
     health = models[0]["webseedHealth"][0]
-    while health["ok"] is None and time.monotonic() < deadline:
+    while health["ok"] is not True and time.monotonic() < deadline:
         time.sleep(0.25)
         code, listing = _get(base, "/api/catalog")
         assert code == 200

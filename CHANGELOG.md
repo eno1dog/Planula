@@ -96,6 +96,13 @@ changes are called out explicitly.
 
 ### Fixed
 
+- A failed webseed health probe is retried after ten seconds instead of
+  keeping the model marked down for a minute, and the last good value is
+  served while the retry runs. One refused connection should not make a
+  healthy mirror look dead until the cache expires.
+- A health probe that fails with an empty message now reports the
+  exception type instead of a blank note.
+
 - The TOFU pin store is looked up in `$PLANULA_HOME` when a pin is read or
   written, not once when the module is imported. A process that sets the
   variable after import — a test suite, an embedding, a wrapper that switches

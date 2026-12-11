@@ -349,10 +349,16 @@ class WebUI:
 
     def _webseed_health(self, ws: str, path: str, size: int) -> tuple[bool | None, str]:
         """Cached health; a stale value is served while a refresh runs in the
-        background, so a dead mirror can never stall the catalog request."""
+        background, so a dead mirror can never stall the catalog request.
+
+        A pass is a fact about a mirror and holds for a minute. A failure may
+        be the mirror, the network, or this machine's resolver, so it is
+        retried after ten seconds: one refused connection should not make the
+        catalog look broken for a minute.
+        """
         now = time.monotonic()
         ts, ok, note = self._ws_health.get(ws, (0.0, False, ""))
-        fresh = now - ts <= 60
+        fresh = bool(ts) and now - ts <= (60.0 if ok else 10.0)
         if not fresh and ws not in self._ws_pending:
             with self._ws_lock:
                 self._ws_pending.add(ws)
@@ -368,7 +374,14 @@ class WebUI:
                     )
                     self._ws_health[ws] = (time.monotonic(), status == "pass", text)
                 except Exception as e:  # noqa: BLE001
-                    self._ws_health[ws] = (time.monotonic(), False, str(e))
+                    # An exception with no message (a bare TimeoutError, for
+                    # one) used to leave the note empty, which told the UI
+                    # nothing at all.
+                    self._ws_health[ws] = (
+                        time.monotonic(),
+                        False,
+                        str(e) or type(e).__name__,
+                    )
                 finally:
                     with self._ws_lock:
                         self._ws_pending.discard(ws)

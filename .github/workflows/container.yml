@@ -46,6 +46,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: image name is lowercase (GHCR requires it)
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -110,6 +112,8 @@ jobs:
       contents: read
       packages: read
     steps:
+      - name: image name is lowercase (GHCR requires it)
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io

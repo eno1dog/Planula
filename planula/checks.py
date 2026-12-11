@@ -424,7 +424,8 @@ def probe_webseed(
             allow_private=allow_private,
         )
     except Exception as e:  # noqa: BLE001
-        return FAIL, str(e)
+        # A bare TimeoutError has no message; refuse to report a blank reason.
+        return FAIL, str(e) or type(e).__name__
     code = resp.status
     cr = resp.headers.get("content-range") or ""
     if code == 206:
