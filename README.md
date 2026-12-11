@@ -678,6 +678,7 @@ Flags that decide behaviour:
 | `--no-seed` | `get` | Exit after download |
 | `--allow-private-webseeds` | the same five | Permit loopback/private webseeds, which a LAN mirror needs (it turns off the outbound SSRF filter). Refused on a reachable bind, and by `get` when a daemon owns the transfer |
 | `--no-upnp` | `get`, `seed`, `daemon`, `web` | Do not ask the router to forward the port (UPnP/NAT-PMP is on by default) |
+| `--bind-interface` | the same four | Pin libtorrent's sockets to one device (a VPN). UPnP/NAT-PMP/LSD off, missing device refuses the start. Webseed and catalog fetches are *not* covered — [details](https://planula.dev/docs/privacy/) |
 | `--v2-only` | `pack` | Pure v2 torrent |
 | `--allow-restricted` | `pack` | Non-allowlisted license, with LICENSE + NOTICE in payload |
 

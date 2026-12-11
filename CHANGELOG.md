@@ -131,6 +131,22 @@ First public release: the whole loop, end to end.
 
 ### Added
 
+- `--bind-interface DEVICE` on `get`, `seed`, `daemon` and `web` pins libtorrent
+  to one network device: both `listen_interfaces` and `outgoing_interfaces`.
+  Peers, the DHT and UDP trackers leave by that device or not at all, because
+  libtorrent 2.x is force-always about interface settings. UPnP, NAT-PMP and
+  LSD are switched off in this mode, and a device that does not exist refuses
+  the start — libtorrent would otherwise come up listening on nothing and fall
+  back to the default route, which is the leak the flag exists to prevent.
+  The documentation says out loud what it does not cover (libtorrent's webseed
+  fetches, Planula's own catalog fetches, DNS), and what an enforced boundary
+  needs instead (a network namespace or a container). It is deliberately not
+  called a kill switch, and Planula deliberately does not manage tunnels.
+- `planula doctor --egress` contacts a public IP-echo service from a socket
+  bound to `--bind-interface` and reports the address your traffic leaves
+  from. Opt-in, because it is a network call; on Linux a userspace bind needs
+  `CAP_NET_RAW` and the check says so instead of pretending it ran.
+
 - `planula init`: a publisher key plus a local catalog in one idempotent step.
   `doctor`, the web UI's empty catalog and the packaging hints all point at it.
 - Documentation site (`mkdocs.yml`, `docs/`) covering install, quickstart,

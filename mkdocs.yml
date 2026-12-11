@@ -61,6 +61,7 @@ nav:
       - Run a node: self-hosting.md
   - Trust:
       - Trust model: trust-model.md
+      - Network binding: privacy.md
       - FAQ: faq.md
   - Project:
       - Contributing: contributing.md

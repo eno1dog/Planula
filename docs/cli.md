@@ -76,7 +76,7 @@ its own suite must not be published.
 ## `seed`
 
 ```bash
-planula seed TORRENT [--save-path DIR] [--bind ADDR] [--port PORT]
+planula seed TORRENT [--save-path DIR] [--bind ADDR] [--port PORT] [--bind-interface DEVICE]
 ```
 
 `--save-path` is the directory that *contains* the torrent's top-level name, not
@@ -90,6 +90,7 @@ the model directory itself. For a pack of `./my-model`, the torrent name is
 | `--port` | `6881` | Peer listen port. If it is busy libtorrent moves to the next free port; the startup line prints the port actually bound. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter for this process. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
+| `--bind-interface` | none | Pin libtorrent's listening socket and outgoing connections to one network device (a VPN `utun*`/`wg*`, for example). UPnP, NAT-PMP and LSD are off in this mode, and a device that does not exist refuses the start instead of falling back to the default route. Does not cover webseed or catalog fetches — [what it does and does not cover](privacy.md). |
 
 `seed` exits `2` when `--save-path` does not contain the torrent's top-level
 directory, instead of appearing to seed an empty swarm.
@@ -123,6 +124,7 @@ planula get SOURCE [options]
 | `--min-endorsements` | `0` | Require N valid community endorsements before installing. |
 | `--require-manifest` | off | Exit `1` when the transfer has no signed manifest instead of downloading unverified. For automation that must not accept a bare torrent. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. UPnP/NAT-PMP is on by default and changes router state for the life of the process. |
+| `--bind-interface` | none | Pin libtorrent's listening socket and outgoing connections to one network device (a VPN `utun*`/`wg*`, for example). UPnP, NAT-PMP and LSD are off in this mode, and a device that does not exist refuses the start instead of falling back to the default route. Does not cover webseed or catalog fetches — [what it does and does not cover](privacy.md). |
 | `--allow-private-webseeds` | off | Permit loopback/private webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter. Not applicable to a running daemon — it is refused rather than silently ignored. |
 
 `get` joins the DHT and announces to the torrent's trackers by default, which is
@@ -210,6 +212,7 @@ one way to point at a daemon on another port.
 | `--bind` | `127.0.0.1` | Control API interface. |
 | `--port` | `7337` | Control API port. |
 | `--listen` | `0.0.0.0:6881` | Peer interface and port. |
+| `--bind-interface` | none | Pin libtorrent's listening socket and outgoing connections to one network device (a VPN `utun*`/`wg*`, for example). UPnP, NAT-PMP and LSD are off in this mode, and a device that does not exist refuses the start instead of falling back to the default route. Does not cover webseed or catalog fetches — [what it does and does not cover](privacy.md). |
 | `--downloads` | `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter for this process. |
 | `--no-dht` | off | Do not join the DHT. Trackers and direct peers still work. |
@@ -268,6 +271,7 @@ Nothing about your library is published: the announce is the torrent's infohash.
 | `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on first use and reused across restarts, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
 | `--no-token` | off | Disable write authentication. Prints a warning, is refused on a bind other machines can reach, and is mutually exclusive with `--token`. |
 | `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
+| `--bind-interface` | none | Pin libtorrent's listening socket and outgoing connections to one network device (a VPN `utun*`/`wg*`, for example). UPnP, NAT-PMP and LSD are off in this mode, and a device that does not exist refuses the start instead of falling back to the default route. Does not cover webseed or catalog fetches — [what it does and does not cover](privacy.md). |
 | `--allow-private-webseeds` | off | Permit loopback/private webseeds, which a LAN mirror needs. Refused on a bind other machines can reach: it disables the private-address guard for every download and probe the node makes, including ones a visitor starts. |
 | `--no-dht` | off | Do not join the DHT. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
@@ -301,7 +305,7 @@ list it in `PLANULA_ALLOWED_HOSTS`; an IP literal always works.
 ## `doctor`
 
 ```bash
-planula doctor [--json]
+planula doctor [--json] [--bind-interface DEVICE] [--egress]
 ```
 
 Checks Python, libtorrent and v2 support, PyNaCl, RFC 8785, the installed
@@ -309,6 +313,12 @@ Checks Python, libtorrent and v2 support, PyNaCl, RFC 8785, the installed
 cache filesystem, a publisher key, a catalog, a running daemon, Ollama, and the
 default ports. Exit code `1` if any check fails;
 warnings are optional components and do not fail.
+
+`--bind-interface` adds a check that the device exists. `--egress` contacts a
+public IP-echo service from a socket bound to that device and reports the
+address your traffic leaves from; it is opt-in because it is a network call,
+and it says so when the interface is also the default route, because matching
+numbers then prove nothing.
 
 ## `catalog`
 
