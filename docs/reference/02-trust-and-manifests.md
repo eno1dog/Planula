@@ -152,6 +152,14 @@ Design decisions:
 4. Key lifecycle per §3 (TOFU + package-pinned root + operators.json).
 5. License gate at ingest: protocol-level SPDX allowlist + `redistributable` flag (mt's rule).
 
+**Where the shipped schema differs** (this section is the design synthesis, not
+the format; the format is [trust-model.md](../trust-model.md)): signatures live
+in a top-level `signatures: {manifest, sums}` object rather than inside
+`publisher`; `manifestDigest` carries the 256-bit SHA-256 of the canonical signed
+body, because `revision` is a 64-bit cache directory name; `upstream` is
+`{repoId, commit, path}` with a 40-hex git commit (a branch moves, so it would be
+the wrong thing to pin); `torrentUrl` is optional.
+
 ## Sources
 
 - unmuzzle SPEC.md: https://raw.githubusercontent.com/zengjiajun0623/unmuzzle-hub/main/SPEC.md
