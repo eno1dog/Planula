@@ -1,12 +1,12 @@
 # Planula
 
-<a href="https://github.com/eno1dog/Planula/actions/workflows/ci.yml"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/ci.svg" alt="CI: GitHub Actions"></a>
-<a href="https://github.com/eno1dog/Planula/actions/workflows/codeql.yml"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/codeql.svg" alt="CodeQL: enabled"></a>
-<a href="https://pypi.org/project/planula/"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/version.svg" alt="version"></a>
-<a href="https://github.com/eno1dog/Planula/blob/main/pyproject.toml"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/python.svg" alt="python versions"></a>
-<a href="https://github.com/eno1dog/Planula/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/license.svg" alt="license: Apache-2.0"></a>
-<a href="https://github.com/eno1dog/Planula/blob/main/LICENSE-CATALOG"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/catalog-license.svg" alt="catalog license: CC0-1.0"></a>
-<a href="https://scorecard.dev/viewer/?uri=github.com/eno1dog/Planula"><img src="https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/scorecard.svg" alt="OpenSSF Scorecard"></a>
+[![CI: GitHub Actions](docs/assets/badges/ci.svg)](https://github.com/eno1dog/Planula/actions/workflows/ci.yml)
+[![CodeQL: enabled](docs/assets/badges/codeql.svg)](https://github.com/eno1dog/Planula/actions/workflows/codeql.yml)
+[![version](docs/assets/badges/version.svg)](https://pypi.org/project/planula/)
+[![python versions](docs/assets/badges/python.svg)](https://github.com/eno1dog/Planula/blob/main/pyproject.toml)
+[![license: Apache-2.0](docs/assets/badges/license.svg)](https://github.com/eno1dog/Planula/blob/main/LICENSE)
+[![catalog license: CC0-1.0](docs/assets/badges/catalog-license.svg)](https://github.com/eno1dog/Planula/blob/main/LICENSE-CATALOG)
+[![OpenSSF Scorecard](docs/assets/badges/scorecard.svg)](https://scorecard.dev/viewer/?uri=github.com/eno1dog/Planula)
 
 **Open-weight AI models, distributed by swarm. Every download founds a reef.**
 
@@ -16,7 +16,7 @@ models: publish them as signed torrents, download them from a swarm, verify
 them against the publisher's signature, land them in the tools you already
 use, and keep seeding so the next person has someone to download from.
 
-![The Planula web UI: a catalog of verified models, served by your own node](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-catalog.png)
+![The Planula web UI: a catalog of verified models, served by your own node](docs/assets/screenshots/web-catalog.png)
 
 A hub decides who may publish today. One URL decides whether a model is
 reachable. Planula moves that decision into an Ed25519 signature you can check
@@ -110,11 +110,11 @@ The web UI is the same catalog, transfers and publish flow the CLI uses, in a
 browser. It also *serves* the catalog, so other people's CLIs can use your
 node as their index.
 
-![Model detail with checks, endorsements, and webseed health](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-model-detail.png)
+![Model detail with checks, endorsements, and webseed health](docs/assets/screenshots/web-model-detail.png)
 
 | Publish from the browser | Watch transfers |
 |---|---|
-| [![Publish tab](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-publish.png)](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-publish.png) | [![Downloads tab](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-downloads.png)](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/web-downloads.png) |
+| [![Publish tab](docs/assets/screenshots/web-publish.png)](docs/assets/screenshots/web-publish.png) | [![Downloads tab](docs/assets/screenshots/web-downloads.png)](docs/assets/screenshots/web-downloads.png) |
 
 *(Screenshots are a local demo catalog — `acme/*` and `reef-guild/*` are
 invented model ids used for the docs.)*
@@ -130,13 +130,14 @@ invented model ids used for the docs.)*
 | **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed, from the GitHub Releases page |
 
 The badges at the top of this README are local SVG files generated from
-`pyproject.toml` by `scripts/make_badges.py`, not hosted services. GitHub's
+`pyproject.toml` by `scripts/make_badges.py`, not hosted services. GitHub's own
 `.../actions/workflows/ci.yml/badge.svg` endpoints return 404 while a repository
-is private and `pypi.org/project/planula` returns 404 until the first upload, so
-a README full of those shows six broken images precisely when someone is
-evaluating the project. The generated badges render in a clone, offline, on
-GitHub and in the docs site; `check_release.py` fails the release gate if they
-are stale.
+is private, so a README full of those shows broken images precisely when someone
+is evaluating the project. They are referenced by relative path, which resolves
+on GitHub whether the repository is public or not, and in a fork. The PyPI
+project page renders this same file with no repository around it, so it needs
+absolute URLs; `governance/RELEASE-CHECKLIST.md` §0.6 covers that one swap.
+`check_release.py` fails the release gate if the files are stale.
 
 Requires Python 3.11–3.13. `libtorrent` ships binary wheels for Linux, macOS and
 Windows on those versions — there is no compiler step and no system
