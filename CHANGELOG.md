@@ -89,6 +89,14 @@ changes are called out explicitly.
 
 ### Fixed
 
+- A model resolved through a catalog keeps its signed manifest beside the cached
+  torrent, so fetching that cached torrent again still checks the publisher.
+  Before, only a `manifest.json` in the same directory counted, and the flat
+  cache cannot hold one per model, so the second download printed the
+  unverified warning and meant it.
+- `planula get org/model` against a catalog that is down says the catalog did
+  not answer and that a `.torrent` or magnet from the same publisher needs no
+  catalog, instead of `fetch failed: ... [Errno 61] Connection refused`.
 - A magnet with no manifest lands in `~/.planula/downloads/<torrent name>`. The
   default destination used to be named after a `magnet-download` placeholder,
   which put the payload one directory deeper than any other source.

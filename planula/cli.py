@@ -12,7 +12,17 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, engine, hf_cache, keys, ollama_runner, publish, webseed_server
+from . import (
+    __version__,
+    engine,
+    fsutil,
+    hf_cache,
+    keys,
+    netguard,
+    ollama_runner,
+    publish,
+    webseed_server,
+)
 from . import catalog as cat
 from . import checks as ck
 from . import daemon as dm
@@ -1160,6 +1170,16 @@ def get(
                     console.print(f"[dim]torrent: {detail}[/dim]")
                 source = torrent_file
                 src_path = Path(torrent_file)
+                # Keep the signed manifest beside the cached torrent. The cache
+                # is one flat directory for every model, so it cannot be called
+                # manifest.json; `get` looks for <torrent>.manifest.json. Without
+                # it, downloading again from the cached torrent ran with no
+                # publisher to check against and printed the unverified warning.
+                # Only when the catalog's torrent went into the cache. Resolved,
+                # because $HOME is often a symlink (/tmp -> /private/tmp) and the
+                # cache path comes back resolved while DEFAULT_DIR is not.
+                if fsutil.is_within(keys.DEFAULT_DIR / "torrents", src_path):
+                    fsutil.atomic_write_json(src_path.with_suffix(".manifest.json"), m, mode=0o644)
             else:
                 source = m["magnet"]  # needs peers/DHT for metadata
                 src_path = None
@@ -1167,6 +1187,17 @@ def get(
         except FileNotFoundError as e:
             err.print(f"[red]{e}[/red]")
             raise typer.Exit(2) from None
+        except netguard.FetchError as e:
+            # A network failure is not "the model does not exist". The catalog
+            # is a lookup service, not a dependency of the transfer, so say
+            # which one failed and what still works without it.
+            err.print(
+                f"[red]catalog did not answer: {e.url or cat_source}[/red]\n"
+                "[cyan]hint:[/cyan] a .torrent file or magnet from the same "
+                "publisher downloads without any catalog",
+                soft_wrap=True,
+            )
+            raise typer.Exit(2) from e
         except cat.CatalogError as e:
             if "not in catalog" in str(e) or "no such file" in str(e):
                 err.print(
@@ -1187,6 +1218,14 @@ def get(
             m = mf.load_manifest(manifest_path)
         elif src_path is not None and (src_path.parent / "manifest.json").exists():
             m = mf.load_manifest(src_path.parent / "manifest.json")
+        elif (
+            src_path is not None and (src_path.parent / f"{src_path.stem}.manifest.json").is_file()
+        ):
+            # The torrent cache holds one directory for every model, so the
+            # manifest is named after the torrent instead of being called
+            # manifest.json. Without this, re-downloading from the cached
+            # torrent skipped publisher verification.
+            m = mf.load_manifest(src_path.parent / f"{src_path.stem}.manifest.json")
 
     # --- validate the manifest before any byte moves -------------------------
     # check_shape re-derives everything it can (modelId form, every payload
