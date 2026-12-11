@@ -96,6 +96,13 @@ changes are called out explicitly.
 
 ### Fixed
 
+- Windows: manifest file paths are written with forward slashes. They
+  were built with `str(Path)`, which yields `catmodel\\config.json`
+  there, and the path validator rejects a backslash — so every manifest
+  packed on Windows failed its own verification. The torrent file list
+  is compared the same way now, so a torrent read back on Windows
+  matches the signed manifest.
+
 - A failed webseed health probe is retried after ten seconds instead of
   keeping the model marked down for a minute, and the last good value is
   served while the retry runs. One refused connection should not make a

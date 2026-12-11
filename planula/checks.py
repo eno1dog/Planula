@@ -490,7 +490,10 @@ def _torrent_files(ti) -> dict[str, int]:
     for i in range(ti.num_files()):
         if st.file_flags(i) & lt.file_flags_t.flag_pad_file:
             continue
-        rel = st.file_path(i)
+        # libtorrent spells paths with the platform separator; the manifest
+        # always uses "/" (Windows would otherwise report every file as both
+        # missing and extra).
+        rel = st.file_path(i).replace("\\", "/")
         if rel != name and not rel.startswith(f"{name}/"):
             rel = f"{name}/{rel}"
         out[rel] = st.file_size(i)

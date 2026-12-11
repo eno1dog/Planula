@@ -4,6 +4,7 @@ restarting."""
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 
@@ -106,11 +107,19 @@ def test_daemon_end_to_end(content, seeded_torrent, tmp_path):
         fin = dm.wait_until_settled(base, tid, timeout=120)
         assert fin["isSeeding"] and fin["settled"]
         got = dl_dir / content.name / "weights.safetensors"
-        assert got.is_file() and got.read_bytes() == b"\x5a" * 1_500_000
+        assert got.is_file() and got.stat().st_size == 1_500_000
+        assert (
+            hashlib.sha256(got.read_bytes()).hexdigest()
+            == hashlib.sha256(b"\x5a" * 1_500_000).hexdigest()
+        )
 
-        # fastresume exists for the completed torrent
-        assert any(p.name.startswith(tid) or True for p in resume_base.glob("*.fastresume"))
-        assert len(list(resume_base.glob("*.fastresume"))) >= 1
+        # fastresume exists for the completed torrent. The daemon asks for it
+        # as the torrent settles and writes it from the next pump, so on a fast
+        # transfer the file lands a moment after `settled` flips true.
+        deadline = time.monotonic() + 15
+        while not list(resume_base.glob("*.fastresume")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert len(list(resume_base.glob("*.fastresume"))) >= 1, "no fastresume after settling"
 
         # status shows it
         st = dm.status(base)

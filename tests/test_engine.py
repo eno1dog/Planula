@@ -4,9 +4,15 @@ miniature (no tracker, no DHT, no webseed: pure peer transfer)."""
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 from planula import engine
 from planula import torrent as tr
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 @pytest.fixture()
@@ -47,7 +53,11 @@ def test_two_session_transfer(content, tmp_path):
     src = seed_dir / content.name / "weights.safetensors"
     dst = dl_dir / content.name / "weights.safetensors"
     assert dst.is_file()
-    assert src.read_bytes() == dst.read_bytes()
+    # Compare digests, not the bytes: two 2 MB values in a failing assert make
+    # pytest build a megabyte-scale diff, which on a slow runner outlives the
+    # job's timeout and hides every other failure in the run.
+    assert dst.stat().st_size == src.stat().st_size
+    assert _digest(dst.read_bytes()) == _digest(src.read_bytes())
     readme_dst = dl_dir / content.name / "README.md"
     assert readme_dst.read_text() == "# swarm test\n"
 
@@ -129,6 +139,7 @@ def test_webseed_floor(content, tmp_path):
         engine.run_until_complete(dl_ses, dl_handle, timeout=120)
 
         got = dl_dir / content.name / "weights.safetensors"
-        assert got.read_bytes() == b"\x5a" * 2_000_000
+        assert got.stat().st_size == 2_000_000
+        assert _digest(got.read_bytes()) == _digest(b"\x5a" * 2_000_000)
     finally:
         server.shutdown()

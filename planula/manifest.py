@@ -189,7 +189,11 @@ def build_file_entries(content: Path, torrent_name: str) -> list[dict]:
         fmt, risk = classify_file(rel.name)
         entries.append(
             {
-                "path": str(rel),
+                # Manifest paths are the signed bytes, so they are always
+                # forward-slashed: str(Path) on Windows yields "a\\b", which
+                # check_rel_path rejects and which would not match the torrent
+                # file list on any platform.
+                "path": rel.as_posix(),
                 "size": p.stat().st_size,
                 "sha256": sha256_file(p),
                 "format": fmt,

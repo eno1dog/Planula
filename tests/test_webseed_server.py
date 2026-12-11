@@ -4,6 +4,7 @@ both as an HTTP surface and as an actual webseed behind a torrent download
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import urllib.request
 
@@ -73,4 +74,8 @@ def test_webseed_server_as_availability_floor(content, tmp_path, server):
     engine.run_until_complete(ses, handle, timeout=120)
 
     got = dl_dir / content.name / "model.gguf"
-    assert got.read_bytes() == b"\x42" * 900_000
+    assert got.stat().st_size == 900_000
+    assert (
+        hashlib.sha256(got.read_bytes()).hexdigest()
+        == hashlib.sha256(b"\x42" * 900_000).hexdigest()
+    )
