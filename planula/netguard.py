@@ -122,11 +122,17 @@ def origin_ok(origin: str | None, host_header: str | None) -> bool:
 
 
 def is_loopback(host: str | None) -> bool:
-    """True for binds that are not reachable from another machine."""
-    if not host:
+    """True for binds that are not reachable from another machine.
+
+    An empty or missing host is *not* loopback: `--bind ""` makes http.server
+    bind every interface, and treating it as safe skipped the token that an
+    off-loopback bind requires. `None` (no bind configured at all) still means
+    the caller's default, which is loopback.
+    """
+    if host is None:
         return True
     host = host.strip("[]").lower()
-    if host in ("localhost", ""):
+    if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -152,6 +158,11 @@ def check(
 
 def read_json(handler, limit: int = MAX_JSON_BYTES) -> dict:
     """Read a JSON object body with a hard size cap."""
+    # No client of these APIs streams a body. A chunked request has no
+    # Content-Length, so the size cap above cannot be enforced and the body
+    # would be left on a keep-alive connection to be read as the next request.
+    if handler.headers.get("Transfer-Encoding"):
+        raise ValueError("chunked request bodies are not accepted")
     try:
         n = int(handler.headers.get("Content-Length") or 0)
     except ValueError as e:

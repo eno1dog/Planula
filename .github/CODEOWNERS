@@ -1,4 +1,4 @@
-# Default owner for everything. Replace with your GitHub handle or team.
+# Default owner for everything.
 *                                   @liammecklenburg
 
 # Security-sensitive surface: always a deliberate review.
@@ -13,8 +13,8 @@
 /LICENSE                            @liammecklenburg
 /NOTICE                             @liammecklenburg
 /LICENSE-CATALOG                    @liammecklenburg
-/TRADEMARK.md                       @liammecklenburg
-/GOVERNANCE.md                      @liammecklenburg
+/governance/TRADEMARK.md                       @liammecklenburg
+/governance/GOVERNANCE.md                      @liammecklenburg
 /SECURITY.md                        @liammecklenburg
 /CODE_OF_CONDUCT.md                 @liammecklenburg
 

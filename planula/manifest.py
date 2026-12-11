@@ -35,6 +35,9 @@ from .keys import KeyMismatchError, key_id, verify_or_pin  # noqa: F401 (re-expo
 # component (`org/name` -> `org__name`) in the downloads dir, the catalog and
 # the HF cache, so it must not be able to smuggle separators of any kind.
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+# A file digest is compared against re-hashed bytes and used as a path
+# component; lowercase hex is the only form either of those accepts.
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def check_rel_path(path: str) -> str | None:
@@ -314,6 +317,7 @@ def check_shape(manifest: dict) -> None:
     files = manifest.get("files")
     if not isinstance(files, list) or not files:
         raise VerificationError("manifest has no file list")
+    seen: set[str] = set()
     for f in files:
         if not isinstance(f, dict):
             raise VerificationError("manifest file entry is not an object")
@@ -322,10 +326,15 @@ def check_shape(manifest: dict) -> None:
         bad = check_rel_path(f["path"])
         if bad:
             raise VerificationError(f"manifest file path {f['path']!r}: {bad}")
-        if not isinstance(f.get("size"), int) or isinstance(f.get("size"), bool):
+        if f["path"] in seen:
+            raise VerificationError(f"manifest file list repeats {f['path']!r}")
+        seen.add(f["path"])
+        size = f.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
             raise VerificationError(f"manifest file {f['path']!r} has no integer size")
-        if not isinstance(f.get("sha256"), str) or len(f["sha256"]) != 64:
-            raise VerificationError(f"manifest file {f['path']!r} has no sha256")
+        digest = f.get("sha256")
+        if not isinstance(digest, str) or not SHA256_RE.match(digest):
+            raise VerificationError(f"manifest file {f['path']!r} has no lowercase hex sha256")
     webseeds = manifest.get("webseeds", [])
     if not isinstance(webseeds, list) or any(not isinstance(w, str) for w in webseeds):
         raise VerificationError("manifest webseeds is not a list of strings")
@@ -333,11 +342,20 @@ def check_shape(manifest: dict) -> None:
         bad = check_webseed(url)
         if bad:
             raise VerificationError(f"manifest webseed {url!r}: {bad}")
+    for key in ("magnet", "torrentUrl"):
+        if manifest.get(key) is not None and not isinstance(manifest[key], str):
+            raise VerificationError(f"manifest {key} is not a string")
     publisher = manifest.get("publisher")
     if not isinstance(publisher, dict):
         raise VerificationError("manifest has no publisher block")
-    if publisher.get("org") is not None and not isinstance(publisher["org"], str):
-        raise VerificationError("manifest publisher.org is not a string")
+    # org is the TOFU pin key, so it has to be a real, non-empty name. `null`
+    # used to be allowed and became the Python dict key None, which no JSON
+    # store can round-trip: every later manifest looked like first contact.
+    org = publisher.get("org")
+    if not isinstance(org, str) or not org.strip():
+        raise VerificationError("manifest publisher.org is not a non-empty string")
+    if not isinstance(publisher.get("pubkey"), str) or not publisher["pubkey"]:
+        raise VerificationError("manifest has no publisher pubkey")
     sigs = manifest.get("signatures")
     if (
         not isinstance(sigs, dict)
@@ -378,14 +396,6 @@ def verify_manifest(
     except (KeyError, BadSignatureError, ValueError) as e:
         raise VerificationError(f"signature verification failed: {e}") from e
 
-    if tofu:
-        verify_or_pin(
-            publisher.get("org", "unknown"),
-            pubkey_b64,
-            accept_new_key=accept_new_key,
-            **({} if tofu_store is None else {"store": tofu_store}),
-        )
-
     # The revision is a directory name downstream (HF cache) and an identity
     # for endorsements. It must be the hash of the signed file list, or a
     # manifest could name an arbitrary path (../../..) as its revision.
@@ -402,7 +412,19 @@ def verify_manifest(
         raise VerificationError(
             f"keyId mismatch: manifest says {publisher['keyId']}, pubkey hashes to {expected}"
         )
-    return {"verified": True, "publisher": publisher.get("org"), "keyId": expected}
+
+    # Only now, with a signature over a self-consistent manifest, may a first
+    # contact be recorded. Pinning earlier let a manifest that fails its own
+    # revision or keyId check leave the attacker's key in the store, which
+    # then rejected every genuine manifest from that org.
+    if tofu:
+        verify_or_pin(
+            publisher["org"],
+            pubkey_b64,
+            accept_new_key=accept_new_key,
+            **({} if tofu_store is None else {"store": tofu_store}),
+        )
+    return {"verified": True, "publisher": publisher["org"], "keyId": expected}
 
 
 def verify_directory(dir_path: Path, manifest: dict, *, allow_extra: bool = False) -> list[str]:

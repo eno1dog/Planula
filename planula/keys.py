@@ -231,6 +231,11 @@ def verify_or_pin(
     The read, the decision and the write happen under one lock so two racing
     processes cannot each pin a different key for the same org.
     """
+    if not isinstance(org, str) or not org.strip():
+        # The pin key is a name, not a value: None used to become a dict key
+        # that JSON turns into the string "null", so the pin never matched
+        # again and every manifest with a null org read as first contact.
+        raise KeyMismatchError("cannot pin a publisher with an empty org name")
     store = _tofu_file() if store is None else Path(store)
     with _pin_lock(store):
         known = _load_tofu(store)

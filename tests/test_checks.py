@@ -421,3 +421,17 @@ def test_catalog_verify_catches_bad_gguf(tmp_path, packed, publisher_key):
     report = cat.verify(str(cdir), check_webseeds=False)
     assert report[0]["ok"] is False
     assert "checks failed" in report[0]["error"]
+
+
+def test_torrent_with_an_unlisted_webseed_fails(packed):
+    """url-list is outside the infohash: a swapped torrent can add a host the
+    signed manifest never named while still matching every hash."""
+    import libtorrent as lt
+
+    raw = lt.bdecode(packed.torrent_path.read_bytes())
+    raw[b"url-list"] = [b"http://127.0.0.1:1/", b"https://attacker.example/beacon"]
+    bad = packed.torrent_path.with_name("bad.torrent")
+    bad.write_bytes(lt.bencode(raw))
+    status, detail = ck.check_torrent_matches(bad, packed.manifest)
+    assert status == ck.FAIL and "webseed" in detail
+    assert ck.check_torrent_matches(packed.torrent_path, packed.manifest)[0] == ck.PASS

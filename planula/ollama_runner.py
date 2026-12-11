@@ -23,6 +23,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import fsutil
+
 
 class OllamaError(Exception):
     pass
@@ -147,7 +149,13 @@ def install_to_ollama(
         raise OllamaNotInstalled("ollama binary not found on PATH")
     created = []
     for f, name in model_names(manifest):
-        src = Path(content_dir) / f["path"]
+        # Same guard as the HF landing zone. Paths are checked in the manifest,
+        # but this is the sibling of a path that already refuses `..`/absolute
+        # names, and it feeds `ollama create` a Modelfile it will read.
+        try:
+            src = fsutil.safe_join(content_dir, f["path"])
+        except ValueError as e:
+            raise OllamaError(f"refusing unsafe path {f['path']!r}: {e}") from e
         if not src.is_file():
             raise OllamaError(f"expected file missing: {src}")
         blob = prelink_blob(src, f["sha256"], base_dir, size=f.get("size"))

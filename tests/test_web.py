@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -267,3 +268,19 @@ def test_token_gate(tmp_path, webseed):
         assert code == 404 and "not in catalog" in res["error"]
     finally:
         ui.stopping.set()
+
+
+def test_catalog_mount_publishes_only_catalog_files(ui, tmp_path):
+    """A catalog is normally a git checkout; serving it wholesale published
+    `.git/config` (often a remote URL with a token) and the operator's notes."""
+    ui_obj, base = ui
+    hidden = Path(ui_obj.catalog_dir) / ".git"
+    hidden.mkdir()
+    (hidden / "config").write_text('[remote "origin"]\n\turl = https://u:p@example/x\n')
+    (Path(ui_obj.catalog_dir) / "notes.md").write_text("private\n")
+    for path in ("/catalog/.git/config", "/catalog/notes.md"):
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _get(base, path, token=None)
+        assert err.value.code == 404
+    code, _ = _get(base, "/catalog/index.json", token=None)
+    assert code == 200

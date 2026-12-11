@@ -37,6 +37,9 @@ MAX_FILES = 50_000
 MAX_GGUF_TENSORS = 100_000_000
 MAX_GGUF_KEYS = 10_000_000
 MAX_ST_HEADER = 100_000_000  # 100 MB of safetensors header JSON is already absurd
+# A manifest-declared .json larger than this is not sanity-checked: reading and
+# parsing it costs the verifier far more memory than the file itself.
+MAX_JSON_CHECK = 32 * 1024 * 1024
 
 
 class ChecksError(Exception):
@@ -165,7 +168,13 @@ def check_safetensors_file(path: Path) -> tuple[str, str]:
 
 
 def check_json_file(path: Path) -> tuple[str, str]:
+    # A manifest may declare any file, and this check materialises the file and
+    # the parsed object. A publisher could otherwise ship a multi-gigabyte .json
+    # and have every verifier try to hold it in memory.
     try:
+        size = path.stat().st_size
+        if size > MAX_JSON_CHECK:
+            return FAIL, f"{size} bytes is too large to sanity-check as JSON"
         json.loads(path.read_text())
     except (OSError, ValueError) as e:
         return FAIL, f"invalid JSON: {e}"
@@ -500,6 +509,25 @@ def _torrent_files(ti) -> dict[str, int]:
     return out
 
 
+def _torrent_webseeds(ti) -> list[str]:
+    """BEP 19 URLs declared by a torrent, as plain strings.
+
+    The 2.x bindings expose `web_seeds()` returning `{"url", "auth"}` dicts;
+    there is no `url_seeds()`. An unusable entry is skipped rather than
+    stringified into a false mismatch.
+    """
+    try:
+        entries = ti.web_seeds()
+    except (AttributeError, RuntimeError):
+        return []
+    out = []
+    for entry in entries:
+        url = entry.get("url") if isinstance(entry, dict) else entry
+        if isinstance(url, str) and url:
+            out.append(url)
+    return out
+
+
 def _diff_file_lists(ti, manifest: dict) -> str:
     want = {f["path"]: f["size"] for f in manifest.get("files") or []}
     got = _torrent_files(ti)
@@ -581,6 +609,16 @@ def check_torrent_matches(torrent_file: str | Path, manifest: dict) -> tuple[str
 
     if file_problem:
         return FAIL, file_problem
+    # url-list lives outside the infohash, so a swapped .torrent can point the
+    # transfer at any host while still matching the signed hashes. The manifest
+    # signs its own webseeds, so a seed the manifest does not name was added by
+    # whoever supplied the torrent.
+    allowed = {w.rstrip("/") for w in manifest.get("webseeds") or []}
+    extra = [u for u in _torrent_webseeds(ti) if u.rstrip("/") not in allowed]
+    if extra:
+        return FAIL, (
+            "torrent adds webseeds the signed manifest does not name: " + ", ".join(extra[:3])
+        )
     notes.append(f"{len(manifest.get('files') or [])} file(s) match")
 
     if not v1_pinned and got_v1 is not None:

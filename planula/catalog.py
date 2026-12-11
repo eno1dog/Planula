@@ -225,10 +225,16 @@ def resolve_torrent_file(
     name = rel.rsplit("/", 1)[-1]
     if not name or name in (".", ".."):
         raise CatalogError(f"catalog torrentPath has no usable filename: {rel!r}")
+    # Keyed by revision, not by basename: `torrents/model.torrent` is a normal
+    # name in two catalogs, and a bare basename made the second model reuse the
+    # first model's torrent (then fail its binding check, confusingly). A new
+    # revision is a new torrent, so it must not reuse the cached old one.
+    rev = entry.get("revision")
+    key = f"{rev}-{name}" if isinstance(rev, str) and rev else name
     try:
-        dest = fsutil.safe_join(cache, name)
+        dest = fsutil.safe_join(cache, key)
     except ValueError as e:
-        raise CatalogError(f"unsafe torrent filename {name!r}: {e}") from e
+        raise CatalogError(f"unsafe torrent filename {key!r}: {e}") from e
     if not dest.is_file():
         body = netguard.fetch(resolved, timeout=30, max_bytes=32 << 20).body
         fsutil.atomic_write_bytes(dest, body)

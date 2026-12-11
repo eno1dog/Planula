@@ -30,7 +30,23 @@ SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$")
 # checklist quotes the string on purpose (it tells you to grep for it).
 # Split so this file does not itself contain the string it looks for.
 FOREIGN_ORG = re.compile("planula" + "-ai")
-SCANNED = ("*.md", "*.yml", "*.yaml", "*.toml", "*.py", "*.cff", "*.html", "*.txt", "*.rb")
+SCANNED = (
+    "*.md",
+    "*.yml",
+    "*.yaml",
+    "*.toml",
+    "*.py",
+    "*.cff",
+    "*.html",
+    "*.txt",
+    "*.rb",
+    # Licence and notice files ship in every wheel and sdist, and one of them
+    # named a GitHub org that does not exist. They have no extension, so the
+    # glob above skipped exactly the file a downstream packager reads.
+    "LICENSE",
+    "LICENSE-CATALOG",
+    "NOTICE",
+)
 SKIPPED_DIRS = {"internal", "dist-site", "site", "dist", "build", "node_modules", ".git", ".venv"}
 SKIPPED_FILES = {"governance/RELEASE-CHECKLIST.md"}
 

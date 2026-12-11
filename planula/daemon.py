@@ -551,12 +551,11 @@ class Daemon:
     def resolve_token(self, host: str) -> str | None:
         """Decide control-API auth; the bind address is not the question.
 
-        Off loopback the API can write files anywhere inside the download root,
-        so a token is mandatory and generated on first use. On loopback the
-        token already on disk is required *if there is one* (the CLI sends it
-        automatically), which locks out other local users — a 0600 file is not
-        readable by them. `--no-token` is the explicit, warned-about way out for
-        a loopback-only dev node, and it is refused off loopback.
+        The API can write files anywhere inside the download root, so a token
+        is mandatory. It is generated on first use in `daemon.token` (0600), so
+        a restart keeps the one the CLI already sends; off loopback it has
+        always been required. `--no-token` is the explicit, warned-about way
+        out for a loopback-only dev node, and it is refused off loopback.
         """
         if not netguard.is_loopback(host):
             if self.no_token:
@@ -574,7 +573,11 @@ class Daemon:
             )
             self.auth_token = None
         else:
-            self.auth_token = tokens.read(tokens.DAEMON_TOKEN)
+            # Loopback is not "private": other local users and anything sharing
+            # this mount can reach 127.0.0.1. A token that exists is required,
+            # and one is created on first use — a fresh machine otherwise ran
+            # with no control auth at all, while `planula web` never did.
+            self.auth_token = tokens.ensure(tokens.DAEMON_TOKEN)
         return self.auth_token
 
     def run(self, host: str = "127.0.0.1", port: int = 7337) -> None:

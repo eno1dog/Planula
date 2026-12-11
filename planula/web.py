@@ -46,6 +46,24 @@ HTML_FILE = Path(__file__).parent / "webui.html"
 
 CATALOG_MOUNT = "/catalog/"
 
+# What `planula web` publishes under /catalog/. The mount exists so another
+# node can `get --catalog http://you:8080/catalog/`, and a catalog is normally a
+# git checkout — serving it wholesale published `.git/config` (often a remote
+# URL with a token), editor backups and the operator's own notes. A path is
+# public only if it is one of the two root files or lives under one of these
+# prefixes, and no segment may start with a dot.
+CATALOG_PUBLIC_FILES = frozenset(("index.json", "revoked.json"))
+CATALOG_PUBLIC_DIRS = ("manifests/", "torrents/", "verifications/", "endorsements/")
+
+
+def _catalog_path_is_public(rel: str) -> bool:
+    if rel in CATALOG_PUBLIC_FILES:
+        return True
+    if not rel.startswith(CATALOG_PUBLIC_DIRS):
+        return False
+    return all(seg and not seg.startswith(".") for seg in rel.split("/"))
+
+
 # Fields an unauthenticated GET /api/status must not disclose. They are blanked
 # (keys kept, so the shape the UI expects survives) rather than dropped.
 REDACTED_STATUS_FIELDS = frozenset(
@@ -117,6 +135,10 @@ class WebUI:
         self.stopping = threading.Event()
         # caches
         self._catalog_cache: tuple[float, list] = (0.0, [])
+        # /api/catalog is unauthenticated, so a cache miss is attacker-
+        # schedulable. One lock rebuilds at a time; everyone else waits for
+        # that result instead of every thread re-verifying every endorsement.
+        self._catalog_lock = threading.Lock()
         self._ws_health: dict[str, tuple[float, bool, str]] = {}
         self._ws_pending: set[str] = set()
         self._ws_lock = threading.Lock()
@@ -195,7 +217,10 @@ class WebUI:
         """
         now = time.monotonic()
         if now - self._catalog_cache[0] >= 5:
-            self._catalog_cache = (now, self._build_catalog_listing())
+            with self._catalog_lock:
+                now = time.monotonic()
+                if now - self._catalog_cache[0] >= 5:
+                    self._catalog_cache = (now, self._build_catalog_listing())
         out = []
         for item in self._catalog_cache[1]:
             local = self._local_verification(item.get("modelId"), item.get("revision"))
@@ -337,7 +362,10 @@ class WebUI:
                 first = sorted((m or {}).get("files", []), key=lambda f: f["path"])[0]
             except (KeyError, IndexError):
                 pass
-            for ws in entry.get("webseeds") or []:
+            # Probe the webseeds in the *signed* manifest. index.json is
+            # unsigned, so an entry could otherwise point every visitor's node
+            # at a URL of its choosing and call the answer "health".
+            for ws in (m or {}).get("webseeds") or []:
                 if first is None:
                     health.append({"url": ws, "ok": None, "note": "no files to probe"})
                     continue
@@ -486,6 +514,10 @@ class WebUI:
         requested landing zone."""
         try:
             res = mf.verify_manifest(rec["manifest"])  # pinned key; rotation is a hard fail
+            # A signature does not outlive revocation. A transfer that started
+            # before this key was revoked, or one with no catalog attached,
+            # would otherwise be stamped "verified" here.
+            cat.check_not_revoked(rec["manifest"], cat.load_revoked(str(self.catalog_dir)))
             bad = mf.verify_directory(Path(rec["dest"]), rec["manifest"])
             if bad:
                 rec["verified"] = False
@@ -734,7 +766,7 @@ class WebUI:
                         raise WebError(str(e), status=404) from e
                     # our own report beats the catalog's: only a local run
                     # touched the bytes (see _catalog_verification)
-                    vreport = webui._local_verification(m.get("modelId"))
+                    vreport = webui._local_verification(m.get("modelId"), m.get("revision"))
                     if vreport is None:
                         vreport = webui._catalog_verification(entry, m)
                     try:
@@ -906,6 +938,9 @@ class WebUI:
                 rel = urllib.parse.unquote(path[len(CATALOG_MOUNT) :])
                 if rel == "" or rel.endswith("/"):
                     rel += "index.json"
+                if not _catalog_path_is_public(rel):
+                    self._json(404, {"error": "not found"})
+                    return
                 try:
                     target = fsutil.safe_join(webui.catalog_dir, rel)
                 except ValueError:

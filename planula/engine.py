@@ -198,6 +198,16 @@ def add_torrent(
         atp = lt.read_resume_data(resume_data)
         if not source.startswith("magnet:"):
             atp.ti = lt.torrent_info(source)  # fresh metadata + resume state
+            # A fastresume blob also carries trackers, url seeds and peers, and
+            # none of those are bound by the infohash. Replacing `ti` keeps the
+            # blob's list, so a blob dropped in the resume dir could point this
+            # transfer at any tracker or peer set. The torrent file is the
+            # authority for where to announce, so start from its lists.
+            try:
+                atp.trackers = []
+                atp.peers = []
+            except Exception:  # noqa: BLE001 — attribute support varies
+                pass
     elif source.startswith("magnet:"):
         atp = lt.parse_magnet_uri(source)
     else:

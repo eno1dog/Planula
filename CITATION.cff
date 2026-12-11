@@ -8,7 +8,7 @@ abstract: >-
   and llama.cpp, and seeding enabled by default.
 type: software
 version: 0.1.0
-date-released: "2026-11-15"
+date-released: "2026-12-10"
 license: Apache-2.0
 repository-code: https://github.com/eno1dog/Planula
 url: https://planula.dev

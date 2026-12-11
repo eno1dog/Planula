@@ -243,3 +243,34 @@ def test_load_manifest_rejects_duplicate_keys(tmp_path):
     p.write_text('{"schemaVersion": 1, "schemaVersion": 2}')
     with pytest.raises(mf.ManifestError, match="duplicate"):
         mf.load_manifest(p)
+
+
+def test_duplicate_payload_paths_are_rejected(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest([files[0], dict(files[0])], pub)
+    mf.sign_manifest(m, signing_key)
+    with pytest.raises(mf.VerificationError, match="repeats"):
+        mf.verify_manifest(m, tofu=False)
+
+
+def test_publisher_org_must_be_a_name(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    for org in (None, "", "   "):
+        m = _manifest(files, pub)
+        m["publisher"]["org"] = org
+        mf.sign_manifest(m, signing_key)
+        with pytest.raises(mf.VerificationError, match="publisher.org"):
+            mf.verify_manifest(m, tofu=False)
+
+
+def test_a_self_inconsistent_manifest_pins_nothing(signing_key, files, tmp_path):
+    """The key used to be pinned before the revision was checked, so a
+    manifest that failed its own consistency check still poisoned the store."""
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    m["revision"] = "0" * 16
+    mf.sign_manifest(m, signing_key)
+    store = tmp_path / "pins.json"
+    with pytest.raises(mf.VerificationError, match="revision mismatch"):
+        mf.verify_manifest(m, tofu_store=store)
+    assert not store.exists()

@@ -9,7 +9,7 @@ public domain under **CC0 1.0 Universal** (Public Domain Dedication).
 
 To the extent possible under law, the Planula project has waived all copyright
 and related or neighboring rights to this metadata. This work is published
-from: https://github.com/planula-ai/planula
+from: https://github.com/eno1dog/Planula
 
 You can copy, modify, distribute and perform the work, even for commercial
 purposes, all without asking permission.
@@ -24,7 +24,7 @@ Full legal text: <https://creativecommons.org/publicdomain/zero/1.0/legalcode>
 |---|---|
 | Planula source code (`planula/**`, `tests/**`, `scripts/**`, packaging) | Apache-2.0 — see [LICENSE](LICENSE) |
 | Catalog metadata (JSON manifests, index, revocation list, verification reports, endorsements) | CC0-1.0 — this file |
-| Documentation (`docs/**`, `README.md`, `ARCHITECTURE.md`) | Apache-2.0 — see [LICENSE](LICENSE) |
+| Documentation (`docs/**`, `README.md`) | Apache-2.0 — see [LICENSE](LICENSE) |
 | Model weights downloaded by Planula | The model's own license, recorded in `manifest.license.spdx` |
 
 A manifest is a statement by its publisher. Publishing a manifest under CC0
