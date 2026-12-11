@@ -68,6 +68,13 @@ changes are called out explicitly.
 
 ### Changed
 
+- `planula web` reads as a tool now, not a landing page: one graphite
+  surface set, a single accent for the current section and the primary
+  action, and colour kept for state. The catalog is a labelled table with
+  sizes right-aligned, icons are inline SVG, and the model drawer puts
+  Install and Download above the verification report instead of at the end
+  of it. Narrow layouts are rebuilt rather than shrunk.
+
 - Project documents are grouped: governance, maintainers, roadmap, trademark and
   the release checklist live in `governance/`, and the root is down to the files
   GitHub reads by name. The v0.1 planning draft that used to be
