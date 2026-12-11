@@ -390,8 +390,15 @@ planula identity MODEL_DIR [--json] [--compare OTHER_DIR]
 
 Reads the container and prints two digests per model file: one over every
 tensor's name, shape and type plus the declared architecture, and one over the
-tokenizer vocabulary and merges. `--compare` reports `same` or `different` for
-each.
+tokenizer vocabulary and merges. For safetensors the vocabulary comes from a
+`tokenizer.json` beside the weights; for GGUF it is in the file.
+
+`--compare` reports `same`, `different` or `unknown`, and the third answer is
+load-bearing. A GGUF and a `tokenizer.json` spell one vocabulary two ways, so
+their digests are tagged with the spelling and are not compared against each
+other; files on the two sides with no name in common are not compared either
+(two single files given explicitly are paired anyway, because that is what
+naming two files means). `unknown` is "not compared", never "equal".
 
 This is the check that still works when the hash is the thing you doubt. A
 `different` verdict is a fact — these are not the same model, whatever the file

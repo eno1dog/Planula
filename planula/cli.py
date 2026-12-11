@@ -1850,6 +1850,12 @@ def identity(
                     "  [dim]different shapes mean these are not the same model, "
                     "whatever the file names say.[/dim]"
                 )
+            else:
+                console.print(
+                    "  [dim]no file names in common, so nothing matched up to "
+                    "compare. Compare like for like — two packs, or two copies of "
+                    "one file.[/dim]"
+                )
             return
         if as_json:
             console.print_json(json.dumps(first, indent=2))

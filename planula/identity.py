@@ -205,6 +205,11 @@ def _gguf_walk(buf) -> dict:
         "tensorTypes": {str(k): v for k, v in sorted(types.items())},
         "structuralDigest": structural,
         "tokenizerDigest": tok.hexdigest() if tok_parts else None,
+        # Two containers spell one vocabulary two ways. The scheme tags which
+        # spelling a digest is over, so a GGUF and a tokenizer.json can be
+        # reported as "unknown" instead of "different" — a false "different"
+        # is a false fact, which is worse than no answer.
+        "tokenizerScheme": "gguf-v1" if tok_parts else None,
         "tokenizerArrays": tok_parts,
     }
 
@@ -237,7 +242,83 @@ def _safetensors_card(path: Path) -> dict:
         "dtypes": sorted({d for d in dtypes if d}),
         "structuralDigest": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
         "tokenizerDigest": None,
+        "tokenizerScheme": None,
     }
+
+
+def _hf_tokenizer_digest(path: Path) -> str | None:
+    """A deterministic digest of a Hugging Face `tokenizer.json`.
+
+    Vocabulary ids are the only stable, format-independent thing in a tokenizer:
+    a GGUF's `tokens` array has them as positions, and `vocab` here is a map or
+    an ordered list. Sorting by id makes the digest independent of JSON key
+    order and of which of the two shapes a converter wrote.
+    """
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    model = data.get("model") if isinstance(data, dict) else None
+    if not isinstance(model, dict):
+        return None
+    vocab = model.get("vocab")
+    pairs: list[tuple[int, str]] = []
+    if isinstance(vocab, dict):
+        for tok, idx in vocab.items():
+            if isinstance(tok, str) and isinstance(idx, int) and not isinstance(idx, bool):
+                pairs.append((idx, tok))
+    elif isinstance(vocab, list):
+        for idx, entry in enumerate(vocab):
+            if isinstance(entry, list) and entry and isinstance(entry[0], str):
+                pairs.append((idx, entry[0]))
+    if not pairs:
+        return None
+    merges = model.get("merges") or []
+    h = hashlib.sha256(b"hf-json-v1\n")
+    for idx, tok in sorted(pairs):
+        h.update(f"{idx}\t{tok}\n".encode())
+    h.update(b"--merges\n")
+    for merge in merges:
+        if isinstance(merge, list):
+            merge = " ".join(str(m) for m in merge)
+        if isinstance(merge, str):
+            h.update((merge + "\n").encode())
+    added = data.get("added_tokens")
+    if isinstance(added, list):
+        h.update(b"--added\n")
+        extra = [
+            (a.get("id"), a.get("content"))
+            for a in added
+            if isinstance(a, dict)
+            and isinstance(a.get("id"), int)
+            and isinstance(a.get("content"), str)
+        ]
+        for idx, content in sorted(extra):
+            h.update(f"{idx}\t{content}\n".encode())
+    return h.hexdigest()
+
+
+def _attach_tokenizer(card_: dict, beside: Path, root: Path | None) -> None:
+    """Fill in a tokenizer digest from a `tokenizer.json` next to the weights.
+
+    Safetensors ship the vocabulary as a sibling file; without this, every
+    safetensors pack compared as "tokenizer: unknown", which is exactly the
+    format where a swapped vocabulary is easiest to get away with.
+    """
+    if card_.get("tokenizerDigest"):
+        return
+    for base in (beside, root):
+        if base is None:
+            continue
+        candidate = base / "tokenizer.json"
+        if not candidate.is_file():
+            continue
+        digest = _hf_tokenizer_digest(candidate)
+        if digest:
+            card_["tokenizerDigest"] = digest
+            card_["tokenizerScheme"] = "hf-json-v1"
+            card_["tokenizerFrom"] = "tokenizer.json"
+            return
 
 
 def card(path: Path | str) -> dict:
@@ -268,12 +349,16 @@ def card_for(path: Path | str) -> list[dict]:
         files = [path]
     if not files:
         raise IdentityError(f"{path}: no .gguf or .safetensors files")
+    root = path if path.is_dir() else None
     out = []
     for p in files:
         try:
-            out.append({"file": p.name, **card(p)})
+            c = {"file": p.name, **card(p)}
         except IdentityError as e:
             out.append({"file": p.name, "error": str(e)})
+            continue
+        _attach_tokenizer(c, p.parent, root if root and root != p.parent else None)
+        out.append(c)
     return out
 
 
@@ -291,20 +376,41 @@ def compare(a: list[dict], b: list[dict]) -> dict:
         "onlyInFirst": sorted(set(by_name_a) - set(by_name_b)),
         "onlyInSecond": sorted(set(by_name_b) - set(by_name_a)),
     }
+    if not shared and len(by_name_a) == 1 and len(by_name_b) == 1:
+        # Two single files, almost always named on the command line:
+        # `identity a.gguf --compare b.gguf`. Pairing them is what was asked
+        # for, and a structural digest does not depend on a file name.
+        only = next(iter(by_name_b))
+        paired = next(iter(by_name_a))
+        by_name_b[paired] = by_name_b.pop(only)
+        shared = [paired]
+        out["sharedFiles"] = shared
+        out["onlyInFirst"] = []
+        out["onlyInSecond"] = []
+
     if not shared:
-        out["structure"] = "different"
+        # Nothing paired up. That is "not compared", not "not the same": a
+        # renamed file, or a GGUF beside a safetensors directory, would
+        # otherwise be reported as a fact about the models.
+        out["structure"] = "unknown"
         out["tokenizer"] = "unknown"
         return out
     struct = all(
         by_name_a[n]["structuralDigest"] == by_name_b[n]["structuralDigest"] for n in shared
     )
     toks = [
-        (by_name_a[n].get("tokenizerDigest"), by_name_b[n].get("tokenizerDigest")) for n in shared
+        (
+            by_name_a[n].get("tokenizerDigest"),
+            by_name_a[n].get("tokenizerScheme"),
+            by_name_b[n].get("tokenizerDigest"),
+            by_name_b[n].get("tokenizerScheme"),
+        )
+        for n in shared
     ]
-    toks = [(x, y) for x, y in toks if x and y]
     out["structure"] = "same" if struct else "different"
-    if not toks:
+    comparable = [(x, y) for x, sa, y, sb in toks if x and y and sa == sb and sa]
+    if not comparable:
         out["tokenizer"] = "unknown"
     else:
-        out["tokenizer"] = "same" if all(x == y for x, y in toks) else "different"
+        out["tokenizer"] = "same" if all(x == y for x, y in comparable) else "different"
     return out

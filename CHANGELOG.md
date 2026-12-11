@@ -40,7 +40,10 @@ assets and the PyPI upload are cut from this commit; until they exist,
   `different` is a fact and catches a substitution that a valid signature would
   not; `same` is explicitly not proof, because a re-quantisation produces the
   same shapes and so does another fine-tune of the same base. Half a second per
-  300 MB file, no reference database, no model run.
+  300 MB file, no reference database, no model run. Safetensors get their
+  vocabulary from a `tokenizer.json` beside the weights, and a comparison that
+  cannot be made — two container spellings, or no shared file names — reports
+  `unknown` rather than inventing a `different`.
 - **A pack can name the upstream revision it came from.** When the content
   sits in a Hugging Face cache snapshot, `pack` records `repoId`, `commit` and
   the relative path inside the snapshot in the signed manifest; `--upstream

@@ -79,3 +79,83 @@ def test_a_truncated_file_does_not_hide_the_others(tmp_path):
     cards = identity.card_for(tmp_path)
     assert {c["file"] for c in cards} == {"good.gguf", "bad.gguf"}
     assert any("error" in c for c in cards)
+
+
+def _safetensors(path, tensors):
+    """A safetensors header with the given (name, shape) tensors and no data."""
+    import json
+
+    header = {
+        name: {"dtype": "F16", "shape": shape, "data_offsets": [0, 0]} for name, shape in tensors
+    }
+    blob = json.dumps(header).encode()
+    path.write_bytes(struct.pack("<Q", len(blob)) + blob)
+
+
+def _tokenizer(path, vocab, merges=()):
+    import json
+
+    path.write_text(json.dumps({"model": {"type": "BPE", "vocab": vocab, "merges": list(merges)}}))
+
+
+def test_a_safetensors_pack_reads_its_tokenizer_neighbour(tmp_path):
+    d = tmp_path / "m"
+    d.mkdir()
+    _safetensors(d / "model.safetensors", [("w", [2, 2])])
+    _tokenizer(d / "tokenizer.json", {"a": 0, "b": 1}, ["a b"])
+    card = identity.card_for(d)[0]
+    assert card["tokenizerScheme"] == "hf-json-v1"
+    assert card["tokenizerFrom"] == "tokenizer.json"
+
+
+def test_a_swapped_vocabulary_in_safetensors_is_visible(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+        _safetensors(d / "model.safetensors", [("w", [2, 2])])
+    _tokenizer(a / "tokenizer.json", {"a": 0, "b": 1}, ["a b"])
+    _tokenizer(b / "tokenizer.json", {"a": 0, "c": 2}, ["a b"])
+    verdict = identity.compare(identity.card_for(a), identity.card_for(b))
+    assert verdict["structure"] == "same"
+    assert verdict["tokenizer"] == "different"
+
+
+def test_two_container_spellings_are_unknown_not_different(tmp_path):
+    """A GGUF and a tokenizer.json are different encodings of one vocabulary.
+
+    Saying "different" there would be a false fact, so the comparison declines.
+    """
+    gguf = tmp_path / "m.gguf"
+    gguf.write_bytes(_gguf("qwen2", ["a", "b"]))
+    d = tmp_path / "d"
+    d.mkdir()
+    _safetensors(d / "m.gguf-safe.safetensors", [("w", [2, 2])])
+    _tokenizer(d / "tokenizer.json", {"a": 0, "b": 1})
+    left = identity.card_for(gguf)
+    left[0]["file"] = "m.safetensors"
+    right = identity.card_for(d)
+    right[0]["file"] = "m.safetensors"
+    verdict = identity.compare(left, right)
+    assert verdict["tokenizer"] == "unknown"
+
+
+def test_two_single_files_are_paired_by_hand_not_by_name(tmp_path):
+    a = tmp_path / "a.gguf"
+    b = tmp_path / "b.gguf"
+    a.write_bytes(_gguf("qwen2", ["a", "b"]))
+    b.write_bytes(_gguf("qwen2", ["a", "b"]))
+    verdict = identity.compare(identity.card_for(a), identity.card_for(b))
+    assert verdict["structure"] == "same"
+    assert verdict["tokenizer"] == "same"
+
+
+def test_a_renamed_directory_is_unknown_not_different(tmp_path):
+    """Four files on each side with nothing in common is "not compared"."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d, stem in ((a, "one"), (b, "two")):
+        d.mkdir()
+        for n in (1, 2):
+            (d / f"{stem}-{n}.gguf").write_bytes(_gguf("qwen2"))
+    verdict = identity.compare(identity.card_for(a), identity.card_for(b))
+    assert verdict["structure"] == "unknown"
+    assert verdict["tokenizer"] == "unknown"
