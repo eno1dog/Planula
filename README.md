@@ -126,8 +126,8 @@ invented model ids used for the docs.)*
 | **From source** (works today) | `uv tool install git+https://github.com/eno1dog/Planula && planula doctor` | Python 3.11–3.13, no compiler |
 | **uv / pipx / pip** | `uv tool install planula` · `pipx install planula` · `pip install planula` | Published at the first tagged release; `0.1.0` is not on PyPI yet |
 | **Homebrew** | `brew install eno1dog/tap/planula` | After the first release; the formula's checksum is a placeholder until then |
-| **Container** | `docker run --rm -it ghcr.io/eno1dog/planula:latest --help` | Multi-arch (amd64/arm64), published by `container.yml` |
-| **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed, from the GitHub Releases page |
+| **Container** | `docker run --rm -it ghcr.io/eno1dog/planula:latest --help` | Multi-arch (amd64/arm64), built by `container.yml`; the image is private until the first release |
+| **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed, from the GitHub Releases page after the first tag |
 
 The badges at the top of this README are local SVG files generated from
 `pyproject.toml` by `scripts/make_badges.py`, not hosted services. GitHub's own
