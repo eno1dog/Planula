@@ -49,6 +49,12 @@ def _is_url(source: str) -> bool:
 
 def _read(source: str, *, max_bytes: int = MAX_MANIFEST_BYTES) -> str:
     if _is_url(source):
+        # The implicit private opt-in is an address literal the user typed
+        # (10.0.0.5, localhost); a catalog hostname that merely resolves
+        # privately is refused. That is safe here because every URL derived
+        # from a catalog goes through `_resolve_path`, which pins it to the
+        # same origin the user named. Do not pass allow_private=True to make a
+        # LAN hostname work: use the address. A name is refused by design.
         body = netguard.fetch(source, timeout=15, max_bytes=max_bytes).body
         return body.decode("utf-8")
     p = Path(source).expanduser()
