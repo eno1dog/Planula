@@ -95,11 +95,18 @@ build-backend = "hatchling.build"
 packages = ["planula"]
 
 [tool.hatch.build.targets.sdist]
+# Everything a packager needs, minus the Homebrew formula: that formula carries
+# the sdist's own sha256, so shipping it inside the sdist would make the digest
+# depend on itself.
 include = [
     "/planula",
     "/tests",
     "/docs",
-    "/packaging",
+    "/packaging/README.md",
+    "/packaging/Caddyfile",
+    "/packaging/planula-web.desktop",
+    "/packaging/pyinstaller",
+    "/packaging/systemd",
     "/scripts",
     "/pyproject.toml",
     "/uv.lock",

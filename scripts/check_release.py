@@ -93,7 +93,10 @@ def check(*, tag: str | None = None) -> list[str]:
             if 'sha256 "0000000000000000000000000000000000000000000000000000000000000000"' in text:
                 problems.append(
                     "packaging/homebrew/planula.rb still has the placeholder sha256; "
-                    "fill it from dist/planula-*.tar.gz before tagging"
+                    "build the sdist at this commit (SOURCE_DATE_EPOCH=$(git log -1 "
+                    "--pretty=%ct)), copy its digest into the formula, commit that, "
+                    "then tag — the formula is not inside the sdist, so the digest "
+                    "does not depend on itself"
                 )
 
     licence = project.get("license")

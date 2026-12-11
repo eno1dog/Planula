@@ -255,11 +255,19 @@ Then:
 
 ### 4.1 Homebrew
 
+The formula carries the sdist's `sha256`, so it is filled **before** the tag, not
+after the release. The formula is deliberately not inside the sdist; that is
+what stops the digest from depending on itself. The `build` job rebuilds the
+sdist and fails if the formula's digest disagrees, so a stale value cannot ship.
+
 ```bash
+# at the commit that will be tagged, with the release's timestamp
+SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct) uv build --no-sources --out-dir dist
+shasum -a 256 dist/planula-0.2.0.tar.gz     # copy into planula.rb
+git commit -am "homebrew: digest for 0.2.0" && git tag -s v0.2.0
+
 brew tap-new eno1dog/tap
 cp packaging/homebrew/planula.rb "$(brew --repository eno1dog/tap)/Formula/"
-# url is already the GitHub Release sdist; fill its digest:
-shasum -a 256 dist/planula-0.2.0.tar.gz
 # also bump the libtorrent/pydantic-core/cffi wheel URLs and the pure-Python
 # resources (brew update-python-resources planula --ignore-errors in the tap).
 brew install --build-from-source eno1dog/tap/planula

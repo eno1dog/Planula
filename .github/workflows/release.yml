@@ -36,7 +36,9 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: uv sync --locked
       - name: tag matches package version
-        run: uv run python scripts/check_release.py --tag "${{ github.ref_name }}"
+        env:
+          TAG: ${{ github.ref_name }}
+        run: uv run python scripts/check_release.py --tag "$TAG"
       - name: tests must pass before anything is published
         run: uv run pytest -q
 
@@ -85,6 +87,17 @@ jobs:
           ( cd dist && sha256sum * ) | sort > /tmp/a
           ( cd dist2 && sha256sum * ) | sort > /tmp/b
           diff -u /tmp/a /tmp/b
+
+      - name: the Homebrew formula must carry this sdist's digest
+        run: |
+          set -eu
+          tar=$(ls dist/planula-*.tar.gz)
+          want=$(sha256sum "$tar" | cut -d' ' -f1)
+          have=$(sed -n 's/^ *sha256 "\([0-9a-f]\{64\}\)".*/\1/p' packaging/homebrew/planula.rb | head -n1)
+          if [ "$want" != "$have" ]; then
+            echo "::error file=packaging/homebrew/planula.rb::sha256 is $have, the sdist is $want"
+            exit 1
+          fi
 
       - name: checksums
         run: |
