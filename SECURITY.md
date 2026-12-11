@@ -92,9 +92,11 @@ Out of scope:
 
 If you run `planula web` or `planula daemon` beyond localhost:
 
-- Always set `--token` and put TLS in front (Caddy example:
-  `packaging/Caddyfile`).
-- Bind the daemon control API to `127.0.0.1`; it has no authentication.
+- Put TLS in front (Caddy example: `packaging/Caddyfile`). `planula web`
+  requires a write token by default; set `--token` to choose its value, and
+  never pass `--no-token` on a reachable host.
+- Bind the daemon control API to `127.0.0.1` and leave `--no-token` off: the
+  daemon requires `$PLANULA_HOME/daemon.token`, generated on first use.
 - Keep `--allow-private-webseeds` off outside tests — it disables SSRF
   protection for loopback/private ranges.
 - Run as an unprivileged user; `~/.planula/keys/publisher.json` is chmod `600`
@@ -117,4 +119,5 @@ If you run `planula web` or `planula daemon` beyond localhost:
 - Endorsements are signatures over `{modelId, revision, checksDigest}` by keys
   other than the publisher's, so they cannot be replayed across releases.
 
-Known, accepted limitations are tracked in `docs/security-model.md`.
+Known, accepted limitations are tracked in [`docs/security.md`](docs/security.md)
+and the [trust model](docs/trust-model.md).

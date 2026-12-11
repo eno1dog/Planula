@@ -167,7 +167,7 @@ daemon or no catalog is normal on a fresh install.
 | `~/.planula/downloads/` | default `planula get` destination | `--dest` |
 | `~/.cache/huggingface/hub/` | HF cache landing zone | `HF_HOME` |
 | `~/.planula/resume/` | fastresume data | — |
-| `~/.planula/web.token`, `daemon.token` | write tokens (mode `600`); `web` generates one on every bind, `daemon` off loopback | `--token`, `--no-token` |
+| `~/.planula/web.token`, `daemon.token` | write tokens (mode `600`), created on first use and reused across restarts | `--token`, `--no-token` (web) |
 
 Put `PLANULA_HOME` and the HF cache on the same filesystem if you want the
 zero-copy hardlink landing; otherwise Planula copies and `doctor` warns.

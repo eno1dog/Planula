@@ -15,7 +15,7 @@ Two surfaces, one deploy:
 ## Build
 
 ```bash
-uv run python scripts/build_site.py      # -> dist-site/
+uv run --group docs python scripts/build_site.py      # -> dist-site/
 ```
 
 The script builds the docs into `dist-site/docs/`, copies the landing page and
@@ -59,9 +59,13 @@ set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
      -d '{"name":"planula.dev"}'
    ```
 
-   Cloudflare then creates the `CNAME` (or the proxied A/AAAA pair) in the zone
-   and issues the certificate. `www` is optional; add it the same way and set a
-   redirect rule if you want one canonical host.
+   This only attaches the hostname to the Pages project. The API token used by
+   `scripts/deploy_site.sh` cannot edit zone DNS, so add the record by hand in
+   the zone: `CNAME planula.dev -> planula-dev.pages.dev`, proxied. The
+   certificate is issued once the record resolves, and until then the domain
+   sits at "pending" — `scripts/deploy_site.sh` checks for exactly that.
+   `www` is optional; add it the same way and set a redirect rule if you want
+   one canonical host.
 
 Until the zone exists, the domain does not resolve at all — that is a
 registration/DNS state, not a Pages problem. Check with:
@@ -74,7 +78,7 @@ curl -s "https://cloudflare-dns.com/dns-query?name=planula.dev&type=NS" \
 ## Local check
 
 ```bash
-uv run python scripts/build_site.py
+uv run --group docs python scripts/build_site.py
 python3 -m http.server 8100 --directory dist-site
 # http://127.0.0.1:8100/ and http://127.0.0.1:8100/docs/
 ```

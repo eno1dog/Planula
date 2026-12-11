@@ -68,7 +68,7 @@ proxying.
 ## Without Docker
 
 ```bash
-uv tool install planula          # or: uv sync --locked && uv run planula
+uv tool install git+https://github.com/eno1dog/Planula   # until 0.1.0 is on PyPI
 
 export PLANULA_HOME=/srv/planula
 planula catalog init "$PLANULA_HOME/catalog"
@@ -223,8 +223,9 @@ manifest schema; the changelog says when it does.
 
 - Keep the token out of shell history and unit files: use an `EnvironmentFile`
   with mode `600`.
-- Do not expose `7337` (daemon control) to the network. It has no
-  authentication of its own.
+- Do not expose `7337` (daemon control) to the network. It requires
+  `$PLANULA_HOME/daemon.token`, but the API can write anywhere in the download
+  root, so loopback is still the right bind.
 - Terminate TLS before the web port. There is no built-in TLS.
 - Run as a dedicated user with no shell. The systemd units already assume one.
 - Treat a catalog you mirror as untrusted input: run `catalog verify` on it

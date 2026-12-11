@@ -38,7 +38,7 @@ publisher*:
 |---|---|
 | PyPI project name | `planula` |
 | Owner | `eno1dog` |
-| Repository name | `planula` |
+| Repository name | `Planula` |
 | Workflow name | `release.yml` |
 | Environment name | `pypi` |
 
@@ -71,8 +71,10 @@ Repo → **Settings → Environments**:
 - **Dependabot alerts** and **Dependabot security updates** ✅
 - **CodeQL**: advanced setup only (the workflow file). Do not enable default
   setup at the same time — they conflict.
-- **Ruleset on `main`**: require a pull request, require status checks (`lint`,
-  `test`, `docs build`, `CodeQL`), block force-push, require linear history,
+- **Ruleset on `main`**: require a pull request, require the checks by their
+  real job names — `lint & metadata`, `install the built wheel`,
+  `docs build`, `test ubuntu-latest / py3.13` (one per matrix entry), and the
+  CodeQL job — block force-push, require linear history,
   dismiss stale approvals. Requiring an approval is fine even solo — approve your
   own PR explicitly.
 - **DCO**: install the DCO app (<https://github.com/apps/dco>) or DCO2
@@ -109,12 +111,20 @@ repository context, so before the first upload change the seven image paths to
 `https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/badges/*.svg`.
 That form only works once the repository is public, which is the same moment.
 
+The four screenshots in the README (`docs/assets/screenshots/*.png`) have the
+same problem for the same reason. Swap those paths too, or PyPI shows four
+broken images on the page that matters most:
+
+```bash
+sed -i '' 's#](docs/assets/screenshots/#](https://raw.githubusercontent.com/eno1dog/Planula/main/docs/assets/screenshots/#g' README.md
+```
+
 ---
 
 ## 1. Pre-flight (every release)
 
 ```bash
-cd planula
+cd Planula          # the repository checkout; clone URL is eno1dog/Planula
 git switch main
 git pull --ff-only
 git status --porcelain          # must be empty
@@ -306,9 +316,14 @@ before announcing.
 
 ### 4.4 Catalog data mirror
 
-The catalog is static files. Mirror it to R2/S3 or any host:
+There is no `catalog/` directory in the repository: a catalog is created by
+`planula init` / `planula catalog init` under `$PLANULA_HOME/catalog`, filled by
+`planula catalog add`, and mirrored from there. Nothing needs to be committed.
 
 ```bash
+planula catalog init ./catalog        # or planula init, which also makes a key
+planula catalog add ./packed --catalog ./catalog
+
 # rclone (works with R2, S3, B2, and any S3-compatible store)
 rclone sync ./catalog r2:planula-catalog --checksum --progress
 

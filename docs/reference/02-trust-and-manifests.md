@@ -22,6 +22,14 @@ Verified from primary sources (unmuzzle SPEC.md/AGENTS.md, mt PROTOCOL.md, Pirat
 
 ## 3. TOFU key pinning (unmuzzle's design — the best working pattern)
 
+!!! note "Design note, not shipped behaviour"
+    Planula implements the first two bullets: a client-side pin store at
+    `~/.planula/known_publishers.json`, keyed by publisher org, and a loud
+    failure on mismatch unless `--accept-new-key` is passed. It has no baked-in
+    official root key, no `index/publishers.json` and no `index/operators.json`;
+    `planula.trust`, `planula.trust.OFFICIAL_KEYS` and the operator set below
+    describe unmuzzle's scheme, which this note borrowed from.
+
 ```
 ~/.planula/known_publishers.json     # client-side pin store
 index/publishers.json               # server-side key continuity (in git index)

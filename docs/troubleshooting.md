@@ -42,7 +42,7 @@ If you installed with `uv tool`, the tool's environment is separate from your
 project venv. Reinstall the tool:
 
 ```bash
-uv tool install --force --python 3.13 planula
+uv tool install --force --python 3.13 git+https://github.com/eno1dog/Planula
 ```
 
 ## Zero peers, forever
@@ -155,7 +155,7 @@ curl -X POST http://127.0.0.1:8080/api/get \
 ```
 
 Paste the same token into **this node → token** in the UI; it is kept in
-`localStorage` and reused. The token is generated on every bind and stored on
+`localStorage` and reused. The token is created on first use and stored on
 disk, so a restart does not invalidate the browser, and the startup line prints
 the path (the value only on a terminal). Catalog reads stay public. If you
 really want anonymous writes on a throwaway local instance, start the node with
@@ -234,7 +234,7 @@ that serves `index.json`, with a trailing slash if it is a prefix.
 ## Windows: long paths and firewall prompts
 
 The HF cache path is deep
-(`models--org--name/snapshots/<40-hex>/<filename>.gguf`). Enable long paths
+(`models--org--name/snapshots/<16-hex>/<filename>.gguf`). Enable long paths
 (`LongPathsEnabled=1`) or set `HF_HOME` to a short root such as `C:\hf`.
 The first `--listen` triggers a Windows Firewall prompt; allow it or peers
 cannot reach you. Outbound transfers and DHT still work behind CGNAT, but no
@@ -248,8 +248,8 @@ planula status
 
 No daemon means `get` runs inline and exits after verification unless you leave
 it seeding. Start one with `planula daemon`, or let `planula web` own it. Check
-`PLANULA_DAEMON` if you run it on another port. The control API has no
-authentication; keep it on loopback.
+`PLANULA_DAEMON` if you run it on another port. The control API requires the
+token in `$PLANULA_HOME/daemon.token` — keep it on loopback anyway.
 
 ## Where to get more detail
 

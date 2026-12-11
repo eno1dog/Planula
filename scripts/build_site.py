@@ -6,7 +6,7 @@ the docs are the same MkDocs site that GitHub Pages would serve, built with
 `site_url` pointing at https://planula.dev/docs/ so every relative link and
 asset resolves under that prefix.
 
-    uv run python scripts/build_site.py          # -> dist-site/
+    uv run --group docs python scripts/build_site.py   # -> dist-site/
     npx wrangler pages deploy dist-site --project-name planula
 
 Cloudflare Pages reads `_headers` and `_redirects` from the output root, so
@@ -30,7 +30,16 @@ DOCS_OUT = OUT / "docs"
 
 def _run(cmd: list[str]) -> None:
     print("+", " ".join(cmd))
-    subprocess.run(cmd, cwd=ROOT, check=True)
+    try:
+        subprocess.run(cmd, cwd=ROOT, check=True)
+    except subprocess.CalledProcessError:
+        if "mkdocs" in cmd:
+            print(
+                "mkdocs is in the `docs` dependency group: "
+                "run `uv run --group docs python scripts/build_site.py`.",
+                file=sys.stderr,
+            )
+        raise
 
 
 # Authoring notes stay in the repo; they are not part of the deployed site.

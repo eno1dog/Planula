@@ -146,8 +146,8 @@ Windows on those versions — there is no compiler step and no system
 **After installing, run the doctor.** It checks the things that actually break:
 the installed `planula` command (by running it), libtorrent import and v2
 support, disk space, HF cache writability, publisher keys, catalog validity, a
-running daemon, Ollama's model store, and whether the default control ports
-7337/7338/8080 are free. (6881 is the peer port; it is
+running daemon, whether the `ollama` binary is on `PATH`, and whether the
+default control ports 7337/7338/8080 are free. (6881 is the peer port; it is
 expected to be in use while a daemon is seeding, so the doctor does not probe it.)
 
 ```bash
@@ -160,9 +160,10 @@ planula 0.1.0 — install check
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ check                     ┃ status    ┃ detail                            ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Python                    │ ✓ ok      │ 3.13.7                            │
-│ libtorrent                │ ✓ ok      │ 2.1.3, v2 support                 │
-│ publisher key             │ ⚠ warn    │ none yet — `planula init`         │
+│ Python version            │ ✓ ok      │ Python 3.13.18 (CPython) …        │
+│ libtorrent                │ ✓ ok      │ libtorrent 2.1.1.0                │
+│ BitTorrent v2 support     │ ✓ ok      │ libtorrent 2.1.1.0                │
+│ Publisher key             │ ⚠ warn    │ none yet                          │
 └───────────────────────────┴───────────┴───────────────────────────────────┘
 12 ok, 4 warnings, 0 failures
 ```
@@ -229,10 +230,8 @@ then serves that catalog and a transfer session.
 # 1. Identity and catalog. One key per publisher; refuses to overwrite.
 planula init
 # ✓ publisher key: ed25519:sha256:06e0c00279a9ecbd
-#   private: ~/.planula/keys/publisher.json (keep secret)
+#   private: ~/.planula/keys/publisher.json (back this up, keep it secret)
 # ✓ catalog at ~/.planula/catalog
-# ✓ Publisher key: ed25519:sha256:06e0c00279a9ecbd
-#   private: ~/.planula/keys/publisher.json (keep secret)
 
 # 2. Pack a model directory (or a single .gguf) into a torrent + signed manifest.
 planula pack ./qwen3-1.7b-gguf \
@@ -614,11 +613,13 @@ the same peer port, and the second one silently moves to the next free port, so
 sudo install -m 0644 packaging/systemd/*.service /etc/systemd/system/
 sudo useradd --system --home /var/lib/planula --shell /usr/sbin/nologin planula
 sudo install -d -o planula -g planula -m 0700 /var/lib/planula
-sudo systemctl enable --now planula-daemon planula-web
+sudo systemctl enable --now planula-web          # or planula-daemon, not both
 ```
 
 Four units ship: `planula-daemon`, `planula-web`, `planula-webseed`, and a
-per-torrent `planula-seed@.service` template. They are hardened
+per-torrent `planula-seed@.service` template. `planula-web` declares
+`Conflicts=planula-daemon.service` because both own the peer port, so enabling
+both leaves one of them stopped. They are hardened
 (`ProtectSystem=strict`, `ProtectHome=true`, `NoNewPrivileges`, restricted
 address families) and keep control APIs on loopback.
 
@@ -684,8 +685,8 @@ Flags that decide behaviour:
 | `PLANULA_HOME` | `~/.planula` | Keys, catalog, downloads, TOFU pins, fastresume |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for every command that takes `--catalog` |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon control URL |
-| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon` and `web`; `--dest` outside it is refused |
-| `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: generated into `$PLANULA_HOME/web.token` (0600) on every bind; `--no-token` opts out |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon`; `--dest` outside it is refused. `web` takes `--downloads` |
+| `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: read from (or created in) `$PLANULA_HOME/web.token` (0600); `--no-token` opts out |
 | `PLANULA_ALLOWED_HOSTS` | bind address | Extra `Host` values the node answers, for a proxy in front |
 | `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Where the HF landing zone writes |
 | `OLLAMA_MODELS` | probed | Ollama's model store (`/usr/share/ollama/.ollama/models`, then `~/.ollama/models`) |
@@ -693,8 +694,8 @@ Flags that decide behaviour:
 | Path under `$PLANULA_HOME` | Contents |
 |---|---|
 | `keys/publisher.json` | Your Ed25519 private key. Back this up. |
-| `web.token`, `daemon.token` | Write tokens (mode `0600`). `web` generates one on every bind; `daemon` generates one off loopback. Reused across restarts. |
-| `known_publishers.json` | TOFU pins: key id → first seen, per publisher |
+| `web.token`, `daemon.token` | Write tokens (mode `0600`), created on first use and reused across restarts |
+| `known_publishers.json` | TOFU pins: org → pinned pubkey and key id |
 | `catalog/` | Index, manifests, torrents, verification reports, revocations, endorsements |
 | `downloads/` | Torrent payloads (still seeding) |
 | `resume/` | libtorrent fastresume data — safe to delete, costs a re-check |
@@ -745,7 +746,7 @@ The full threat model, including what each check does and does not prove, is in
 | Symptom | Fix |
 |---|---|
 | `ModuleNotFoundError: libtorrent` | Python 3.14 has no wheel yet. Use 3.11–3.13 (`uv python install 3.13`). |
-| `planula doctor` says no v2 support | You have a v1-only libtorrent build (common on distro packages). Install from PyPI in a venv. |
+| `planula doctor` says no v2 support | You have a v1-only libtorrent build (common on distro packages). Install the wheel in a venv (`uv tool install git+https://github.com/eno1dog/Planula` until it is on PyPI). |
 | HF landing made a copy, not a hardlink | Download dir and HF cache are on different filesystems. Set `HF_HOME` next to `PLANULA_HOME`. |
 | Ollama import says "model store not found" | Set `OLLAMA_MODELS` or run Ollama once so it creates its store. |
 | `Publisher key for … does not match` | The key changed under a pinned publisher. Confirm the rotation out of band before `--accept-new-key`. |

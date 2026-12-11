@@ -27,7 +27,7 @@ planula [--version] <command> [options]
 | `web` | Serve the web UI, an embedded daemon, and the catalog itself. |
 | `info` | Print torrent or manifest metadata as JSON. |
 | `doctor` | Check Python, libraries, disk, HF cache, keys, catalog, daemon, Ollama, and ports. |
-| `catalog init` | Create an empty catalog (`index.json`, `manifests/`, `torrents/`, `revoked.json`). |
+| `catalog init` | Create an empty catalog (`index.json`, `manifests/`, `revoked.json`); `torrents/` appears on the first `catalog add`. |
 | `catalog add` | Index a packed model directory into a catalog. |
 | `catalog list` | List a catalog's models with revision, license, size and publisher. |
 | `catalog verify` | Verify every catalog entry; exits `1` on any failure. The CI gate. |
@@ -188,19 +188,18 @@ the new file.
 | `--org` | `community` | Name recorded on the endorsement. |
 | `--note` | empty | Free text, e.g. `ran on M3 Max, outputs sane`. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |
-| `--allow-private-webseeds` | off | Let the probe reach loopback/private webseeds. Testing only. |
 
 ## `daemon`, `status`, `stop`
 
 ```bash
 planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
-               [--downloads DIR] [--allow-private-webseeds]
-               [--token TOKEN | --no-token]
+               [--downloads DIR] [--allow-private-webseeds] [--no-dht]
+               [--no-token]
 planula status [--json] [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
 
-`status` and `stop` take `--url`; `get` takes `--daemon-url`. Both commands
-accept either spelling, so there is one way to point at a daemon on another port.
+`get`, `status` and `stop` all accept `--url` and `--daemon-url`, so there is
+one way to point at a daemon on another port.
 ```
 
 | Option | Default | Meaning |
@@ -211,11 +210,14 @@ accept either spelling, so there is one way to point at a daemon on another port
 | `--downloads` | `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
 | `--no-dht` | off | Do not join the DHT. Trackers and direct peers still work. |
-| `--token` / `--no-token` | file token | See below. |
+| `--no-token` | off | Do not require the control token on a loopback bind. Refused off loopback. |
 
 The control API binds to loopback by default. `--listen` is the peer interface
-and port. `stop` pauses and saves resume data; `--remove` drops it from the
-session. Fastresume data lives under `$PLANULA_HOME/resume/`.
+and port. The control token is generated on first use into
+`$PLANULA_HOME/daemon.token` (mode `0600`) and reused across restarts; the CLI
+reads the same file, so it authenticates without any flag. Off loopback a token
+is always required. `stop` pauses and saves resume data; `--remove` drops it
+from the session. Fastresume data lives under `$PLANULA_HOME/resume/`.
 
 `status` prints the first 12 characters of each torrent id; `stop` accepts that
 prefix, because retyping 40 hex characters is not a thing anyone does. A prefix
@@ -255,7 +257,7 @@ Nothing about your library is published: the announce is the torrent's infohash.
 | `--downloads` | `~/.planula/downloads` | Where UI downloads land. |
 | `--bind` | `127.0.0.1` | Use `0.0.0.0` to share on the LAN. |
 | `--port` | `8080` | HTTP port. |
-| `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on every bind, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
+| `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on first use and reused across restarts, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
 | `--no-token` | off | Disable write authentication. Prints a warning; loopback development only. Mutually exclusive with `--token`. |
 | `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
 | `--allow-private-webseeds` | off | Testing only. |
@@ -330,8 +332,8 @@ Prints the parsed metadata as JSON.
 | `PLANULA_HOME` | `~/.planula` | State root: keys, downloads, daemon, default catalog. |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for `get`, `verify`, `catalog`, and `web`. |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon URL for `status`, `stop`, and `get`. |
-| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon` and `web`; a `--dest` outside it is refused. |
-| `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: generated into `$PLANULA_HOME/web.token` on every bind. |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Download root for `daemon`; a `--dest` outside it is refused. `web` takes `--downloads`. |
+| `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: read from (or created in) `$PLANULA_HOME/web.token`. |
 | `PLANULA_ALLOWED_HOSTS` | the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
 | `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`. |
 
@@ -350,4 +352,4 @@ Prints the parsed metadata as JSON.
 |---|---|
 | `0` | Success (warnings allowed). |
 | `1` | A check failed, verification failed, or a required service was unreachable. |
-| `2` | Bad arguments, missing file, or an unusable catalog. |
+| `2` | Bad arguments, missing file, an unusable catalog, or a safety refusal (`get` on a key rotation, pickle payload, malformed manifest, or daemon refusal). |

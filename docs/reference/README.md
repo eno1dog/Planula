@@ -2,7 +2,9 @@
 
 Background research behind the current design. These are notes, not
 specifications: where a number or a price appears, it was true when the note was
-written, and the code is the authority.
+written, and the code is the authority. The numbering is the design record's
+own, so files 04 and 08 are absent — they were working notes and moved out of
+the published tree.
 
 | File | What it covers |
 |---|---|
@@ -12,7 +14,7 @@ written, and the code is the authority.
 | [Local runner integration](05-local-runner-integration.md) | Ollama, LM Studio, llama.cpp and transformers: how a verified download lands in each |
 | [Legal and licensing](06-legal-and-licensing.md) | Licence terms for Apache-2.0, MIT, Llama, Gemma and Qwen content, and what a host is responsible for |
 | [Seeding economics](07-seeding-economics.md) | Storage and egress pricing, the cost of running a webseed, home-bandwidth math |
-| [M0 results](09-m0-results.md) | What the spike actually did: transfer evidence, independent-client interop, libtorrent findings |
+| [Early transfer results](09-m0-results.md) | What the first spike actually did: transfer evidence, independent-client interop, libtorrent findings |
 
 The project's own guarantees are in the [trust model](../trust-model.md); the
 reasoning about what Planula does and does not protect you from belongs there.

@@ -1,8 +1,10 @@
-# M0 results — proof of life
+# Early transfer results — proof of life
+
+The first milestone ("M0" in the design record) was a single-machine spike.
 
 **Date:** 2026-11-14 · **Planula 0.1.0** · libtorrent 2.1.1.0 (PyPI wheel) · Python 3.13
 
-M0 goal: prove the core loop on one
+Goal: prove the core loop on one
 machine — pack → seed → get → verify → land — with a real open-weight model,
 plus independent-client interop.
 
