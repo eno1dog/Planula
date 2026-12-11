@@ -571,8 +571,10 @@
             stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
         </span>
         <h3 id="emptyTitle">The reef is empty</h3>
-        <p id="emptyText">Publish the first model here, or start the UI against a catalog
-          you already have: planula web --catalog &lt;path&gt;.</p>
+        <p id="emptyText">This node is serving an empty catalog. There is no public
+          Planula catalog yet, so add a pack you built (planula pack, then planula
+          catalog add), or point at a catalog someone gave you: planula web --catalog
+          &lt;path&gt;.</p>
         <div class="actions">
           <button class="btn" id="emptyPublish">Publish a model</button>
           <button class="btn quiet" id="emptyAction" hidden>Clear filter</button>
@@ -970,8 +972,9 @@ function renderCatalog() {
     $("#emptyTitle").textContent = filtering ? "No match" : "The reef is empty";
     $("#emptyText").textContent = filtering
       ? `Nothing matches “${$("#search").value.trim()}”.`
-      : "Publish the first model here, or start the UI against a catalog you already " +
-        "have: planula web --catalog <path>.";
+      : "This node is serving an empty catalog. There is no public Planula catalog " +
+        "yet, so add a pack you built (planula pack, then planula catalog add), or " +
+        "point at a catalog someone gave you: planula web --catalog <path>.";
     $("#emptyAction").hidden = !filtering;
     $("#emptyPublish").hidden = filtering;
   }

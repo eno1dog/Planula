@@ -191,6 +191,8 @@ class Daemon:
         dht: bool = True,
         upnp: bool = True,
     ):
+        # Remembered so the banner can explain a moved peer port.
+        self.wanted_peer_port = engine.parse_listen_port(listen)
         self.ses = engine.make_session(
             listen=listen,
             dht=dht,
@@ -328,9 +330,13 @@ class Daemon:
                 seed_mode=seed,
                 peers=peer_list,
                 resume_base=self.resume_base,
+                allow_private_webseeds=self.allow_private_webseeds,
             )
-        except RuntimeError as e:  # libtorrent: duplicate_is_error, or bad source
-            raise DaemonError(str(e).strip() or "libtorrent refused the torrent") from e
+        except (RuntimeError, engine.EngineError) as e:
+            # libtorrent: duplicate_is_error or a bad source. EngineError: a
+            # file list Planula refuses. Both are the caller's problem, so both
+            # are a 400-shaped answer rather than a 500 that keeps the torrent.
+            raise DaemonError(str(e).strip() or "refused the torrent") from e
         ih = handle.info_hashes()
         tid = str(ih.v1) if ih.has_v1() else str(ih.v2)
         with self.lock:
@@ -774,6 +780,15 @@ class Daemon:
             f"planula daemon {__version__} listening on http://{host}:{bound} (ctrl-c to stop)",
             flush=True,
         )
+        peer_port = engine.listening_port(self.ses)
+        if peer_port:
+            # The number a `get --peer host:port` needs, and libtorrent moves
+            # off a busy port silently: 6881 is also qBittorrent's classic
+            # torrent port, so this is not an edge case.
+            moved = ""
+            if self.wanted_peer_port and peer_port != self.wanted_peer_port:
+                moved = f" ({self.wanted_peer_port} was busy — another client may hold it)"
+            print(f"  peers:        {peer_port}{moved}", flush=True)
         if resumed:
             print(
                 f"  resumed {resumed} torrent(s) from {engine.resume_dir(self.resume_base)}",
@@ -924,11 +939,22 @@ def status(base_url: str | None = None) -> dict:
 
 
 def wait_until_settled(
-    base_url: str | None, tid: str, timeout: float = 1800.0, progress=None
+    base_url: str | None,
+    tid: str,
+    timeout: float = 0.0,
+    stall_timeout: float = engine.STALL_SECONDS,
+    progress=None,
 ) -> dict:
-    """Poll the daemon until torrent tid is complete AND files are on disk."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    """Poll the daemon until torrent tid is complete AND files are on disk.
+
+    Watches progress rather than the clock: ``timeout`` is an optional absolute
+    cap and ``stall_timeout`` is the real limit. The daemon keeps transferring
+    after this returns, so a timeout is "stop watching", not "stop downloading".
+    """
+    deadline = time.monotonic() + timeout if timeout else None
+    last_done = -1
+    last_change = time.monotonic()
+    while True:
         st = _request(daemon_url(base_url), "GET", "/status")
         for t in st["torrents"]:
             if t["id"] == tid:
@@ -936,6 +962,21 @@ def wait_until_settled(
                     progress(t)
                 if t["settled"]:
                     return t
+                done = t.get("totalDone") or 0
+                now = time.monotonic()
+                if done != last_done:
+                    last_done = done
+                    last_change = now
+                elif now - last_change > stall_timeout:
+                    raise engine.EngineError(
+                        f"{t.get('name') or tid} received no data for "
+                        f"{now - last_change:.0f}s ({t.get('peers', 0)} peers) — the "
+                        "transfer is still running in the daemon; `planula status` "
+                        "shows the live rates, and `planula stop` cancels it."
+                    )
                 break
+        else:
+            raise DaemonError(f"the daemon has no torrent {tid} — it may have been stopped")
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError(f"torrent {tid} did not settle within {timeout:g}s")
         time.sleep(0.5)
-    raise TimeoutError(f"torrent {tid} did not settle within {timeout}s")

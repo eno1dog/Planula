@@ -152,7 +152,9 @@ def test_webseed_floor(content, tmp_path):
         )
         dl_dir = tmp_path / "ws-downloader"
         dl_dir.mkdir()
-        dl_handle = engine.add_torrent(dl_ses, torrent_path, dl_dir)
+        # A loopback webseed is a LAN mirror: the add-time webseed policy
+        # refuses private targets unless the session opted in.
+        dl_handle = engine.add_torrent(dl_ses, torrent_path, dl_dir, allow_private_webseeds=True)
         engine.run_until_complete(dl_ses, dl_handle, timeout=120)
 
         got = dl_dir / content.name / "weights.safetensors"

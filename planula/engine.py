@@ -15,7 +15,7 @@ from pathlib import Path
 
 import libtorrent as lt
 
-from . import __version__, fsutil
+from . import __version__, fsutil, netguard
 from . import manifest as mf
 
 DHT_BOOTSTRAP_NODES = [
@@ -121,7 +121,7 @@ def make_session(
     """A Planula-tuned libtorrent session.
 
     allow_private_webseeds disables SSRF mitigation so loopback/private-range
-    webseed URLs work — for local testing only, never in production.
+    webseed URLs work — for a LAN mirror, never on a node others can reach.
 
     ``upnp`` is libtorrent's default on, and that default asks every router the
     user meets to forward the BitTorrent port for the life of the process. It
@@ -154,6 +154,14 @@ def make_session(
             except Exception:  # noqa: BLE001 — bootstrap is best-effort
                 pass
     return ses
+
+
+def parse_listen_port(listen: str) -> int:
+    """The port asked for in ``host:port`` / ``[::1]:port``, or 0 when 0."""
+    try:
+        return int(listen.rsplit(":", 1)[1])
+    except (IndexError, ValueError):
+        return 0
 
 
 def listening_port(ses: lt.session, wait: float = 3.0) -> int:
@@ -207,6 +215,24 @@ def check_metadata_paths(ti) -> None:
             raise EngineError(f"torrent metadata has an unsafe payload path ({why}): {rel!r}")
 
 
+def _webseed_urls(atp) -> list[str]:
+    """Every webseed URL libtorrent would fetch for these params."""
+    urls: list[str] = []
+    ti = getattr(atp, "ti", None)
+    if ti is not None:
+        try:
+            for entry in ti.web_seeds():
+                url = entry.get("url") if isinstance(entry, dict) else str(entry)
+                if url:
+                    urls.append(url)
+        except Exception:  # noqa: BLE001 — older bindings, no web seed list
+            pass
+    for url in getattr(atp, "url_seeds", None) or []:
+        if isinstance(url, str) and url not in urls:
+            urls.append(url)
+    return urls
+
+
 def add_torrent(
     ses: lt.session,
     source: str | Path,
@@ -216,6 +242,7 @@ def add_torrent(
     peers: list[tuple[str, int]] | None = None,
     resume_data: bytes | None = None,
     resume_base: Path | None = None,
+    allow_private_webseeds: bool = False,
 ):
     """Add a torrent from a .torrent file or magnet URI; returns a handle.
 
@@ -245,6 +272,9 @@ def add_torrent(
     else:
         atp = lt.add_torrent_params()
         atp.ti = lt.torrent_info(source)
+    refusal = netguard.webseed_refusal(_webseed_urls(atp), allow_private=allow_private_webseeds)
+    if refusal:
+        raise EngineError(refusal)
     atp.save_path = str(save_path)
     atp.flags |= lt.torrent_flags.auto_managed | lt.torrent_flags.duplicate_is_error
     if seed_mode:
@@ -252,10 +282,21 @@ def add_torrent(
     if peers:
         # probed: atp.peers = [(host, port)] works on libtorrent 2.1.1
         atp.peers = [(str(h), int(p)) for h, p in peers]
+    # Validate the file list *before* the session knows about the torrent: a
+    # refused add that is already registered would 500 at the API and keep
+    # running, which is the opposite of a gate. Metadata for a .torrent is on
+    # disk; for a magnet it arrives from peers, so `wait_for_metadata` checks
+    # it and removes the handle if it fails.
+    if atp.ti is not None:
+        check_metadata_paths(atp.ti)
     handle = ses.add_torrent(atp)
-    ti = handle.torrent_file()
-    if ti is not None:
-        check_metadata_paths(ti)
+    try:
+        ti = handle.torrent_file()
+        if ti is not None:
+            check_metadata_paths(ti)
+    except EngineError:
+        ses.remove_torrent(handle)
+        raise
     for host, port in peers or []:
         add_direct_peer(handle, host, port)
     return handle
@@ -269,12 +310,19 @@ def wait_for_metadata(ses: lt.session, handle, timeout: float = 120.0) -> None:
         for a in ses.pop_alerts():
             _raise_on_error(a)
         if time.monotonic() > deadline:
-            raise EngineError("timed out waiting for torrent metadata (no peers?)")
+            raise EngineError(
+                f"no metadata after {timeout:g}s — no peer supplied it. Check that a "
+                "seeder is reachable (`--peer host:port`) or that a webseed is online."
+            )
     # Metadata arrives from the swarm, so this is also a gate on peers: a
     # magnet whose file list is unsafe is dropped before anything is written.
     ti = handle.torrent_file()
     if ti is not None:
-        check_metadata_paths(ti)
+        try:
+            check_metadata_paths(ti)
+        except EngineError:
+            ses.remove_torrent(handle)
+            raise
 
 
 def _wait_for_files_on_disk(ses: lt.session, handle, timeout: float = 60.0) -> None:
@@ -303,16 +351,52 @@ def _wait_for_files_on_disk(ses: lt.session, handle, timeout: float = 60.0) -> N
         raise EngineError(f"torrent reports complete but files did not materialize: {missing}")
 
 
+STALL_SECONDS = 600.0
+
+
+def _stall_message(st, seconds: float) -> str:
+    """Say why nothing is happening, in the words a first-time user needs."""
+    name = st.name or "this torrent"
+    if not st.has_metadata:
+        return (
+            f"no metadata for {name} after {seconds:.0f}s — no peer answered. "
+            "Pass --peer host:port, or check that a seeder or webseed is online."
+        )
+    if st.num_peers == 0 and st.num_seeds == 0:
+        return (
+            f"{name} has no peers after {seconds:.0f}s and nothing can be fetched. "
+            "A swarm needs at least one seeder or a webseed: pass --peer host:port, "
+            "or pick a pack whose manifest lists webseeds."
+        )
+    stalled = st.total_wanted - st.total_wanted_done
+    return (
+        f"{name} stopped receiving data {seconds:.0f}s ago ({st.num_peers} peers, "
+        f"{st.num_seeds} seeds, {stalled} bytes outstanding). The swarm may be "
+        "choking, or the webseed may be refusing ranges; `planula status` shows "
+        "the live rates."
+    )
+
+
 def run_until_complete(
     ses: lt.session,
     handle,
     *,
     progress=None,
-    timeout: float = 1800.0,
+    timeout: float = 0.0,
+    stall_timeout: float = STALL_SECONDS,
     resume_base: Path | None = None,
 ) -> None:
-    """Drive the alert loop until the torrent is complete (seeding-capable)."""
-    deadline = time.monotonic() + timeout
+    """Drive the alert loop until the torrent is complete (seeding-capable).
+
+    ``timeout`` is an absolute cap and defaults to none: a 70 GB model over a
+    home connection takes longer than any number picked in advance, and the old
+    1800 s default killed every transfer past roughly 5 GB. What actually
+    matters is *progress*: ``stall_timeout`` gives up when no new bytes arrive
+    for that long, which is the condition a user needs told about.
+    """
+    deadline = time.monotonic() + timeout if timeout else None
+    last_done = -1
+    last_change = time.monotonic()
     while True:
         ses.wait_for_alert(500)
         for a in ses.pop_alerts():
@@ -328,9 +412,15 @@ def run_until_complete(
             _wait_for_files_on_disk(ses, handle)
             save_resume(ses, handle, resume_base)  # instant restarts later
             return
-        if time.monotonic() > deadline:
+        now = time.monotonic()
+        if st.total_wanted_done != last_done:
+            last_done = st.total_wanted_done
+            last_change = now
+        elif now - last_change > stall_timeout:
+            raise EngineError(_stall_message(st, now - last_change))
+        if deadline is not None and now > deadline:
             raise TimeoutError(
-                f"download did not complete within {timeout}s "
+                f"download did not complete within {timeout:g}s "
                 f"(state={st.state}, peers={st.num_peers})"
             )
 

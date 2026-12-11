@@ -163,3 +163,33 @@ def test_check_metadata_paths_refuses_an_unsafe_name(monkeypatch):
     with pytest.raises(engine.EngineError, match="unsafe payload path"):
         engine.check_metadata_paths(_TI(["ok/model.gguf", "../escape.bin"]))
     engine.check_metadata_paths(_TI(["ok/model.gguf"]))
+
+
+def test_a_webseed_at_a_private_address_is_refused(monkeypatch):
+    """libtorrent fetches webseeds itself, and it does not refuse a literal."""
+    monkeypatch.setattr(ng, "_addresses", lambda host, port: ["127.0.0.1"])
+    refusal = ng.webseed_refusal(["http://weird.example/"], allow_private=False)
+    assert refusal and "not a public address" in refusal
+    assert "--allow-private-webseeds" in refusal
+    # The documented opt-in for a mirror you run still works.
+    assert ng.webseed_refusal(["http://weird.example/"], allow_private=True) is None
+
+
+def test_a_public_webseed_is_allowed(monkeypatch):
+    monkeypatch.setattr(ng, "_addresses", lambda host, port: ["93.184.216.34"])
+    assert ng.webseed_refusal(["https://cdn.example/models/"], allow_private=False) is None
+
+
+def test_a_non_http_webseed_is_refused():
+    refusal = ng.webseed_refusal(["file:///etc/passwd"], allow_private=False)
+    assert refusal and "not http or https" in refusal
+
+
+def test_an_unresolvable_webseed_is_not_a_refusal(monkeypatch):
+    """Offline is not hostile: libtorrent would fail the same way."""
+
+    def _boom(host, port):
+        raise ng.FetchError("cannot resolve")
+
+    monkeypatch.setattr(ng, "_addresses", _boom)
+    assert ng.webseed_refusal(["https://gone.example/x"], allow_private=False) is None

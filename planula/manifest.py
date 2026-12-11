@@ -393,6 +393,7 @@ def verify_manifest(
     tofu: bool = True,
     accept_new_key: bool = False,
     tofu_store=None,
+    tofu_source: str | None = None,
 ) -> dict:
     """Verify both signatures; optionally run the TOFU pin check.
 
@@ -445,6 +446,7 @@ def verify_manifest(
             publisher["org"],
             pubkey_b64,
             accept_new_key=accept_new_key,
+            source=tofu_source,
             **({} if tofu_store is None else {"store": tofu_store}),
         )
     return {

@@ -352,7 +352,7 @@ def _check_catalog() -> Check:
 
 
 def _check_ports() -> Check:
-    ports = {"daemon": 7337, "webseed": 7338, "web": 8080}
+    ports = {"daemon": 7337, "webseed": 7338, "web": 7339}
     busy = [f"{name}:{port}" for name, port in ports.items() if not _port_free(port)]
     if busy:
         return Check(
@@ -362,7 +362,7 @@ def _check_ports() -> Check:
             "in use: " + ", ".join(busy),
             "Pass --port/--bind to choose others.",
         )
-    return Check("ports", "Default ports", OK, "7337, 7338, 8080 free on 127.0.0.1")
+    return Check("ports", "Default ports", OK, "7337, 7338, 7339 free on 127.0.0.1")
 
 
 def _check_entry_point() -> Check:

@@ -4,7 +4,7 @@ One process, three jobs:
   1. a browser UI (catalog browser, live downloads, publish form),
   2. an embedded transfer daemon (same engine as `planula daemon`),
   3. the catalog itself, served at /catalog/ — so anyone can run
-     `planula get org/model --catalog http://you:8080/catalog/` and share
+     `planula get org/model --catalog http://you:7339/catalog/` and share
      models peer-to-peer without any central hub.
 
 Trust model unchanged: the web layer is discovery + convenience; the
@@ -22,6 +22,7 @@ say in this: a node proxied on 127.0.0.1 is still public.
 
 from __future__ import annotations
 
+import errno
 import hmac
 import json
 import os
@@ -36,7 +37,17 @@ from typing import Any
 
 import libtorrent as lt
 
-from . import __version__, checks, fsutil, keys, netguard, ollama_runner, publish, tokens
+from . import (
+    __version__,
+    checks,
+    engine,
+    fsutil,
+    keys,
+    netguard,
+    ollama_runner,
+    publish,
+    tokens,
+)
 from . import catalog as cat
 from . import daemon as dm
 from . import endorse as en
@@ -47,7 +58,7 @@ HTML_FILE = Path(__file__).parent / "webui.html"
 CATALOG_MOUNT = "/catalog/"
 
 # What `planula web` publishes under /catalog/. The mount exists so another
-# node can `get --catalog http://you:8080/catalog/`, and a catalog is normally a
+# node can `get --catalog http://you:7339/catalog/`, and a catalog is normally a
 # git checkout — serving it wholesale published `.git/config` (often a remote
 # URL with a token), editor backups and the operator's own notes. A path is
 # public only if it is one of the two root files or lives under one of these
@@ -80,6 +91,12 @@ REDACTED_STATUS_FIELDS = frozenset(
         "traceback",
     }
 )
+
+
+# 8080 was the first default and it is also qBittorrent's Web UI, Tomcat's,
+# Jenkins' and most dev servers'. 7337/7338 were already the daemon and the
+# webseed, so the node takes 7339 and the three sit together.
+DEFAULT_PORT = 7339
 
 
 class WebError(Exception):
@@ -116,6 +133,8 @@ class WebUI:
         self.token_from_file = False
         self.allow_private_webseeds = allow_private_webseeds
         self.bind_host = "127.0.0.1"
+        # Remembered only to explain a moved port in the banner.
+        self._wanted_peer_port = engine.parse_listen_port(listen)
         try:
             self.daemon = dm.Daemon(
                 listen=listen,
@@ -225,9 +244,14 @@ class WebUI:
         now = time.monotonic()
         if now - self._catalog_cache[0] >= 5:
             with self._catalog_lock:
-                now = time.monotonic()
-                if now - self._catalog_cache[0] >= 5:
-                    self._catalog_cache = (now, self._build_catalog_listing())
+                if time.monotonic() - self._catalog_cache[0] >= 5:
+                    # Stamp *after* the build. Stamping before it made any
+                    # build slower than the TTL expire immediately, so every
+                    # request rebuilt the whole listing under the lock: at a
+                    # few thousand entries that queued readers until the node
+                    # answered 503.
+                    built = self._build_catalog_listing()
+                    self._catalog_cache = (time.monotonic(), built)
         out = []
         for item in self._catalog_cache[1]:
             local = self._local_verification(item.get("modelId"), item.get("revision"))
@@ -1075,11 +1099,26 @@ class WebUI:
             flush=True,
         )
 
-    def run(self, host: str = "127.0.0.1", port: int = 8080) -> None:
+    def run(self, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
         self.bind_host = host
         self.resolve_token(host)
 
-        server = netguard.ThreadBoundedHTTPServer((host, port), self.make_handler())
+        try:
+            server = netguard.ThreadBoundedHTTPServer((host, port), self.make_handler())
+        except OSError as e:
+            if e.errno in (errno.EADDRINUSE, errno.EACCES):
+                suspect = (
+                    "  qBittorrent's Web UI also defaults to 8080, as do Tomcat and\n"
+                    "  most dev servers; "
+                    if port == 8080
+                    else "  "
+                )
+                raise WebError(
+                    f"cannot listen on {host}:{port} — {e.strerror}.\n"
+                    f"{suspect}pass --port to pick another (Planula's defaults are\n"
+                    "  7337 daemon, 7338 webseed, 7339 web)."
+                ) from e
+            raise WebError(f"cannot listen on {host}:{port}: {e}") from e
         bound = server.server_address[1]
         self.http_port = bound
         resumed = self.daemon.recover()
@@ -1091,6 +1130,15 @@ class WebUI:
             f"(remote: planula get org/model --catalog http://{host}:{bound}/catalog/)",
             flush=True,
         )
+        peer_port = engine.listening_port(self.daemon.ses)
+        if peer_port:
+            note = ""
+            if self._wanted_peer_port and peer_port != self._wanted_peer_port:
+                note = (
+                    f"  ({self._wanted_peer_port} was busy — another client, "
+                    "qBittorrent included, may hold it)"
+                )
+            print(f"  peers:       {host}:{peer_port}{note}", flush=True)
         self._print_token_line()
         if resumed:
             print(f"  resumed:     {resumed} torrent(s) from disk", flush=True)

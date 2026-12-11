@@ -491,6 +491,44 @@ def chosen_private(url: str) -> bool:
     return not _is_public(host)
 
 
+def webseed_refusal(urls: list[str], *, allow_private: bool) -> str | None:
+    """Why these webseeds must not be handed to libtorrent, or ``None``.
+
+    ``fetch`` is not the only outbound client. libtorrent fetches webseeds
+    itself, and its ``ssrf_mitigation`` setting does not refuse an address
+    literal — a manifest listing ``http://127.0.0.1:11434/`` was downloaded
+    from loopback with the mitigation on. So the URLs are resolved here, with
+    the same policy, before the torrent is added.
+    """
+    if allow_private:
+        return None
+    for url in urls:
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            port = parts.port
+        except ValueError:
+            return f"webseed {url!r} is not a usable URL"
+        scheme = (parts.scheme or "").lower()
+        if scheme not in DEFAULT_PORTS:
+            return f"webseed {url!r} is not http or https"
+        if not host:
+            return f"webseed {url!r} has no host"
+        try:
+            addresses = _addresses(host, port or DEFAULT_PORTS[scheme])
+        except FetchError:
+            continue  # unresolvable here; libtorrent will fail the same way
+        for address in addresses:
+            if not _is_public(address):
+                return (
+                    f"webseed {url} resolves to {address}, which is not a public "
+                    "address. libtorrent fetches webseeds from this machine, so a "
+                    "manifest could point it at your LAN or your loopback services. "
+                    "Pass --allow-private-webseeds if this is a mirror you run."
+                )
+    return None
+
+
 def _pinned_connection(scheme: str, ip: str, host: str, port: int, timeout: float):
     """An ``http.client`` connection that dials ``ip`` but speaks for ``host``.
 

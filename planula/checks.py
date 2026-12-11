@@ -441,7 +441,7 @@ def probe_webseed(
 
     The probe is an outbound request to a URL that came from a manifest, so it
     goes through the SSRF policy: private/loopback targets are refused unless
-    the caller opted in (``--allow-private-webseeds``, local testing only).
+    the caller opted in (``--allow-private-webseeds``, for a LAN mirror).
     """
     import re
     from urllib.parse import quote
@@ -696,6 +696,7 @@ def run_checks(
     allow_private_webseeds: bool = False,
     content_verified: bool = False,
     allow_pickle: bool = False,
+    tofu_source: str | None = None,
 ) -> Report:
     """Run the full check suite. Available inputs decide depth:
 
@@ -726,7 +727,9 @@ def run_checks(
     # 1. signature — the trust root
     c = report.add(Check("signature", "Manifest signature is valid"))
     try:
-        res = mf.verify_manifest(manifest, tofu=tofu, accept_new_key=accept_new_key)
+        res = mf.verify_manifest(
+            manifest, tofu=tofu, accept_new_key=accept_new_key, tofu_source=tofu_source
+        )
         c.status = PASS
         c.detail = f"signed by {res['publisher']} ({res['keyId']})"
         if res.get("tofu") == "rotated":
@@ -771,7 +774,14 @@ def run_checks(
     if not check_webseeds:
         c.status, c.detail = SKIP, f"{len(ws)} webseed(s) — probing disabled"
     elif not ws:
-        c.status, c.detail = FAIL, "no webseeds — zero-peer swarms would be dead"
+        c.status, c.detail = (
+            FAIL,
+            (
+                "no webseeds — a swarm with no webseed has no floor. A publisher-run "
+                "seeder can still serve this pack, but nothing here can check that, "
+                "and a public catalog is a promise that someone can"
+            ),
+        )
     else:
         first = sorted(files, key=lambda f: f["path"])[0]
         notes, status = [], PASS

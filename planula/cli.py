@@ -28,6 +28,7 @@ from . import checks as ck
 from . import daemon as dm
 from . import manifest as mf
 from . import torrent as tr
+from .web import DEFAULT_PORT as DEFAULT_WEB_PORT
 from .web import WebError, WebUI
 
 # Typer 0.29 advertises every boolean option as `--flag <bool>` in --help, as if
@@ -223,7 +224,10 @@ def daemon(
         "or ~/.planula/downloads)",
     ),
     allow_private_webseeds: bool = typer.Option(
-        False, "--allow-private-webseeds", help="Testing only"
+        False,
+        "--allow-private-webseeds",
+        help="Permit loopback/private webseeds and trackers. Needed for a LAN "
+        "mirror; it turns off the outbound SSRF filter for this session.",
     ),
     no_dht: bool = typer.Option(
         False, "--no-dht", help="Do not join the DHT (direct peers and trackers only)"
@@ -350,7 +354,11 @@ def web(
         "--catalog",
         help="Catalog dir to serve (default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
-    port: int = typer.Option(8080, "--port"),
+    port: int = typer.Option(
+        DEFAULT_WEB_PORT,
+        "--port",
+        help="Web UI port. Not 8080: qBittorrent's Web UI defaults there too.",
+    ),
     bind: str = typer.Option("127.0.0.1", "--bind", help="0.0.0.0 to share on your LAN"),
     token: str = typer.Option(
         None,
@@ -366,7 +374,10 @@ def web(
         "reach the port can then publish files from this machine and start downloads.",
     ),
     allow_private_webseeds: bool = typer.Option(
-        False, "--allow-private-webseeds", help="Testing only: allow loopback webseeds"
+        False,
+        "--allow-private-webseeds",
+        help="Permit loopback/private webseeds. Needed for a LAN mirror; it turns "
+        "off the outbound SSRF filter for this session.",
     ),
     no_dht: bool = typer.Option(
         False, "--no-dht", help="Do not join the DHT (direct peers and trackers only)"
@@ -457,7 +468,7 @@ def verify(
     allow_private_webseeds: bool = typer.Option(
         False,
         "--allow-private-webseeds",
-        help="Local testing only: let the webseed probe reach loopback/private addresses.",
+        help="Let the webseed probe reach loopback/private addresses (a LAN mirror).",
     ),
     accept_new_key: bool = typer.Option(
         False,
@@ -736,7 +747,9 @@ def catalog_verify(
         False, "--no-webseed-check", help="Skip the webseed HTTP Range probe"
     ),
     allow_private_webseeds: bool = typer.Option(
-        False, "--allow-private-webseeds", help="Permit loopback/private webseeds (local testing)"
+        False,
+        "--allow-private-webseeds",
+        help="Permit loopback/private webseeds (a LAN mirror).",
     ),
 ) -> None:
     """Verify every entry: signature, license, revocation, webseed floor.
@@ -1054,7 +1067,7 @@ def seed(
     allow_private_webseeds: bool = typer.Option(
         False,
         "--allow-private-webseeds",
-        help="Also permit loopback/private trackers and webseeds (local testing only)",
+        help="Also permit loopback/private trackers and webseeds (a LAN mirror).",
     ),
     no_upnp: bool = typer.Option(
         False,
@@ -1085,7 +1098,13 @@ def seed(
         allow_private_webseeds=allow_private_webseeds,
         upnp=not no_upnp,
     )
-    handle = engine.add_torrent(ses, torrent_file, save_path, seed_mode=True)
+    handle = engine.add_torrent(
+        ses,
+        torrent_file,
+        save_path,
+        seed_mode=True,
+        allow_private_webseeds=allow_private_webseeds,
+    )
     real_port = engine.listening_port(ses)
     if real_port and real_port != port:
         console.print(
@@ -1130,7 +1149,12 @@ def get(
         help="Permit exec-risk files (the pickle family) in the payload. Off by "
         "default: loading one can run the publisher's code.",
     ),
-    timeout: float = typer.Option(1800, "--timeout", help="Seconds before giving up"),
+    timeout: float = typer.Option(
+        0,
+        "--timeout",
+        help="Absolute seconds before giving up (0 = no cap). Stalling is what "
+        "ends a transfer normally: 10 minutes with no new bytes is reported.",
+    ),
     allow_private_webseeds: bool = typer.Option(
         False, "--allow-private-webseeds", help="Permit loopback/private webseeds (testing)"
     ),
@@ -1392,8 +1416,9 @@ def get(
 
         try:
             t = dm.wait_until_settled(daemon_url_opt, tid, timeout=timeout, progress=_dp)
-        except TimeoutError as e:
-            err.print(f"\n[red]{e}[/red]")
+        except (TimeoutError, engine.EngineError) as e:
+            sys.stderr.write("\n")
+            err.print(f"[red]{e}[/red]")
             raise typer.Exit(1) from e
         sys.stderr.write("\n")
         torrent_name = t["name"]
@@ -1411,10 +1436,18 @@ def get(
             upnp=not no_upnp,
         )
         peers = _parse_peers(peer)
-        handle = engine.add_torrent(ses, source, dest, peers=peers)
+        handle = engine.add_torrent(
+            ses,
+            source,
+            dest,
+            peers=peers,
+            allow_private_webseeds=allow_private_webseeds,
+        )
         if source.startswith("magnet:"):
             console.print("[dim]fetching metadata via peers/DHT...[/dim]")
-            engine.wait_for_metadata(ses, handle)
+            # An unbounded --timeout must not mean "wait forever for a peer to
+            # say what the torrent even is": that is the zero-peer dead end.
+            engine.wait_for_metadata(ses, handle, timeout=min(timeout, 180) if timeout else 180)
 
         ti = handle.torrent_file()
         console.print(
@@ -1429,7 +1462,13 @@ def get(
     if m:
         try:
             with console.status("Verifying signature..."):
-                res = mf.verify_manifest(m, accept_new_key=accept_new_key)
+                res = mf.verify_manifest(
+                    m,
+                    accept_new_key=accept_new_key,
+                    # The catalog chose this key, even when `source` was the
+                    # torrent path that the catalog resolved.
+                    tofu_source=str(catalog) if catalog else source,
+                )
         except keys.KeyMismatchError as e:
             err.print(
                 f"[red]{e}[/red]\n[cyan]hint:[/cyan] confirm the new fingerprint with the "
@@ -1440,6 +1479,25 @@ def get(
             err.print(f"[red]manifest verification failed: {e}[/red]")
             raise typer.Exit(2) from e
         console.print(f"[green]✓[/green] Signed by {res['publisher']} ({res['keyId']})")
+        if res.get("tofu") == "pinned":
+            # The only unauthenticated trust decision in the system, so it is
+            # the one thing worth saying out loud: whoever served the pack
+            # chose this key. It is recorded in known_publishers.json.
+            # One sentence per line: rich wraps to the terminal and the
+            # continuation would start at column 0 mid-clause.
+            console.print(
+                f"  [yellow]first contact with {res['publisher']}[/yellow] — "
+                f"nothing vouched for this key but {catalog or source}",
+                highlight=False,
+            )
+            console.print(
+                "  [dim]Verify the fingerprint out of band if the pack matters.[/dim]",
+                highlight=False,
+            )
+            console.print(
+                "  [dim]Pinned in known_publishers.json; a later change is refused.[/dim]",
+                highlight=False,
+            )
         if res.get("tofu") == "rotated":
             # The one trust-anchor change in the system used to print exactly
             # the same line as a routine success.
@@ -1673,9 +1731,13 @@ def main() -> None:
         publish.PublishError,
         tr.TorrentError,
         keys.KeyMismatchError,
+        dm.DaemonError,
+        engine.EngineError,
         OSError,
         ValueError,
     ) as e:
+        # A libtorrent refusal, a dead swarm or a refused file list is a
+        # sentence, not a traceback that reads like a bug in Planula.
         err.print(f"[red]error: {e}[/red]")
         raise SystemExit(2) from e
 

@@ -70,7 +70,7 @@ def test_webseed_server_as_availability_floor(content, tmp_path, server):
     dl_dir = tmp_path / "dl"
     dl_dir.mkdir()
     ses = engine.make_session(listen="127.0.0.1:0", dht=False, allow_private_webseeds=True)
-    handle = engine.add_torrent(ses, torrent_path, dl_dir)
+    handle = engine.add_torrent(ses, torrent_path, dl_dir, allow_private_webseeds=True)
     engine.run_until_complete(ses, handle, timeout=120)
 
     got = dl_dir / content.name / "model.gguf"

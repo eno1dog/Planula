@@ -242,8 +242,18 @@ def _pin_lock(store: Path):
                 pass
 
 
-def _record_pin(known: dict, org: str, pubkey_b64: str) -> None:
-    known[org] = {"pubkey": pubkey_b64, "keyId": key_id(pubkey_b64)}
+def _record_pin(known: dict, org: str, pubkey_b64: str, source: str | None = None) -> None:
+    """Write one pin, remembering where the trust came from.
+
+    ``source`` is forensic, not a control: first contact is unauthenticated by
+    definition, so a human has to be able to see afterwards *which* catalog
+    chose the key they trusted. It is recorded and never compared — a pack
+    fetched from a mirror must keep working.
+    """
+    entry = {"pubkey": pubkey_b64, "keyId": key_id(pubkey_b64)}
+    if source:
+        entry["pinnedFrom"] = str(source)
+    known[org] = entry
 
 
 def pin_publisher(org: str, pubkey_b64: str, store: Path | None = None) -> None:
@@ -278,6 +288,7 @@ def verify_or_pin(
     pubkey_b64: str,
     store: Path | None = None,
     accept_new_key: bool = False,
+    source: str | None = None,
 ) -> str:
     """TOFU check: pin on first use; abort on mismatch unless accepted.
 
@@ -285,6 +296,10 @@ def verify_or_pin(
     that a trust anchor moved; a silent re-pin printed the same line as a
     routine success. The read, decision and write happen under one lock so two
     racing processes cannot each pin a different key for the same org.
+
+    ``source`` names where the manifest came from and is stored with the pin.
+    That is the one thing TOFU cannot decide for you: on first contact whatever
+    served the pack also chose the key, so the record has to say who that was.
     """
     if not isinstance(org, str) or not org.strip():
         # The pin key is a name, not a value: None used to become a dict key
@@ -304,7 +319,7 @@ def verify_or_pin(
                 "backup, or delete it deliberately to re-pin every publisher"
             )
         if pinned is None:
-            _record_pin(known, org, pubkey_b64)
+            _record_pin(known, org, pubkey_b64, source)
             fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
             return "pinned"
         if pinned != pubkey_b64:
