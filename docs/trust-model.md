@@ -206,11 +206,13 @@ Three are worth knowing before you put `planula web` behind a public proxy:
   else until they close. The cap is a backstop against runaway threads, not a
   defence against a deliberate flood; terminate at a proxy that limits
   connections per address.
-- **A hostname that resolves privately counts as your choice.** `planula get
-  --catalog http://your-mirror/` is allowed to reach a private address because
-  the URL came from you, and that decision is made from the DNS answer. Name
-  resolution you do not control can therefore point a request at your LAN. Use
-  an address you can see, and keep catalogs you do not control on public hosts.
+- **Only an address you typed counts as your choice.** `planula get --catalog
+  http://10.0.0.5:8080/catalog/` and `http://localhost:8080/catalog/` reach a
+  private address without a flag, because the URL names one. A *hostname* that
+  merely resolves there — `http://seedbox:8080/catalog/` — is refused: the DNS
+  answer is the name owner's choice, and honouring it would let whoever owns an
+  A record use your node as a proxy into your LAN. Keep catalogs you do not
+  control on public hosts, and use an address literal for the ones you do.
 
 The full threat model, including parser denial-of-service, SSRF, and archive
 extraction, is in [SECURITY.md](https://github.com/eno1dog/Planula/blob/main/SECURITY.md).

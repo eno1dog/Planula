@@ -89,6 +89,7 @@ the model directory itself. For a pack of `./my-model`, the torrent name is
 | `--bind` | `0.0.0.0` | Listen interface. Use `127.0.0.1` for a local test. |
 | `--port` | `6881` | Peer listen port. If it is busy libtorrent moves to the next free port; the startup line prints the port actually bound. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
+| `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
 
 `seed` exits `2` when `--save-path` does not contain the torrent's top-level
 directory, instead of appearing to seed an empty swarm.
@@ -120,7 +121,9 @@ planula get SOURCE [options]
 | `--no-daemon` | off | Run inline even when a daemon is reachable. |
 | `--url`, `--daemon-url` | `$PLANULA_DAEMON` | Daemon control URL. Both spellings are accepted everywhere the flag appears. |
 | `--min-endorsements` | `0` | Require N valid community endorsements before installing. |
-| `--allow-private-webseeds` | off | Permit loopback/private webseeds. Testing only. |
+| `--require-manifest` | off | Exit `1` when the transfer has no signed manifest instead of downloading unverified. For automation that must not accept a bare torrent. |
+| `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. UPnP/NAT-PMP is on by default and changes router state for the life of the process. |
+| `--allow-private-webseeds` | off | Permit loopback/private webseeds. Testing only, and not applicable to a running daemon — it is refused rather than silently ignored. |
 
 `get` joins the DHT and announces to the torrent's trackers by default, which is
 how a download with no direct peer finds a swarm. Pass `--no-dht` for a transfer
@@ -184,7 +187,7 @@ the new file.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--content` | the matching download, if present | Content directory for the deep checks. |
+| `--content` | the matching download, if present | Content directory for the deep checks. Required in effect: an endorsement is a claim that the payload hashes to the signed manifest, so a run with no bytes on disk is refused rather than signed. |
 | `--org` | `community` | Name recorded on the endorsement. |
 | `--note` | empty | Free text, e.g. `ran on M3 Max, outputs sane`. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |
@@ -194,13 +197,13 @@ the new file.
 ```bash
 planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
                [--downloads DIR] [--allow-private-webseeds] [--no-dht]
-               [--no-token]
+               [--no-token] [--no-upnp]
 planula status [--json] [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
+```
 
 `get`, `status` and `stop` all accept `--url` and `--daemon-url`, so there is
 one way to point at a daemon on another port.
-```
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -210,6 +213,7 @@ one way to point at a daemon on another port.
 | `--downloads` | `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
 | `--no-dht` | off | Do not join the DHT. Trackers and direct peers still work. |
+| `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
 | `--no-token` | off | Do not require the control token on a loopback bind. Refused off loopback. |
 
 The control API binds to loopback by default. `--listen` is the peer interface
@@ -232,9 +236,13 @@ names the path it already uses.
 
 A daemon bound off loopback always requires `$PLANULA_HOME/daemon.token` (mode
 `0600`), generated on first use; `status`, `stop` and a CLI `get` send it
-automatically. On loopback it requires the token if the file already exists,
-which keeps a local UI and the CLI consistent. `--no-token` is refused off
-loopback and warns on it.
+automatically. The token is one shared secret, so it is attached only to
+loopback, to the node named in `$PLANULA_DAEMON`, or over TLS — `--url
+http://other-host:7337` does not leak it in cleartext, and set `PLANULA_DAEMON`
+to that node if you mean to control it. A redirect from the control API is
+refused rather than followed with the token attached. On loopback it requires
+the token if the file already exists, which keeps a local UI and the CLI
+consistent. `--no-token` is refused off loopback and warns on it.
 
 ## `web`
 
@@ -260,14 +268,21 @@ Nothing about your library is published: the announce is the torrent's infohash.
 | `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on first use and reused across restarts, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
 | `--no-token` | off | Disable write authentication. Prints a warning, is refused on a bind other machines can reach, and is mutually exclusive with `--token`. |
 | `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
-| `--allow-private-webseeds` | off | Testing only. |
+| `--allow-private-webseeds` | off | Testing only. Refused on a bind other machines can reach: it disables the private-address guard for every download and probe the node makes, including ones a visitor starts. |
 | `--no-dht` | off | Do not join the DHT. |
+| `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
 
 Anyone can then use your node as their catalog:
 
 ```bash
-planula get org/model --catalog http://your-host:8080/catalog/
+planula get org/model --catalog http://10.0.0.5:8080/catalog/
 ```
+
+A catalog URL must name an address, not a name that resolves to one: a
+hostname's DNS answer is the name owner's choice, not yours, so
+`http://seedbox:8080/catalog/` is refused while `http://10.0.0.5:8080/catalog/`
+and `http://localhost:8080/catalog/` work. Add a hosts entry is not enough —
+the point is that only what you typed counts.
 
 ## `webseed`
 

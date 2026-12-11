@@ -182,7 +182,7 @@ docker run --rm -it \
   -v planula-data:/data \
   -v "$PWD:/models" \
   ghcr.io/eno1dog/planula:latest \
-  get acme/qwen3-1.7b-gguf --catalog http://host:8080/catalog/
+  get acme/qwen3-1.7b-gguf --catalog http://192.168.1.20:8080/catalog/
 ```
 
 The image installs the locked dependency set, then the wheel with `--no-deps`,
@@ -257,7 +257,7 @@ planula web --port 8080
 
 # 5. On another machine: download, verify, land, keep seeding.
 planula get acme/qwen3-1.7b-gguf \
-  --catalog http://seedbox:8080/catalog/ --peer seedbox:6881
+  --catalog http://192.168.1.20:8080/catalog/ --peer 192.168.1.20:6881
 
 # 6. Check it whenever you like.
 planula verify acme/qwen3-1.7b-gguf
@@ -584,7 +584,7 @@ loopback development machine.
 `stop`. Reads stay public, so anyone can use your node as their catalog:
 
 ```bash
-planula get acme/qwen3-1.7b-gguf --catalog http://your-host:8080/catalog/
+planula get acme/qwen3-1.7b-gguf --catalog http://192.168.1.20:8080/catalog/
 ```
 
 Put TLS in front before exposing it. `packaging/Caddyfile` is a ready
@@ -673,9 +673,11 @@ Flags that decide behaviour:
 | `--runner hf\|ollama\|hf,ollama\|none` | `get` | Landing zone(s); default `hf` |
 | `--accept-new-key` | `get`, `verify` | Accept a changed publisher key (rotation); first contact pins automatically |
 | `--min-endorsements N` | `get` | Refuse below N valid community endorsements |
+| `--require-manifest` | `get` | Exit 1 instead of downloading unverified |
 | `--allow-pickle` | `get` | Permit exec-risk files (refused by default) |
 | `--no-seed` | `get` | Exit after download |
-| `--allow-private-webseeds` | `get`, `seed`, `daemon`, `web`, `catalog verify` | Testing only: permit loopback/private webseeds |
+| `--allow-private-webseeds` | `get`, `seed`, `daemon`, `web`, `catalog verify` | Testing only: permit loopback/private webseeds. Refused on a reachable bind, and by `get` when a daemon owns the transfer |
+| `--no-upnp` | `get`, `seed`, `daemon`, `web` | Do not ask the router to forward the port (UPnP/NAT-PMP is on by default) |
 | `--v2-only` | `pack` | Pure v2 torrent |
 | `--allow-restricted` | `pack` | Non-allowlisted license, with LICENSE + NOTICE in payload |
 

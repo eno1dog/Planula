@@ -69,6 +69,28 @@ First public release: the whole loop, end to end.
   and the Ollama landing zone uses `safe_join` like the HF cache does.
 - HTTP request bodies with `Transfer-Encoding: chunked` are refused; the size
   cap cannot be enforced without a `Content-Length`.
+- The private-address opt-in for outbound fetches is now the address you typed,
+  not a DNS answer. `http://10.0.0.5:8080/catalog/` and `localhost` work without
+  a flag; a hostname that merely resolves privately is refused, so a catalog
+  domain cannot turn a client into a proxy into its LAN. Redirects are pinned to
+  the origin host, so a private catalog cannot bounce to the metadata service.
+- An endorsement must name a report that actually hashed the payload; a verdict
+  signed from a run that never touched the bytes is refused. `catalog add` also
+  refuses a pack whose own `verification.json` reports a failure, and the web
+  publish route is gated the same way.
+- `publisher.org` must match the org prefix of `modelId`. A manifest could
+  previously claim to be `acme/…` while naming a different publisher org, which
+  is the impersonation the TOFU pin is meant to prevent.
+- The daemon control token is attached only to loopback, to the node named in
+  `$PLANULA_DAEMON`, or over TLS, and a redirect from the control API is
+  refused instead of forwarding the token. `status --url http://<host>` used to
+  send the shared secret in cleartext to whatever URL it was given.
+- A download root that is, or contains, `$PLANULA_HOME` is refused: a torrent
+  whose top-level directory was named `keys` could otherwise replace the
+  publisher key, the TOFU pins and the control tokens.
+- Every GitHub Actions `uses:` is pinned to a commit SHA, checked by
+  `scripts/check_actions_pinned.py` in CI. The PyPI publish step previously ran
+  from a mutable branch.
 
 ### Added
 
@@ -143,6 +165,18 @@ First public release: the whole loop, end to end.
   since shipped and been redesigned.
 - `planula --help` groups commands by task and lists them in the order they are
   needed.
+- UPnP/NAT-PMP port forwarding is on by default — that is what makes a swarm
+  behind NAT work — but it now has `--no-upnp` on `get`, `seed`, `daemon` and
+  `web` and is documented, instead of silently changing router state.
+- `get --require-manifest` exits `1` when a transfer has no signed manifest,
+  for automation that must not accept a bare torrent. Without it the unverified
+  warning is unchanged.
+- `--allow-pickle` now records the exec-risk check as WARN rather than FAIL, so
+  the flag the CLI accepts can actually complete. It still refuses the pack
+  unless the decision is explicit.
+- `--allow-private-webseeds` is refused on a bind other machines can reach, and
+  `get` refuses it when a daemon owns the transfer instead of silently ignoring
+  it. It disables the SSRF guard for the whole node, not one command.
 - `planula doctor` runs the installed entry point (or `python -m planula`),
   not just module imports, and prints the next step that clears each warning.
 - Asking `get` for a torrent the node already has attaches to the existing
@@ -155,6 +189,32 @@ First public release: the whole loop, end to end.
   keywords, project URLs, and a `dev` extra.
 
 ### Fixed
+
+- SIGTERM no longer deadlocks the daemon. The signal handler called
+  `request_shutdown()`, which takes the same lock the main thread holds while
+  pumping alerts; the handler now sets a flag and the loop acts on it, so the
+  resume data the handler exists to save is actually written.
+- A non-ASCII `X-Planula-Token` is a `401`, not an unauthenticated traceback.
+  `secrets.compare_digest` raises `TypeError` on non-ASCII `str`, and that call
+  sat outside the handler's `try`.
+- A token file that exists but cannot be read is a refusal to start, not "no
+  token". Collapsing `EACCES` into "absent" produced a node that authenticated
+  nothing. An empty token file is reported by name instead of spinning the
+  create loop.
+- Catalog and manifest parsing share one duplicate-key-rejecting parser. A
+  catalog manifest was read with a plain `json.loads`, so the same bytes were
+  two different signed documents depending on which path verified them.
+- `planula verify --content <file>` exits `2` with a sentence instead of
+  raising when the path is not a directory.
+- A signed manifest with `schemaVersion: true` is rejected. `True == 1` in
+  Python, so a bool passed the `!= 1` check.
+- The exec-risk extension list covers `.hdf5`, `.keras`, `.model` and `.sav`
+  as well as the pickle spellings.
+- Publisher key paths are resolved when they are used, not at import, so a test
+  suite or an embedder that sets `$PLANULA_HOME` after import no longer signs
+  with — or creates — the real key in the developer's home.
+- `*.torrent` is ignored by git and Docker. A sample pack was protected only by
+  its parent directory's name, so a renamed fixture would have been committable.
 
 - Windows: manifest file paths are written with forward slashes. They
   were built with `str(Path)`, which yields `catmodel\\config.json`
