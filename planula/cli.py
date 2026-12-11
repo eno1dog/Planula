@@ -62,7 +62,7 @@ def _size(n: float) -> str:
 
 
 app = typer.Typer(
-    help="Open-weight AI models, distributed by swarm. Every download founds a reef.",
+    help="A tool for moving open-weight models over BitTorrent. Every download founds a reef.",
     no_args_is_help=True,
     add_completion=True,
     pretty_exceptions_enable=False,
@@ -87,7 +87,7 @@ def _root(
         False, "--version", "-V", is_eager=True, help="Show the version and exit."
     ),
 ) -> None:
-    """Open-weight AI models, distributed by swarm. Every download founds a reef."""
+    """A tool for moving open-weight models over BitTorrent. Every download founds a reef."""
     if version:
         console.print(f"planula {__version__}")
         raise typer.Exit()
@@ -1921,15 +1921,20 @@ _HELP_ORDER = [
     "stop",
     "daemon",
     "seed",
+    # publish, in the order the work happens: a key, a pack, a catalog,
+    # something to serve it from, then other people's vouching
+    "keygen",
     "pack",
     "catalog",
-    "identity",
-    "keygen",
-    "endorse",
     "webseed",
-    "web",
+    "endorse",
+    "keys",
+    # inspect: the verdict first, then the two things that answer questions
+    # a verdict cannot
     "verify",
+    "identity",
     "info",
+    "web",
 ]
 
 
