@@ -4,12 +4,18 @@ title: Docs
 
 # Planula
 
-**Open-weight AI models, distributed by swarm. Every download founds a reef.**
+**A tool for moving open-weight models over BitTorrent, with a signature you
+can check. Every download founds a reef.**
 
 A planula is the tiny free-swimming coral larva that lands somewhere new and
-founds an entire reef. Planula does the same for open-weight models: download
-them over BitTorrent v2 swarms, verify them against signed publisher manifests,
-land them in the tools you already use, and keep seeding so the swarm grows.
+founds an entire reef. The tool does the same for a model release: download it
+over a BitTorrent v2 swarm, verify it against the publisher's signed manifest,
+land it in the tools you already use, and keep seeding so the next person has
+someone to download from.
+
+Planula is not a hub and not a network. It ships no models and no catalog of
+record. Point it at a catalog you trust; host that catalog on a laptop if you
+like.
 
 `planula` is not on PyPI yet, so install from the repository:
 

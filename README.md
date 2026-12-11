@@ -8,13 +8,19 @@
 [![catalog license: CC0-1.0](docs/assets/badges/catalog-license.svg)](https://github.com/eno1dog/Planula/blob/main/LICENSE-CATALOG)
 [![OpenSSF Scorecard](docs/assets/badges/scorecard.svg)](https://scorecard.dev/viewer/?uri=github.com/eno1dog/Planula)
 
-**Open-weight AI models, distributed by swarm. Every download founds a reef.**
+**A tool for moving open-weight models over BitTorrent, with a signature you
+can check. Every download founds a reef.**
 
 A planula is the tiny free-swimming coral larva that lands somewhere new and
-founds an entire reef. Planula the tool does the same for open-weight AI
-models: publish them as signed torrents, download them from a swarm, verify
-them against the publisher's signature, land them in the tools you already
-use, and keep seeding so the next person has someone to download from.
+founds an entire reef. The tool does the same for a model release: pack it as a
+signed torrent, download it from a swarm, verify it against the publisher's
+signature, land it in the tools you already use, and keep seeding so the next
+person has someone to download from.
+
+Planula is not a hub and it is not a network. It ships no models and no catalog
+of record — the example ids in the screenshots are invented. What it ships is
+the tool: point it at a catalog you trust, and use the same tool to publish the
+catalog you want other people to trust.
 
 ![The Planula web UI: a catalog of verified models, served by your own node](docs/assets/screenshots/web-catalog.png)
 
@@ -451,6 +457,11 @@ libtorrent wheels, HF hardlinks, Ollama store mismatch, Windows long paths).
 A catalog answers "what exists" and "where is its torrent". It cannot answer
 "is this safe" — that is the signature, and the signature travels with the
 model.
+
+Whose catalog you point at is your decision, and it is the only editorial
+decision in the system. There is no catalog of record here: this project
+publishes the format and the tool, and a catalog is a directory you can carry on
+a laptop. Run one for a team, one for a topic, one that mirrors somebody else's.
 
 ```
 catalog/

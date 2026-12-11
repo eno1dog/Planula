@@ -68,8 +68,8 @@ upstream `LICENSE`/`NOTICE` files inside the payload. Everything else is
 refused.
 
 If the license is wrong in a catalog entry, that is a metadata bug: tell the
-catalog's operator — a pull request against the catalog repository is the usual
-route.
+catalog's operator. A pull request against whichever catalog you are using is
+the usual route; this project does not run one.
 
 ## Why does `get` refuse a `.bin` or `.pt` file?
 
@@ -115,10 +115,15 @@ internal static host. Verification does not require the public internet. Keep
 the manifest signatures and the TOFU pins; those are what make it trustworthy
 even inside a team.
 
-## How do I contribute a model to the catalog?
+## Is there an official catalog of models?
 
-Pack it, verify it, add it to a catalog, and open a PR with the catalog files.
-One model per PR. `planula catalog verify` must pass. See
+No. This project ships the tool, not a catalog of record, because whoever runs
+the catalog decides what is discoverable — and that is the decision Planula
+exists to move somewhere else. Point `--catalog` at an operator you trust, or at
+your own directory. If you want a model to be reachable, publish it: pack it,
+verify it, add it to the catalog people already use, or host your own.
+
+The demo catalog in the screenshots is invented (`acme/*`, `reef-guild/*`). See
 [Publish a model](publishing.md) and
 [CONTRIBUTING.md](https://github.com/eno1dog/Planula/blob/main/CONTRIBUTING.md).
 
