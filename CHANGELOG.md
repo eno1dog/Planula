@@ -23,6 +23,17 @@ assets and the PyPI upload are cut from this commit; until they exist,
   because the signature really was valid. `catalog verify` already made those
   comparisons; `get` did not. Both go through one `bind_entry()` now, and the
   refusal names both the model you asked for and the one that was signed.
+- **`python -m planula.verify` checks a pack without libtorrent.** Two
+  dependencies (`pynacl`, `rfc8785`), same checks, plain-text report — for the
+  platforms where the engine has no wheel, and for a host where a full install
+  does not belong. The `torrent-match` check cannot run there, so the output
+  says which check was skipped instead of letting twelve of thirteen read as a
+  clean sheet.
+- **A flat single-file pack now gets its deep checks.** `verify` on a pack of
+  one `.gguf` used to find no content directory (there is no wrapper directory
+  to look for), so `payload-digest` and the format checks were skipped and a
+  tampered single-file pack still exited 0. It now looks for the bare paths
+  beside the pack.
 - **`planula identity` reads the container instead of the hash.**
   Structure (tensor names, shapes, types, architecture) and tokenizer
   (vocabulary, merges) are digested and comparable between two copies.

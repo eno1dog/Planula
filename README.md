@@ -517,6 +517,25 @@ planula verify acme/qwen3-1.7b-gguf --json     # for CI
 
 Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation.
 
+### Verifying without the CLI
+
+The `planula` command needs libtorrent to pack and seed, and on some machines
+libtorrent will not install at all: CPython 3.14 has no wheel, Windows arm64 and
+Linux armv7 have none. Those machines can still check a release:
+
+```bash
+pip install pynacl rfc8785
+python -m planula.verify ./acme__mymodel.planula
+```
+
+Same checks, same report, plain text. The one it cannot run is `torrent-match` —
+the check that stops a catalog pairing a correct manifest with somebody else's
+`.torrent` — and the output says so below the table rather than letting twelve
+of thirteen checks read as a clean sheet. `--no-pin` checks the signature
+without reading or writing the pin store, for a host whose home directory should
+stay untouched; the trade is that a valid signature by a *different* key then
+passes.
+
 ## Community endorsements
 
 Verification answers "are these the bytes the publisher meant". It does not

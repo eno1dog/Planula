@@ -193,6 +193,20 @@ or a directory of downloaded bytes with `--manifest`.
 Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation or
 missing target. A check that cannot run is reported as `skip`, never as a pass.
 
+### `python -m planula.verify`
+
+```bash
+python -m planula.verify TARGET [--content DIR] [--manifest PATH] [--json]
+                             [--no-webseed-check] [--no-pin] [--accept-new-key]
+```
+
+The same verification with two dependencies — `pynacl` and `rfc8785` — and no
+libtorrent, for hosts where the BitTorrent engine has no wheel (CPython 3.14,
+Windows arm64) or where a full install does not belong. `torrent-match` cannot
+run without libtorrent; it is reported as skipped with a note under the table,
+not counted as a pass. `--no-pin` leaves the pin store alone and checks the
+signature only, which also means a valid signature by a different key passes.
+
 ## `endorse`
 
 ```bash

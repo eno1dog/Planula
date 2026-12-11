@@ -533,6 +533,13 @@ def verify(
             tops = {Path(f["path"]).parts[0] for f in m["files"] if len(Path(f["path"]).parts) > 1}
             if len(tops) == 1 and (tpath.parent / next(iter(tops))).is_dir():
                 inferred_content = tpath.parent
+            elif (
+                not tops
+                and m["files"]
+                and all((tpath.parent / f["path"]).is_file() for f in m["files"])
+            ):
+                # a flat single-file pack: the payload sits beside the pack
+                inferred_content = tpath.parent
         elif manifest_path:
             m = mf.load_manifest(manifest_path)
             inferred_content = tpath
