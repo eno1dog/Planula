@@ -108,10 +108,20 @@ itself. That is a documented consequence, not a surprise to discover later.
 planula doctor --bind-interface utun3 --egress
 ```
 
-`--egress` contacts a public IP-echo service from a socket bound to that device
-and prints what it saw. It is off by default because it is a network call. If
-the interface is also your default route, the check says so: matching numbers
-then prove nothing.
+`--egress` contacts a public IP-echo service twice: once on the default route,
+once from a socket bound to the device, and reports both addresses. A single
+number cannot tell you whether the binding changed anything; the comparison
+can.
+
+```
+⚠ warn  en0: local 192.168.0.9, leaves as 192.210.25.83 — the address the
+         default route leaves from too
+  A match proves nothing about a tunnel: this device is the default route, or
+  it shares its NAT exit.
+```
+
+Two different addresses is the useful answer: the device is carrying this
+traffic. It is off by default because it is a network call.
 
 On Linux, binding a socket in userspace needs `CAP_NET_RAW`; `doctor` reports
 that rather than pretending the check ran. libtorrent's own binding does not

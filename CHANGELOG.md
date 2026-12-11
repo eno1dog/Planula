@@ -142,10 +142,12 @@ First public release: the whole loop, end to end.
   fetches, Planula's own catalog fetches, DNS), and what an enforced boundary
   needs instead (a network namespace or a container). It is deliberately not
   called a kill switch, and Planula deliberately does not manage tunnels.
-- `planula doctor --egress` contacts a public IP-echo service from a socket
-  bound to `--bind-interface` and reports the address your traffic leaves
-  from. Opt-in, because it is a network call; on Linux a userspace bind needs
-  `CAP_NET_RAW` and the check says so instead of pretending it ran.
+- `planula doctor --egress` contacts a public IP-echo service twice — once on
+  the default route, once from a socket bound to `--bind-interface` — and
+  compares the two addresses, because one number cannot show whether the
+  binding changed anything. Opt-in, because it is a network call; on Linux a
+  userspace bind needs `CAP_NET_RAW` and the check says so instead of
+  pretending it ran.
 
 - `planula init`: a publisher key plus a local catalog in one idempotent step.
   `doctor`, the web UI's empty catalog and the packaging hints all point at it.

@@ -441,13 +441,21 @@ def _check_interface(name: str) -> Check:
     )
 
 
+def _egress_ip(device: str | None) -> str:
+    from . import netguard
+
+    seen = netguard.fetch("https://api.ipify.org", timeout=10, device=device).body
+    return seen.decode("ascii", "replace").strip()
+
+
 def _check_egress(device: str | None) -> Check:
     """Where do outbound connections actually leave from?
 
     Opt-in, because it contacts a public IP-echo service. Binding the socket
     to a device is the only way to make the answer mean anything: an unbound
     fetch reports the default route's address no matter what else is
-    configured.
+    configured. So it makes both calls and compares them — one number alone
+    cannot show whether the binding changed anything.
     """
     from . import netguard
 
@@ -463,8 +471,8 @@ def _check_egress(device: str | None) -> Check:
             "binding is unaffected; this check is just the proof.",
         )
     try:
-        seen = netguard.fetch("https://api.ipify.org", timeout=10, device=device).body
-        public = seen.decode("ascii", "replace").strip()
+        routed = _egress_ip(None)
+        bound = _egress_ip(device) if device else routed
     except (OSError, ValueError) as e:
         return Check(
             "egress",
@@ -478,20 +486,29 @@ def _check_egress(device: str | None) -> Check:
             "egress",
             "Outbound egress",
             OK,
-            f"public IP {public} (default route)",
-            "Add --bind-interface DEVICE to see the address that device uses.",
+            f"public IP {bound} (default route)",
+            "Add --bind-interface DEVICE to see whether that device leaves from "
+            "a different address.",
         )
-    same = local is not None and public == local
+    if bound != routed:
+        return Check(
+            "egress",
+            "Outbound egress",
+            OK,
+            f"{device}: local {local or '?'}, leaves as {bound}; the default "
+            f"route leaves as {routed}",
+            "The two addresses differ, so this device really is the one carrying the traffic.",
+        )
     return Check(
         "egress",
         "Outbound egress",
-        OK if not same else WARN,
-        f"{device}: local {local or '?'}, seen as {public}"
-        + (" — the same address as the default route" if same else ""),
-        ""
-        if not same
-        else "This interface is the default route, so a match proves nothing. Point "
-        "--bind-interface at your tunnel (utun*, wg*) to check a VPN.",
+        WARN,
+        f"{device}: local {local or '?'}, leaves as {bound} — the address the "
+        "default route leaves from too",
+        "A match proves nothing about a tunnel: this device is the default route, "
+        "or it shares its NAT exit. Point --bind-interface at the tunnel (utun*, "
+        "wg*) and look again; if it already is, the device is not carrying the "
+        "traffic — check the tunnel is up and not split-tunnelled.",
     )
 
 
