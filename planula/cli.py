@@ -1799,6 +1799,94 @@ def get(
 
 
 @app.command(rich_help_panel="Inspect")
+def identity(
+    path: Path = typer.Argument(..., help="Model directory, .gguf or .safetensors"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable card"),
+    compare: Path = typer.Option(
+        None, "--compare", help="Another directory or file to compare against"
+    ),
+) -> None:
+    """Describe a model's structure and tokenizer, and compare two copies.
+
+    This is the check that still works when the hash is the thing you doubt: it
+    reads the container itself. A "different" verdict is a fact. A "same" one
+    is not proof — two fine-tunes of one base share both.
+    """
+    from . import identity as ident
+
+    try:
+        first = ident.card_for(path)
+        if compare is not None:
+            second = ident.card_for(compare)
+            if as_json:
+                console.print_json(json.dumps(ident.compare(first, second), indent=2))
+                return
+            verdict = ident.compare(first, second)
+            console.print(f"{path} vs {compare}")
+            for field in ("structure", "tokenizer"):
+                value = verdict[field]
+                style = {"same": "green", "different": "red"}.get(value, "yellow")
+                console.print(f"  {field}: [{style}]{value}[/{style}]")
+            if verdict["onlyInFirst"] or verdict["onlyInSecond"]:
+                console.print(
+                    f"  files only in one side: "
+                    f"{', '.join(verdict['onlyInFirst'] + verdict['onlyInSecond'])}"
+                )
+            if verdict["structure"] == "same" and verdict["tokenizer"] == "same":
+                console.print(
+                    "  [dim]same shapes and same vocabulary — consistent with a "
+                    "re-quantisation, and also with a fine-tune of the same base. "
+                    "This is not proof that the weights match.[/dim]"
+                )
+            elif verdict["structure"] == "different":
+                console.print(
+                    "  [dim]different shapes mean these are not the same model, "
+                    "whatever the file names say.[/dim]"
+                )
+            return
+        if as_json:
+            console.print_json(json.dumps(first, indent=2))
+            return
+        table = Table(show_header=True, box=None)
+        table.add_column("file")
+        table.add_column("format")
+        table.add_column("tensors", justify="right")
+        table.add_column("params", justify="right")
+        table.add_column("arch")
+        for c in first:
+            if "error" in c:
+                table.add_row(c["file"], "unreadable", "—", "—", c["error"][:40])
+                continue
+            table.add_row(
+                c["file"],
+                c["format"],
+                str(c["tensors"]),
+                _count(c["parameters"]),
+                str(c.get("architecture") or "—"),
+            )
+        console.print(table)
+        for c in first:
+            if "error" in c:
+                continue
+            console.print(f"  {c['file']}")
+            console.print(f"    structure  {c['structuralDigest'][:32]}", soft_wrap=True)
+            tok = c.get("tokenizerDigest")
+            if tok:
+                console.print(f"    tokenizer  {tok[:32]}", soft_wrap=True)
+            else:
+                console.print("    tokenizer  not in this file")
+    except ident.IdentityError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
+    if any("error" in c for c in first):
+        raise typer.Exit(2)
+
+
+def _count(n: int) -> str:
+    return f"{n / 1e9:.2f}B" if n >= 1e9 else f"{n / 1e6:.0f}M"
+
+
+@app.command(rich_help_panel="Inspect")
 def info(source: Path = typer.Argument(..., help=".torrent file or manifest.json")) -> None:
     """Show torrent/manifest metadata."""
     source = Path(source)
@@ -1828,6 +1916,7 @@ _HELP_ORDER = [
     "seed",
     "pack",
     "catalog",
+    "identity",
     "keygen",
     "endorse",
     "webseed",

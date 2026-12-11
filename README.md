@@ -665,6 +665,7 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula web [--catalog DIR] [--token T]` | Web UI + embedded daemon + catalog server on :7339. |
 | `planula webseed DIR [--port 7338]` | Range-capable BEP 19 webseed for self-hosting. |
 | `planula info PATH` | Torrent or manifest metadata as JSON. |
+| `planula identity PATH [--compare OTHER]` | Structure and tokenizer digests; `different` proves substitution, `same` does not prove identity. |
 | `planula doctor [--json]` | 16 installation checks. |
 | `planula catalog <init\|add\|list\|verify\|revoke>` | Build, list, gate, and revoke in a catalog. |
 

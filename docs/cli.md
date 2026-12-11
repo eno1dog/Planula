@@ -26,6 +26,7 @@ planula [--version] <command> [options]
 | `stop` | Pause a daemon torrent and save fastresume data. |
 | `webseed` | Serve a directory as a range-capable BEP 19 webseed. |
 | `web` | Serve the web UI, an embedded daemon, and the catalog itself. |
+| `identity` | Structure and tokenizer digests for a model file or directory, and a comparison of two copies. |
 | `info` | Print torrent or manifest metadata as JSON. |
 | `doctor` | Check Python, libraries, disk, HF cache, keys, catalog, daemon, Ollama, and ports. |
 | `catalog init` | Create an empty catalog (`index.json`, `manifests/`, `revoked.json`); `torrents/` appears on the first `catalog add`. |
@@ -366,6 +367,23 @@ how you say "yes, replace the entry" out loud. Do not edit `index.json` by hand.
 for catalog pull requests. `--allow-private-webseeds` exists for a catalog that
 points at a local test webseed; it is never the default, because a manifest is
 untrusted input.
+
+## `identity`
+
+```bash
+planula identity MODEL_DIR [--json] [--compare OTHER_DIR]
+```
+
+Reads the container and prints two digests per model file: one over every
+tensor's name, shape and type plus the declared architecture, and one over the
+tokenizer vocabulary and merges. `--compare` reports `same` or `different` for
+each.
+
+This is the check that still works when the hash is the thing you doubt. A
+`different` verdict is a fact — these are not the same model, whatever the file
+names say. A `same` verdict is not proof: a re-quantisation looks exactly like
+that, and so does a different fine-tune of the same base. It takes about half a
+second for a 300 MB file and needs no reference database.
 
 ## `info`
 

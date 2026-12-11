@@ -93,6 +93,16 @@ that carries the revocation list. It is also per key: a revoked publisher can
 mint a new key, which is a rotation, not a remediation, and the new key starts
 with no endorsements.
 
+Two things can be checked without trusting a hash at all: the **structure**
+(every tensor name, shape and type, plus the declared architecture) and the
+**tokenizer** (vocabulary and merges). `planula identity` prints both, and
+`--compare` says whether two copies agree. A mismatch is a substitution no
+signature would have caught, because a substituted model can be correctly
+signed. A match is not proof of identity — a re-quantisation produces the same
+shapes, and so does a fine-tune of the same base — but it is free, it needs no
+reference database, and it is the only signal here that does not rest on the
+hash being sound.
+
 ## What the transport is allowed to do
 
 Peers, trackers, webseeds, and the catalog are untrusted transport. Any of them

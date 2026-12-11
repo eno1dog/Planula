@@ -23,6 +23,13 @@ assets and the PyPI upload are cut from this commit; until they exist,
   because the signature really was valid. `catalog verify` already made those
   comparisons; `get` did not. Both go through one `bind_entry()` now, and the
   refusal names both the model you asked for and the one that was signed.
+- **`planula identity` reads the container instead of the hash.**
+  Structure (tensor names, shapes, types, architecture) and tokenizer
+  (vocabulary, merges) are digested and comparable between two copies.
+  `different` is a fact and catches a substitution that a valid signature would
+  not; `same` is explicitly not proof, because a re-quantisation produces the
+  same shapes and so does another fine-tune of the same base. Half a second per
+  300 MB file, no reference database, no model run.
 - **A pack can name the upstream revision it came from.** When the content
   sits in a Hugging Face cache snapshot, `pack` records `repoId`, `commit` and
   the relative path inside the snapshot in the signed manifest; `--upstream
