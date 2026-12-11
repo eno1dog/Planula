@@ -32,6 +32,28 @@ KEY_FILE = KEYS_DIR / "publisher.json"
 TOFU_FILE = DEFAULT_DIR / "known_publishers.json"
 
 
+def current_home() -> Path:
+    """`$PLANULA_HOME`, or `~/.planula`, read at call time.
+
+    Import-time constants are right for a CLI and wrong for a test suite or an
+    embedder that switches homes after importing: the process then writes a
+    key or a pin into a home the caller is not looking at.
+    """
+    env = os.environ.get("PLANULA_HOME")
+    return Path(env) if env else Path.home() / ".planula"
+
+
+def _key_file() -> Path:
+    """The signing key belonging to the home in force *now*.
+
+    ``KEY_FILE`` is resolved at import. A test suite or an embedding program
+    that sets ``PLANULA_HOME`` later would then sign with — and, on first use,
+    *create* — the developer's real identity in their real home. The path is
+    therefore call-time, like the pin store.
+    """
+    return current_home() / "keys" / "publisher.json"
+
+
 def _tofu_file() -> Path:
     """The pin store belonging to the home in force *now*.
 
@@ -41,9 +63,7 @@ def _tofu_file() -> Path:
     caller is not looking at is the one mistake this store cannot recover from
     — the next run sees a pin it never wrote and refuses a genuine publisher.
     """
-    env = os.environ.get("PLANULA_HOME")
-    base = Path(env) if env else Path.home() / ".planula"
-    return base / "known_publishers.json"
+    return current_home() / "known_publishers.json"
 
 
 class KeyMismatchError(Exception):
@@ -72,13 +92,13 @@ def key_id_of(manifest: dict) -> str | None:
         return None
 
 
-def keygen(key_file: Path = KEY_FILE) -> dict:
+def keygen(key_file: Path | None = None) -> dict:
     """Generate a new ed25519 publisher keypair and persist it.
 
     Created with ``O_EXCL`` and mode 0600 so the secret is never briefly
     world-readable and two racing processes can't overwrite each other.
     """
-    key_file = Path(key_file)
+    key_file = Path(key_file) if key_file is not None else _key_file()
     key_file.parent.mkdir(parents=True, exist_ok=True)
     sk = nacl.signing.SigningKey.generate()
     record = {
@@ -104,14 +124,14 @@ def keygen(key_file: Path = KEY_FILE) -> dict:
     return record
 
 
-def load_publisher(key_file: Path = KEY_FILE) -> dict:
-    key_file = Path(key_file)
+def load_publisher(key_file: Path | None = None) -> dict:
+    key_file = Path(key_file) if key_file is not None else _key_file()
     if not key_file.exists():
         raise FileNotFoundError(f"No publisher key at {key_file}. Run `planula keygen` first.")
     return json.loads(key_file.read_text())
 
 
-def load_signing_key(key_file: Path = KEY_FILE) -> nacl.signing.SigningKey:
+def load_signing_key(key_file: Path | None = None) -> nacl.signing.SigningKey:
     rec = load_publisher(key_file)
     return nacl.signing.SigningKey(base64.b64decode(rec["secret"]))
 

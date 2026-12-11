@@ -211,7 +211,7 @@ def test_publish_browse_get_verify(ui, content, webseed):
 
     verifier = nacl.signing.SigningKey.generate()
     manifest = _ui.downloads[tid]["manifest"]
-    report = ck.run_checks(manifest, check_webseeds=False)
+    report = ck.run_checks(manifest, content_dir=_ui.downloads[tid]["dest"], check_webseeds=False)
     e = en2.build_endorsement(manifest, report, verifier, org="reef-guild")
     en2.add_endorsement(_ui.catalog_dir, e)
     _ui._catalog_cache = (0.0, [])

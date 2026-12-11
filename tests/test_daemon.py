@@ -85,7 +85,9 @@ def test_daemon_end_to_end(content, seeded_torrent, tmp_path):
         listen="127.0.0.1:21780",
         allow_private_webseeds=True,
         resume_base=resume_base,
-        download_root=tmp_path,  # the control API may only write inside its root
+        # inside, not around, the isolated PLANULA_HOME: a root that contains
+        # the trust root is refused by design
+        download_root=tmp_path / "dl-root",
     )
     # run() needs a port; run it in a thread with a random free port
     t = threading.Thread(target=d.run, kwargs={"host": "127.0.0.1", "port": 0}, daemon=True)
@@ -99,7 +101,7 @@ def test_daemon_end_to_end(content, seeded_torrent, tmp_path):
     try:
         assert dm.ping(base)["ok"] is True
 
-        dl_dir = tmp_path / "dl-daemon"
+        dl_dir = tmp_path / "dl-root" / "daemon"
         res = dm.add(base, str(torrent_path), str(dl_dir), peers=["127.0.0.1:21771"])
         tid = res["id"]
         assert len(tid) in (40, 64)

@@ -91,6 +91,12 @@ def build_endorsement(
         raise EndorsementError(
             "refusing to endorse a failing report — fix the model, not the verdict"
         )
+    if not report.content_executed():
+        raise EndorsementError(
+            "refusing to endorse without the payload: an endorsement says these bytes "
+            "hash to the signed manifest, and no digest check ran (run `planula get` "
+            "first, or pass --content)"
+        )
     pub = base64.b64encode(bytes(signing_key.verify_key)).decode()
     body = {
         "schemaVersion": 1,
@@ -254,6 +260,12 @@ def count_endorsements(
     """Valid endorsements for this exact manifest revision: signature,
     revision binding, and non-revoked endorser.
 
+    What is *not* re-derived here is which checks the endorser ran: the signed
+    ``checksDigest`` names a report this catalog does not have, and two honest
+    runs over the same bytes legitimately differ (one had the torrent file, one
+    probed the webseeds). The gate that matters is at creation:
+    :func:`build_endorsement` refuses a report that never hashed the payload.
+
     -> (count, valid, problems) where ``count`` is the number of *distinct
     keys* that vouched for this revision; duplicates from the same key are
     collapsed to the newest. The returned tally also carries ``.keys``,
@@ -334,6 +346,15 @@ def endorse(
     except Exception:  # noqa: BLE001 — torrent is optional for endorsing
         torrent_file = None
 
+    if content_dir is None:
+        # Endorsing is a statement about bytes, so find the bytes: a model that
+        # was downloaded here is the normal case, and a bare catalog lookup is
+        # not enough to sign a verdict about.
+        from .keys import DEFAULT_DIR
+
+        guess = DEFAULT_DIR / "downloads" / manifest["modelId"].replace("/", "__")
+        if guess.is_dir():
+            content_dir = guess
     report = ck.run_checks(
         manifest,
         content_dir=content_dir,
@@ -348,6 +369,12 @@ def endorse(
         raise EndorsementError(
             "checks failed — not endorsing. "
             + "; ".join(c.detail for c in report.checks if c.status == ck.FAIL)
+        )
+    if not report.content_executed():
+        raise EndorsementError(
+            f"refusing to endorse {manifest['modelId']} without its bytes: run "
+            f"`planula get {manifest['modelId']}` first, or pass --content DIR. "
+            "An endorsement is a claim that the payload hashes to the signed manifest."
         )
     endorsement = build_endorsement(manifest, report, signing_key, org=org, note=note)
     if not cat._is_url(catalog_source):

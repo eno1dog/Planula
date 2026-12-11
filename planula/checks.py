@@ -78,6 +78,18 @@ class Report:
     def ok(self) -> bool:
         return self.summary.get(FAIL, 0) == 0
 
+    def content_executed(self) -> bool:
+        """True when the payload itself was hashed and no check failed.
+
+        ``ok()`` is only "no FAIL", so a run where every content check SKIPped
+        (no bytes on disk) looks clean. Anything that turns a report into a
+        verdict about content — an endorsement, a "verified" badge — must ask
+        this instead, or a skipped check is laundered into a pass.
+        """
+        return self.ok() and any(
+            c.id == "payload-digest" and c.status in (PASS, WARN) for c in self.checks
+        )
+
     def as_dict(self) -> dict:
         return {
             "schemaVersion": 1,
@@ -224,8 +236,14 @@ def _check_payload_paths(files: list[dict], content_dir: Path | None) -> Check:
     return c
 
 
-def _check_exec_risk(manifest: dict) -> Check:
-    """Recompute exec-risk from paths — never trust the manifest's own flag."""
+def _check_exec_risk(manifest: dict, *, allow_pickle: bool = False) -> Check:
+    """Recompute exec-risk from paths — never trust the manifest's own flag.
+
+    ``allow_pickle`` does not make the risk go away; it records the user's
+    decision as WARN. Before this, `get --allow-pickle` passed the CLI gate,
+    printed that the choice was accepted, and then the suite FAILed anyway —
+    the flag could never succeed and the two messages contradicted each other.
+    """
     c = Check("exec-risk", "No executable-risk formats (pickle etc.) in payload")
     risky = []
     for f in manifest.get("files", []):
@@ -233,10 +251,17 @@ def _check_exec_risk(manifest: dict) -> Check:
         if risk or f.get("execRisk"):
             risky.append(f["path"])
     if risky:
-        c.status, c.detail = (
-            FAIL,
-            ("pickle-family formats execute code on load: " + ", ".join(risky[:5])),
-        )
+        listed = ", ".join(risky[:5]) + (f" (+{len(risky) - 5} more)" if len(risky) > 5 else "")
+        if allow_pickle:
+            c.status, c.detail = (
+                WARN,
+                f"pickle-family formats execute code on load, accepted with --allow-pickle: {listed}",
+            )
+        else:
+            c.status, c.detail = (
+                FAIL,
+                f"pickle-family formats execute code on load: {listed}",
+            )
     else:
         c.status, c.detail = PASS, "no pickle-family formats"
     return c
@@ -626,6 +651,37 @@ def check_torrent_matches(torrent_file: str | Path, manifest: dict) -> tuple[str
     return PASS, "; ".join(notes)
 
 
+def _check_payload_digest(manifest: dict, content_dir: Path | None, *, verified: bool) -> Check:
+    """Re-hash the payload against the signed manifest.
+
+    A signature proves who wrote the list of hashes; only this proves the bytes
+    on disk are the bytes in the list. Skipped (never passed) when there is no
+    content directory, so a report cannot claim a digest it did not compute.
+    """
+    c = Check("payload-digest", "Payload files hash to the signed manifest")
+    files = manifest.get("files", [])
+    if content_dir is None:
+        c.status, c.detail = SKIP, "no content directory"
+        return c
+    if verified:
+        c.status, c.detail = PASS, f"{len(files)} file(s) verified by the caller"
+        return c
+    try:
+        problems = mf.verify_directory(Path(content_dir), manifest)
+    except (OSError, KeyError, ValueError, mf.ManifestError) as e:
+        c.status, c.detail = FAIL, f"could not read the payload: {e}"
+        return c
+    if problems:
+        c.status = FAIL
+        shown = "; ".join(problems[:5])
+        if len(problems) > 5:
+            shown += f" (+{len(problems) - 5} more)"
+        c.detail = shown
+        return c
+    c.status, c.detail = PASS, f"{len(files)} file(s) match"
+    return c
+
+
 # --- the suite ------------------------------------------------------------------
 
 
@@ -638,12 +694,19 @@ def run_checks(
     tofu: bool = False,
     accept_new_key: bool = False,
     allow_private_webseeds: bool = False,
+    content_verified: bool = False,
+    allow_pickle: bool = False,
 ) -> Report:
     """Run the full check suite. Available inputs decide depth:
 
-    content_dir   deep per-file checks (formats, sizes, symlinks)
-    torrent_file  btih/btmh + file-list cross-check against the signed manifest
-    check_webseeds live range/size probes of the availability floor
+    content_dir     deep per-file checks (formats, sizes, symlinks) and every
+                    signed hash, because a format check is not a digest
+    content_verified  the caller already hashed the payload (``get`` and the
+                    web node do this on the bytes they just accepted), so the
+                    digest check is recorded as a pass instead of re-reading
+                    several GB
+    torrent_file    btih/btmh + file-list cross-check against the signed manifest
+    check_webseeds  live range/size probes of the availability floor
 
     ``tofu`` runs the pin check on the publisher key, so a substituted key is a
     FAIL and not just a valid signature by somebody else. Callers that are only
@@ -680,11 +743,15 @@ def run_checks(
         c.status, c.detail = FAIL, f"{spdx!r} not on the allowlist"
 
     # 3-6. payload + deep formats
-    report.add(_check_exec_risk(manifest))
+    report.add(_check_exec_risk(manifest, allow_pickle=allow_pickle))
     report.add(_check_payload_paths(files, content_dir))
     report.checks.extend(_check_deep_formats(files, content_dir))
     report.add(_check_sizes(files, content_dir))
     report.add(_check_chat_template(files, content_dir))
+    # Every signed hash, plus nothing unlisted inside the tree. This is the
+    # check an endorsement asserts, and it used to live only in `get`, so
+    # `verify --content` could report a clean sheet without reading a byte.
+    report.add(_check_payload_digest(manifest, content_dir, verified=content_verified))
 
     # 7. torrent consistency
     c = report.add(Check("torrent-match", "Torrent matches the signed manifest (btih)"))

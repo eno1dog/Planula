@@ -282,6 +282,14 @@ def test_checks_digest_binds_outcomes():
 # --- endorsements (the community layer) -----------------------------------------
 
 
+def _content_report(packed):
+    """A report that actually hashed the payload — what an endorsement needs.
+
+    The pack dir sits beside the content it hashed, exactly as `pack` does it.
+    """
+    return ck.run_checks(packed.manifest, content_dir=packed.out_dir.parent, check_webseeds=False)
+
+
 @pytest.fixture()
 def catalog_dir(tmp_path, packed):
     cdir = tmp_path / "catalog"
@@ -291,7 +299,7 @@ def catalog_dir(tmp_path, packed):
 
 def test_endorsement_roundtrip(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
-    report = ck.run_checks(packed.manifest, check_webseeds=False)
+    report = _content_report(packed)
     e = en.build_endorsement(packed.manifest, report, verifier, org="reef-guild")
     res = en.verify_endorsement(e, packed.manifest)
     assert res["verified"] and res["org"] == "reef-guild"
@@ -299,7 +307,7 @@ def test_endorsement_roundtrip(catalog_dir, packed):
 
 def test_endorsement_tamper_detected(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
-    report = ck.run_checks(packed.manifest, check_webseeds=False)
+    report = _content_report(packed)
     e = en.build_endorsement(packed.manifest, report, verifier)
     e["note"] = "actually I never checked this"  # tamper post-signing
     with pytest.raises(en.EndorsementError):
@@ -308,7 +316,7 @@ def test_endorsement_tamper_detected(catalog_dir, packed):
 
 def test_endorsement_wrong_revision_rejected(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
-    report = ck.run_checks(packed.manifest, check_webseeds=False)
+    report = _content_report(packed)
     e = en.build_endorsement(packed.manifest, report, verifier)
     other = dict(packed.manifest)
     other["revision"] = "deadbeefdeadbeef"
@@ -329,6 +337,7 @@ def test_endorse_flow_counts_and_gates(tmp_path, catalog_dir, packed):
         str(catalog_dir),
         signing_key=verifier,
         org="reef-guild",
+        content_dir=packed.out_dir.parent,
         check_webseeds=False,
     )
     assert e["org"] == "reef-guild"
@@ -343,6 +352,7 @@ def test_endorse_flow_counts_and_gates(tmp_path, catalog_dir, packed):
         str(catalog_dir),
         signing_key=verifier,
         org="reef-guild",
+        content_dir=packed.out_dir.parent,
         check_webseeds=False,
     )
     count, _v, _p = en.count_endorsements(packed.manifest, str(catalog_dir))
@@ -355,6 +365,7 @@ def test_endorse_flow_counts_and_gates(tmp_path, catalog_dir, packed):
         str(catalog_dir),
         signing_key=verifier2,
         org="another-guild",
+        content_dir=packed.out_dir.parent,
         check_webseeds=False,
     )
     count, _v, _p = en.count_endorsements(packed.manifest, str(catalog_dir))
@@ -372,7 +383,13 @@ def test_publisher_self_endorsement_not_counted(tmp_path, packed, publisher_key)
     cdir = tmp_path / "catalog"
     cat.add(cdir, packed.out_dir)
     # endorse with the publisher's own key
-    e, _r = en.endorse(packed.manifest, str(cdir), signing_key=publisher_key, check_webseeds=False)
+    e, _r = en.endorse(
+        packed.manifest,
+        str(cdir),
+        signing_key=publisher_key,
+        content_dir=packed.out_dir.parent,
+        check_webseeds=False,
+    )
     assert e is not None
     count, _v, problems = en.count_endorsements(packed.manifest, str(cdir))
     assert count == 0
@@ -381,7 +398,7 @@ def test_publisher_self_endorsement_not_counted(tmp_path, packed, publisher_key)
 
 def test_failing_report_cannot_be_endorsed(packed):
     verifier = nacl.signing.SigningKey.generate()
-    report = ck.run_checks(packed.manifest, check_webseeds=False)
+    report = _content_report(packed)
     report.checks[0].status = ck.FAIL  # simulate a failing check
     with pytest.raises(en.EndorsementError):
         en.build_endorsement(packed.manifest, report, verifier)
@@ -397,6 +414,7 @@ def test_catalog_verify_includes_checks_and_endorsements(catalog_dir, packed):
         str(catalog_dir),
         signing_key=verifier,
         org="reef-guild",
+        content_dir=packed.out_dir.parent,
         check_webseeds=False,
     )
     report = cat.verify(str(catalog_dir), check_webseeds=False)

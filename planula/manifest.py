@@ -104,6 +104,14 @@ EXEC_RISK_EXTENSIONS = {
     ".joblib",
     ".msgpack",
     ".h5",
+    ".hdf5",
+    # Keras 3's `.keras` is a zip whose config can carry a Lambda layer, and a
+    # `.model`/`.sav` is a framework serialization that reconstitutes code. The
+    # blocklist named only the pickle spellings, so these passed the suite in
+    # silence — and, without a deep check for them, nothing else looked.
+    ".keras",
+    ".model",
+    ".sav",
 }
 
 # Protocol-level license gate (reference: docs/reference/02 §4, mt PROTOCOL.md)
@@ -230,12 +238,17 @@ def build_manifest(
     webseeds: list[str] | None = None,
     description: str = "",
     base_model: str | None = None,
-    org: str = "local",
+    org: str | None = None,
     publisher_pubkey_b64: str | None = None,
     allow_restricted: bool = False,
 ) -> dict:
     if "/" not in model_id:
         raise ManifestError(f"model id must look like org/name, got {model_id!r}")
+    if org is None:
+        # The org prefix is the publisher's namespace, so it *is* the org. A
+        # default of "local" made every unnamed publisher share one TOFU pin
+        # and let any manifest claim any org.
+        org = model_id.split("/", 1)[0]
     if license_spdx not in SPDX_ALLOWLIST:
         if license_spdx in RESTRICTED_LICENSES:
             if not allow_restricted:
@@ -300,10 +313,10 @@ def check_shape(manifest: dict) -> None:
     """
     if not isinstance(manifest, dict):
         raise VerificationError("manifest is not a JSON object")
-    if manifest.get("schemaVersion") != 1:
-        raise VerificationError(
-            f"unsupported manifest schemaVersion {manifest.get('schemaVersion')!r}"
-        )
+    version = manifest.get("schemaVersion")
+    # `True == 1` in Python, so a bool passed `!= 1`. A version is an int.
+    if type(version) is not int or version != 1:
+        raise VerificationError(f"unsupported manifest schemaVersion {version!r}")
     model_id = manifest.get("modelId")
     if not isinstance(model_id, str) or not model_id:
         raise VerificationError("manifest has no modelId")
@@ -354,6 +367,15 @@ def check_shape(manifest: dict) -> None:
     org = publisher.get("org")
     if not isinstance(org, str) or not org.strip():
         raise VerificationError("manifest publisher.org is not a non-empty string")
+    # The org prefix of modelId is the publisher's namespace. Anything else is
+    # a manifest for one org signed by a key that says it is another: on first
+    # contact the unsigned index chose which model to fetch, and this is what
+    # stops it from also choosing whose name the bytes are installed under.
+    if org != model_id.split("/", 1)[0]:
+        raise VerificationError(
+            f"manifest publisher.org {org!r} does not match the org in modelId "
+            f"{model_id!r} — a publisher signs its own namespace, not someone else's"
+        )
     if not isinstance(publisher.get("pubkey"), str) or not publisher["pubkey"]:
         raise VerificationError("manifest has no publisher pubkey")
     sigs = manifest.get("signatures")
@@ -499,8 +521,18 @@ def _no_dup_keys(pairs):
     return out
 
 
+def loads_manifest(text: str) -> dict:
+    """Parse manifest JSON, rejecting duplicate keys (RFC 8785 forbids them).
+
+    `catalog` used a plain `json.loads` while `load_manifest` rejected them, so
+    the same bytes were two different signed documents depending on which path
+    read them — a cross-verifier divergence, not a style issue.
+    """
+    return json.loads(text, object_pairs_hook=_no_dup_keys)
+
+
 def load_manifest(path: Path) -> dict:
-    return json.loads(Path(path).read_text(), object_pairs_hook=_no_dup_keys)
+    return loads_manifest(Path(path).read_text())
 
 
 def save_manifest(manifest: dict, path: Path) -> Path:

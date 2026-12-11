@@ -278,8 +278,8 @@ def resolve_manifest(catalog_source: str, model_id: str) -> tuple[dict, dict, li
     if not isinstance(manifest_path, str):
         raise CatalogError(f"catalog entry for {model_id} has a non-string manifestPath")
     try:
-        manifest = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
-    except ValueError as e:
+        manifest = mf.loads_manifest(_read(_resolve_path(catalog_source, manifest_path)))
+    except (ValueError, mf.ManifestError) as e:
         raise CatalogError(
             f"catalog manifest {manifest_path!r} for {model_id} is not valid JSON: {e}"
         ) from e
@@ -333,6 +333,44 @@ def init(catalog_dir: Path) -> Path:
     if not revoked_path.exists():
         fsutil.atomic_write_json(revoked_path, {"schemaVersion": 1, "revoked": []})
     return catalog_dir
+
+
+def _refuse_a_failing_report(raw: bytes, safe_name: str, manifest: dict) -> None:
+    """An index entry is a recommendation. Do not add one whose own report FAILed.
+
+    The report is unsigned and a publisher can omit it, so this is not the
+    trust boundary — `catalog verify` is. But `catalog add` is where index.json
+    is produced, and indexing a pack that says `exec-risk: FAIL` in the file
+    shipped beside the manifest made the failure a dead letter.
+    """
+    try:
+        report = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(report, dict):
+        return
+    summary = report.get("summary")
+    failed = [
+        c.get("id") or c.get("title") or "?"
+        for c in report.get("checks") or []
+        if isinstance(c, dict) and c.get("status") == "fail"
+    ]
+    # Count the statuses, do not only read `summary`: the file is input, and a
+    # hand-edited summary that disagrees with its own checks must not turn a
+    # FAIL into an indexable pack.
+    if failed or (isinstance(summary, dict) and summary.get("fail", 0)):
+        raise CatalogError(
+            f"refusing to index {safe_name}: its pack-time report has failures "
+            f"({', '.join(str(f) for f in failed) or 'see verification.json'}). "
+            "Fix the payload and re-pack."
+        )
+    # A report about other bytes says nothing about these, and must not be
+    # published as if it did.
+    if report.get("revision") not in (None, manifest.get("revision")):
+        raise CatalogError(
+            f"refusing to index {safe_name}: verification.json describes revision "
+            f"{report.get('revision')!r}, not {manifest.get('revision')!r}"
+        )
 
 
 def add(catalog_dir: Path, packed_dir: Path, *, replace: bool = False) -> dict:
@@ -392,10 +430,12 @@ def add(catalog_dir: Path, packed_dir: Path, *, replace: bool = False) -> dict:
     # the pack-time verification report rides along (deep checks ran on the
     # real bytes when the publisher packed; this gate re-runs what it can)
     if (packed_dir / "verification.json").is_file():
+        raw = (packed_dir / "verification.json").read_bytes()
+        _refuse_a_failing_report(raw, safe_name, m)
         entry["verificationPath"] = f"verifications/{safe_name}.json"
         vdest = catalog_dir / entry["verificationPath"]
         vdest.parent.mkdir(parents=True, exist_ok=True)
-        fsutil.atomic_write_bytes(vdest, (packed_dir / "verification.json").read_bytes())
+        fsutil.atomic_write_bytes(vdest, raw)
     # the .torrent rides along: magnet metadata can only come from peers/DHT,
     # never from a webseed (BEP 19 serves pieces), so the catalog also serves
     # the metainfo for zero-peer webseed-only swarms
@@ -478,8 +518,8 @@ def verify(
             if not isinstance(manifest_path, str):
                 raise CatalogError("entry has a non-string manifestPath")
             try:
-                m = json.loads(_read(_resolve_path(catalog_source, manifest_path)))
-            except ValueError as e:
+                m = mf.loads_manifest(_read(_resolve_path(catalog_source, manifest_path)))
+            except (ValueError, mf.ManifestError) as e:
                 raise CatalogError(f"manifest {manifest_path!r} is not valid JSON: {e}") from e
             # Everything below reads m's fields; reject a wrong shape here so a
             # hostile manifest is a refusal instead of a TypeError mid-check.

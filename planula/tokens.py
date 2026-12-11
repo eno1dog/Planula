@@ -18,6 +18,10 @@ WEB_TOKEN = "web.token"
 DAEMON_TOKEN = "daemon.token"
 
 
+class TokenError(Exception):
+    """A token file exists but cannot be trusted or read."""
+
+
 def home() -> Path:
     return Path(os.environ.get("PLANULA_HOME", str(Path.home() / ".planula")))
 
@@ -36,8 +40,17 @@ def read(name: str) -> str | None:
     p = path(name)
     try:
         value = p.read_text().strip() or None
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as e:
+        # "Unreadable" is not "absent". Collapsing the two turned an EACCES'd
+        # token file into a node that authenticated nothing, which is the one
+        # failure this file exists to prevent. Callers surface this as a
+        # refusal to start.
+        raise TokenError(
+            f"cannot read token {p}: {e} — fix its mode/ownership, or delete it "
+            "deliberately to mint a new one"
+        ) from e
     if value is None:
         return None
     try:
@@ -75,6 +88,14 @@ def ensure(name: str, min_bytes: int = 18) -> str:
         existing = read(name)
         if existing:
             return existing
+        if p.exists():
+            # Zero-length or whitespace-only: O_EXCL will fail forever, so the
+            # loop used to spin and then raise a RuntimeError about ownership.
+            # Say what is wrong instead of letting a corrupt file wedge start.
+            raise TokenError(
+                f"token file {p} is empty — delete it to mint a new token, then "
+                "update anything that already copied the old one"
+            )
         p.parent.mkdir(parents=True, exist_ok=True)
         token = secrets.token_urlsafe(min_bytes)
         try:

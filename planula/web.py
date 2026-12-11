@@ -99,6 +99,7 @@ class WebUI:
         no_token: bool = False,
         listen: str = "0.0.0.0:0",
         dht: bool = True,
+        upnp: bool = True,
     ):
         self.catalog_dir = Path(catalog_dir).expanduser()
         if not (self.catalog_dir / cat.INDEX_NAME).is_file():
@@ -115,19 +116,25 @@ class WebUI:
         self.token_from_file = False
         self.allow_private_webseeds = allow_private_webseeds
         self.bind_host = "127.0.0.1"
-        self.daemon = dm.Daemon(
-            listen=listen,
-            allow_private_webseeds=allow_private_webseeds,
-            download_root=self.download_root,
-            dht=dht,
-        )
+        try:
+            self.daemon = dm.Daemon(
+                listen=listen,
+                allow_private_webseeds=allow_private_webseeds,
+                download_root=self.download_root,
+                dht=dht,
+                upnp=upnp,
+            )
+        except dm.DaemonError as e:
+            # A refused root (one that contains the trust root) is an operator
+            # mistake with a sentence attached, not a traceback.
+            raise WebError(str(e)) from e
         self.downloads: dict[str, dict[str, Any]] = {}  # tid -> record
         # A verification verdict outlives the process. Without this, restarting
         # the node made every resumed transfer look unverified even though this
         # machine had checked those bytes; the UI then claimed nothing about
         # provenance it actually had. Keyed by infohash, so a new revision (a
         # new torrent) never inherits an old verdict.
-        self._verified_dir = keys.DEFAULT_DIR / "verified"
+        self._verified_dir = keys.current_home() / "verified"
         self._verified_disk = self._load_verified_records()
         self.jobs: dict[str, dict[str, Any]] = {}  # publish jobs
         self._job_seq = 0
@@ -529,6 +536,8 @@ class WebUI:
                 content_dir=Path(rec["dest"]),
                 check_webseeds=False,
                 tofu=True,
+                # verify_directory ran above, on these same bytes
+                content_verified=True,
                 # First contact pins the publisher; a *rotated* key is never
                 # accepted from the web UI — that needs the user's own
                 # `planula verify --accept-new-key` after out-of-band contact.
@@ -586,6 +595,11 @@ class WebUI:
                 job["pieces"] = i
                 job["phase"] = "hashing"
 
+            # Write the pack into the state dir, not the process cwd: a web
+            # node started from a checkout used to drop a .planula directory
+            # into the repository, and a node started from / had nowhere to
+            # write at all.
+            out = keys.current_home() / "packs" / job["name"].replace("/", "__")
             result = publish.pack_model(
                 Path(job["content"]),
                 name=job["name"],
@@ -593,8 +607,19 @@ class WebUI:
                 webseeds=job.get("webseeds") or None,
                 base_model=job.get("baseModel") or None,
                 description=job.get("description") or "",
+                out=out,
                 auto_keygen=True,
             )
+            if result.report is not None and not result.report.ok():
+                # The CLI gates a failing pack and needs --allow-check-failures
+                # to publish anyway. This path had no gate at all, so a pickle
+                # payload came back as a green "done" job and a catalog entry.
+                raising = "; ".join(
+                    f"[{c.id}] {c.detail}" for c in result.report.checks if c.status == checks.FAIL
+                )
+                raise publish.PublishError(
+                    f"the pack's own checks failed, so nothing was indexed: {raising}"
+                )
             job["phase"] = "indexing"
             entry = cat.add(self.catalog_dir, result.out_dir)
             job["state"] = "done"
@@ -983,6 +1008,19 @@ class WebUI:
         refused on a bind that other machines can reach: `/api/publish` reads
         the operator's files and `/api/get` writes the download root.
         """
+        if self.allow_private_webseeds:
+            if not netguard.is_loopback(host):
+                raise WebError(
+                    "--allow-private-webseeds is refused on a bind other machines can "
+                    "reach: it disables the private-address guard for every download and "
+                    "webseed probe this node makes, including ones a visitor starts"
+                )
+            print(
+                "planula web: WARNING: --allow-private-webseeds disables the SSRF guard "
+                "for every download and probe this node runs — loopback testing only",
+                file=sys.stderr,
+                flush=True,
+            )
         if self.token:
             return self.token
         if self.no_token:
@@ -999,7 +1037,10 @@ class WebUI:
             )
             return None
         self.token_from_file = True
-        self.token = tokens.ensure(tokens.WEB_TOKEN)
+        try:
+            self.token = tokens.ensure(tokens.WEB_TOKEN)
+        except tokens.TokenError as e:
+            raise WebError(str(e)) from e
         return self.token
 
     def _print_token_line(self) -> None:

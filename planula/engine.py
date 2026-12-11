@@ -114,11 +114,17 @@ def make_session(
     listen: str = "0.0.0.0:0",
     dht: bool = True,
     allow_private_webseeds: bool = False,
+    upnp: bool = True,
 ) -> lt.session:
     """A Planula-tuned libtorrent session.
 
     allow_private_webseeds disables SSRF mitigation so loopback/private-range
     webseed URLs work — for local testing only, never in production.
+
+    ``upnp`` is libtorrent's default on, and that default asks every router the
+    user meets to forward the BitTorrent port for the life of the process. It
+    stays on because a swarm behind NAT needs it, but it is now a documented
+    flag (`--no-upnp`) rather than a side effect nobody was told about.
     """
     settings = {
         "user_agent": f"planula/{__version__}",
@@ -130,8 +136,8 @@ def make_session(
         ),
         "enable_dht": dht,
         "enable_lsd": False,
-        "enable_upnp": True,
-        "enable_natpmp": True,
+        "enable_upnp": upnp,
+        "enable_natpmp": upnp,
         "active_downloads": -1,
         "active_seeds": -1,
         "announce_to_all_trackers": True,

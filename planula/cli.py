@@ -226,6 +226,12 @@ def daemon(
     no_dht: bool = typer.Option(
         False, "--no-dht", help="Do not join the DHT (direct peers and trackers only)"
     ),
+    no_upnp: bool = typer.Option(
+        False,
+        "--no-upnp",
+        help="Do not ask the router to forward the BitTorrent port (UPnP/NAT-PMP). "
+        "It is on by default, which changes state on the router for the life of the process.",
+    ),
     no_token: bool = typer.Option(
         False,
         "--no-token",
@@ -235,14 +241,15 @@ def daemon(
 ) -> None:
     """Run a persistent transfer session (downloads survive CLI exit, DHT
     stays warm, seeding continues). Ctrl-C to stop."""
-    d = dm.Daemon(
-        listen=listen,
-        allow_private_webseeds=allow_private_webseeds,
-        download_root=downloads,
-        no_token=no_token,
-        dht=not no_dht,
-    )
     try:
+        d = dm.Daemon(
+            listen=listen,
+            allow_private_webseeds=allow_private_webseeds,
+            download_root=downloads,
+            no_token=no_token,
+            dht=not no_dht,
+            upnp=not no_upnp,
+        )
         d.run(host=bind, port=port)
     except dm.DaemonError as e:
         # --no-token off loopback, or an unwritable download root: a refusal,
@@ -362,6 +369,12 @@ def web(
     no_dht: bool = typer.Option(
         False, "--no-dht", help="Do not join the DHT (direct peers and trackers only)"
     ),
+    no_upnp: bool = typer.Option(
+        False,
+        "--no-upnp",
+        help="Do not ask the router to forward the BitTorrent port (UPnP/NAT-PMP). "
+        "It is on by default, which changes state on the router for the life of the process.",
+    ),
     downloads: Path = typer.Option(
         None, "--downloads", help="Where downloads land (default: ~/.planula/downloads)"
     ),
@@ -402,8 +415,9 @@ def web(
             no_token=no_token,
             listen=listen,
             dht=not no_dht,
+            upnp=not no_upnp,
         )
-    except FileNotFoundError as e:
+    except (FileNotFoundError, WebError) as e:
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from e
     try:
@@ -506,6 +520,12 @@ def verify(
 
     content = content_dir or inferred_content
     if content is not None and not Path(content).is_dir():
+        if content_dir is not None:
+            # A typo used to turn every content check into SKIP and still exit
+            # 0 — the exact "skip became a pass" failure one level below the
+            # checks. An explicitly named directory that is not one is an error.
+            err.print(f"[red]--content {content_dir} is not a directory[/red]")
+            raise typer.Exit(2)
         content = None
 
     report = ck.run_checks(
@@ -1034,6 +1054,12 @@ def seed(
         "--allow-private-webseeds",
         help="Also permit loopback/private trackers and webseeds (local testing only)",
     ),
+    no_upnp: bool = typer.Option(
+        False,
+        "--no-upnp",
+        help="Do not ask the router to forward the BitTorrent port (UPnP/NAT-PMP). "
+        "It is on by default, which changes state on the router for the life of the process.",
+    ),
 ) -> None:
     """Seed an already-downloaded model. Ctrl-C to stop."""
     torrent_file = Path(torrent_file)
@@ -1053,7 +1079,9 @@ def seed(
         )
         raise typer.Exit(2)
     ses = engine.make_session(
-        listen=f"{bind}:{port}", allow_private_webseeds=allow_private_webseeds
+        listen=f"{bind}:{port}",
+        allow_private_webseeds=allow_private_webseeds,
+        upnp=not no_upnp,
     )
     handle = engine.add_torrent(ses, torrent_file, save_path, seed_mode=True)
     real_port = engine.listening_port(ses)
@@ -1110,6 +1138,12 @@ def get(
         help="Do not join the DHT; use only --peer, trackers and webseeds. "
         "Ignored when a daemon runs the transfer.",
     ),
+    no_upnp: bool = typer.Option(
+        False,
+        "--no-upnp",
+        help="Do not ask the router to forward the BitTorrent port (UPnP/NAT-PMP). "
+        "It is on by default, which changes state on the router for the life of the process.",
+    ),
     catalog: str = typer.Option(
         None,
         "--catalog",
@@ -1117,6 +1151,12 @@ def get(
         "(default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
     no_daemon: bool = typer.Option(False, "--no-daemon", help="Run inline even if a daemon is up"),
+    require_manifest: bool = typer.Option(
+        False,
+        "--require-manifest",
+        help="Fail (exit 1) when the transfer has no signed manifest, instead of "
+        "downloading unverified. For automation that must not accept bare torrents.",
+    ),
     daemon_url_opt: str = typer.Option(
         None, "--url", "--daemon-url", help="Daemon URL (default $PLANULA_DAEMON)"
     ),
@@ -1288,6 +1328,16 @@ def get(
 
     # --- transfer: daemon if available, else inline ---------------------------
     alive = None if no_daemon else dm.ping(daemon_url_opt)
+    if alive is not None and allow_private_webseeds:
+        # The daemon decides SSRF policy for its whole session, and `/add` has
+        # no channel for this flag, so the per-command opt-out was silently
+        # ignored and the download just failed. Say so, and say the fix.
+        err.print(
+            "[red]--allow-private-webseeds cannot be applied to a running daemon[/red]\n"
+            "[cyan]hint:[/cyan] restart the daemon with the flag, or add "
+            "`--no-daemon` to run this transfer inline"
+        )
+        raise typer.Exit(2)
     if alive is not None:
         # always a download here; seed_mode is only for `planula seed`
         # A relative source is resolved here, not in the daemon's cwd.
@@ -1353,7 +1403,11 @@ def get(
         # The daemon confines and creates its own destination; the inline
         # session needs the directory to exist before the first piece lands.
         dest.mkdir(parents=True, exist_ok=True)
-        ses = engine.make_session(dht=not no_dht, allow_private_webseeds=allow_private_webseeds)
+        ses = engine.make_session(
+            dht=not no_dht,
+            allow_private_webseeds=allow_private_webseeds,
+            upnp=not no_upnp,
+        )
         peers = _parse_peers(peer)
         handle = engine.add_torrent(ses, source, dest, peers=peers)
         if source.startswith("magnet:"):
@@ -1409,6 +1463,9 @@ def get(
                 allow_private_webseeds=allow_private_webseeds,
                 tofu=True,
                 accept_new_key=accept_new_key,
+                # verify_directory ran above, on these same bytes
+                content_verified=True,
+                allow_pickle=allow_pickle,
             )
         failed = [c for c in report.checks if c.status == ck.FAIL]
         if failed:
@@ -1448,6 +1505,13 @@ def get(
                 )
                 raise typer.Exit(1)
     else:
+        if require_manifest:
+            err.print(
+                "[red]no manifest found — --require-manifest was given[/red]\n"
+                "[cyan]hint:[/cyan] fetch org/model from a catalog, or a .torrent that "
+                "sits beside its manifest.json"
+            )
+            raise typer.Exit(1)
         console.print(
             "[yellow]⚠ no manifest found — downloaded without publisher verification[/yellow]"
         )

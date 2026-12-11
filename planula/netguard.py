@@ -430,6 +430,35 @@ def url_is_private(url: str) -> bool:
     return not any(_is_public(a) for a in addresses)
 
 
+def chosen_private(url: str) -> bool:
+    """True only when the URL itself names a private place.
+
+    This is the implicit opt-in for :func:`fetch`, and it deliberately does not
+    consult DNS: a hostname that merely *resolves* private is the name owner's
+    choice, not the caller's. Otherwise a catalog URL could hand out an
+    internal-network GET proxy just by controlling an A record.
+
+    ``127.0.0.1``, ``[::1]``, ``10.0.0.5`` and ``localhost`` are the user
+    typing an address; ``http://seedbox:8080/`` is a name and needs an explicit
+    opt-in. An address written as a name is still a name.
+    """
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    host = host.strip("[]").lower()
+    if host == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False  # a name is not an opt-in
+    return not _is_public(host)
+
+
 def _pinned_connection(scheme: str, ip: str, host: str, port: int, timeout: float):
     """An ``http.client`` connection that dials ``ip`` but speaks for ``host``.
 
@@ -480,18 +509,24 @@ def fetch(
 ) -> Response:
     """GET ``url`` with a size cap, a redirect cap and an SSRF policy.
 
-    ``allow_private=None`` means "the caller chose this URL": a private address
-    is allowed because the user typed it, and so are redirects within it (a
-    catalogue that redirects `/catalog` to `/catalog/` is normal). A redirect
-    *from* a public URL *into* private space is always refused. Pass ``False``
-    for URLs that came from a manifest or an index (never trusted).
+    ``allow_private=None`` opts in only when the URL *names* a private address
+    (:func:`chosen_private`) — the user typed ``127.0.0.1``, not a name that
+    happens to resolve there. Pass ``False`` for URLs that came from a manifest
+    or an index, which are never trusted.
+
+    Redirects are pinned to the origin host: a private origin may redirect
+    within itself (a catalog that sends `/catalog` to `/catalog/` is normal),
+    but not to a different private host, because that is the metadata-service
+    pivot. A public origin may redirect anywhere public, never into private
+    space.
 
     The validated address is the address dialled (see
     :func:`_pinned_connection`), so a DNS answer that changes between the check
     and the connection cannot redirect the request.
     """
     if allow_private is None:
-        allow_private = url_is_private(url)
+        allow_private = chosen_private(url)
+    origin_host = (urlsplit(url).hostname or "").lower()
 
     current = url
     for _hop in range(MAX_REDIRECTS + 1):
@@ -541,8 +576,13 @@ def fetch(
             tparts = urlsplit(target)
             if tparts.scheme not in ("http", "https"):
                 raise FetchError(f"refusing redirect to {target!r}", url=current)
-            if not allow_private and url_is_private(target):
+            target_host = (tparts.hostname or "").lower()
+            if target_host != origin_host and url_is_private(target):
                 raise FetchError(f"redirected to a private address: {tparts.hostname}", url=current)
+            if not allow_private and url_is_private(target):
+                raise FetchError(
+                    f"refusing redirect into private space: {tparts.hostname}", url=current
+                )
             current = target
             continue
 

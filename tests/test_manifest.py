@@ -75,23 +75,21 @@ def test_tofu_pin_and_mismatch(signing_key, files, tmp_path):
     store = tmp_path / "known_publishers.json"
     pub = _b64(bytes(signing_key.verify_key))
     m = _manifest(files, pub)
-    m["publisher"]["org"] = "acme"
     mf.sign_manifest(m, signing_key)
     mf.verify_manifest(m, tofu=True, tofu_store=store)  # first use pins
-    assert keys.get_pinned("acme", store) == pub
+    assert keys.get_pinned("test", store) == pub
 
     # a different publisher claiming the same org must fail loudly
     impostor = nacl.signing.SigningKey.generate()
     impostor_pub = _b64(bytes(impostor.verify_key))
     m2 = _manifest(files, impostor_pub)
-    m2["publisher"]["org"] = "acme"
     mf.sign_manifest(m2, impostor)
     with pytest.raises(keys.KeyMismatchError):
         mf.verify_manifest(m2, tofu=True, tofu_store=store)
 
     # deliberate rotation path
     mf.verify_manifest(m2, tofu=True, tofu_store=store, accept_new_key=True)
-    assert keys.get_pinned("acme", store) == impostor_pub
+    assert keys.get_pinned("test", store) == impostor_pub
 
 
 def test_sums_text_sorted(files):
@@ -274,3 +272,14 @@ def test_a_self_inconsistent_manifest_pins_nothing(signing_key, files, tmp_path)
     with pytest.raises(mf.VerificationError, match="revision mismatch"):
         mf.verify_manifest(m, tofu_store=store)
     assert not store.exists()
+
+
+def test_a_publisher_may_not_sign_another_orgs_namespace(signing_key, files):
+    """On first contact the unsigned index picks the model. This is what stops
+    it from also picking whose name the bytes are installed under."""
+    pub = _b64(bytes(signing_key.verify_key))
+    m = _manifest(files, pub)
+    m["publisher"]["org"] = "qwen"
+    mf.sign_manifest(m, signing_key)
+    with pytest.raises(mf.VerificationError, match="does not match the org"):
+        mf.verify_manifest(m, tofu=False)

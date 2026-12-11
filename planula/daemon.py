@@ -135,7 +135,13 @@ def token_file() -> Path:
 
 
 def _read_token() -> str | None:
-    return tokens.read(tokens.DAEMON_TOKEN)
+    try:
+        return tokens.read(tokens.DAEMON_TOKEN)
+    except tokens.TokenError:
+        # The client cannot fix an unreadable token file, and a traceback here
+        # would replace the server's own 401. Send nothing and let the daemon
+        # say "missing or invalid token".
+        return None
 
 
 # --- daemon -------------------------------------------------------------------
@@ -150,6 +156,29 @@ STATE_NAMES = {
 }
 
 
+def refuse_trust_root(root: Path) -> None:
+    """Refuse a download root that contains the keys, pins and tokens.
+
+    `--downloads ~/.planula` put the signing key, the TOFU store and the
+    control tokens inside the confined write surface, so a torrent whose
+    top-level directory was named `keys` could replace a pinned publisher.
+    The default (`~/.planula/downloads`) sits *inside* the state dir, which is
+    fine: only a root that reaches over the trust root is refused.
+    """
+    from . import keys
+
+    try:
+        trust = keys.current_home().resolve()
+        candidate = Path(root).expanduser().resolve()
+    except OSError:
+        return
+    if trust == candidate or trust.is_relative_to(candidate):
+        raise DaemonError(
+            f"refusing download root {candidate}: it contains {trust}, where the "
+            "publisher key, TOFU pins and tokens live — a torrent could overwrite them"
+        )
+
+
 class Daemon:
     def __init__(
         self,
@@ -160,9 +189,13 @@ class Daemon:
         download_root: Path | None = None,
         no_token: bool = False,
         dht: bool = True,
+        upnp: bool = True,
     ):
         self.ses = engine.make_session(
-            listen=listen, dht=dht, allow_private_webseeds=allow_private_webseeds
+            listen=listen,
+            dht=dht,
+            allow_private_webseeds=allow_private_webseeds,
+            upnp=upnp,
         )
         self.torrents: dict[str, dict[str, Any]] = {}  # id -> {handle, settled}
         self.lock = threading.Lock()
@@ -170,6 +203,7 @@ class Daemon:
         self.download_root = Path(
             download_root if download_root is not None else default_download_root()
         ).expanduser()
+        refuse_trust_root(self.download_root)
         self.bind_host = "127.0.0.1"
         self.started = time.time()
         self.stopping = threading.Event()
@@ -181,8 +215,10 @@ class Daemon:
         self._resume_requested: dict[str, Any] = {}  # tid -> handle
         self.auth_token: str | None = None
         self.no_token = no_token
+        self.allow_private_webseeds = allow_private_webseeds
         self._drain = False
         self._drain_deadline: float | None = None
+        self._sigterm = False
 
     # -- torrent operations (called from HTTP threads; libtorrent is thread-safe)
 
@@ -557,13 +593,14 @@ class Daemon:
         always been required. `--no-token` is the explicit, warned-about way
         out for a loopback-only dev node, and it is refused off loopback.
         """
+        self._refuse_public_ssrf_optout(host)
         if not netguard.is_loopback(host):
             if self.no_token:
                 raise DaemonError(
                     "--no-token is only allowed on loopback: an off-loopback control API "
                     "can write files and must be authenticated"
                 )
-            self.auth_token = tokens.ensure(tokens.DAEMON_TOKEN)
+            self.auth_token = self._ensure_token()
         elif self.no_token:
             print(
                 "planula daemon: WARNING: --no-token disables control-API authentication — "
@@ -577,8 +614,39 @@ class Daemon:
             # this mount can reach 127.0.0.1. A token that exists is required,
             # and one is created on first use — a fresh machine otherwise ran
             # with no control auth at all, while `planula web` never did.
-            self.auth_token = tokens.ensure(tokens.DAEMON_TOKEN)
+            self.auth_token = self._ensure_token()
         return self.auth_token
+
+    @staticmethod
+    def _ensure_token() -> str:
+        try:
+            return tokens.ensure(tokens.DAEMON_TOKEN)
+        except tokens.TokenError as e:
+            raise DaemonError(str(e)) from e
+
+    def _refuse_public_ssrf_optout(self, host: str) -> None:
+        """`--allow-private-webseeds` is process state, not a per-download choice.
+
+        It disables libtorrent's SSRF mitigation for every later download this
+        node runs — including ones started by another user of the web UI — and
+        it lets the unauthenticated catalog listing probe private addresses.
+        That is a testing flag, so it may not be set on a reachable bind, and
+        when it is set the operator is told what it turned off.
+        """
+        if not self.allow_private_webseeds:
+            return
+        if not netguard.is_loopback(host):
+            raise DaemonError(
+                "--allow-private-webseeds is refused on a bind other machines can reach: "
+                "it disables the private-address guard for every download and probe this "
+                "node makes, not just the one you are testing"
+            )
+        print(
+            "planula daemon: WARNING: --allow-private-webseeds disables the SSRF guard "
+            "for every download and probe this node runs — loopback testing only",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def run(self, host: str = "127.0.0.1", port: int = 7337) -> None:
         daemon = self
@@ -604,7 +672,16 @@ class Daemon:
                     self.headers.get("X-Planula-Token")
                     or self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
                 )
-                return bool(got) and secrets.compare_digest(got, daemon.auth_token)
+                if not got:
+                    return False
+                try:
+                    # compare_digest raises TypeError on non-ASCII str. That is
+                    # not an auth bypass, but it was an unauthenticated
+                    # traceback and a log-flood primitive outside the handler's
+                    # try, so it is a plain rejection instead.
+                    return secrets.compare_digest(got, daemon.auth_token)
+                except TypeError:
+                    return False
 
             def do_GET(self):
                 if reject := netguard.check(self, bind_host=daemon.bind_host, require_json=False):
@@ -721,7 +798,12 @@ class Daemon:
             # systemd and Docker stop with SIGTERM, then wait TimeoutStopSec /
             # stop_grace_period for fastresume. Without this handler the default
             # disposition kills the process before a single alert is pumped.
-            self.request_shutdown()
+            #
+            # Only set a flag: a signal handler runs in the main thread, which
+            # holds `self.lock` in a dozen places, so `request_shutdown()` here
+            # could deadlock the handler against itself and lose the resume
+            # data it exists to save. The loop below does the real work.
+            self._sigterm = True
 
         previous = None
         try:
@@ -730,6 +812,9 @@ class Daemon:
             previous = None  # not the main thread, or no SIGTERM on this platform
         try:
             while not self.stopping.is_set():
+                if self._sigterm and not self._drain:
+                    self._sigterm = False
+                    self.request_shutdown()
                 self.pump_once()
                 if self._drain:
                     if not self._resume_requested:
@@ -748,6 +833,49 @@ class Daemon:
 # --- client (used by the CLI) --------------------------------------------------
 
 
+def _origin(url: str) -> tuple[str, int | None] | None:
+    """(host, port) of a URL, or None when it does not parse.
+
+    ``$PLANULA_DAEMON`` is user input; a bad port there must not turn every
+    command into a traceback.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    return (parts.hostname or "").lower(), port
+
+
+def _token_goes_here(url: str) -> bool:
+    """Whether the control token may be attached to this URL.
+
+    The token is one shared secret per home, and it is the only auth off
+    loopback. Attaching it to whatever URL a command names meant one line —
+    `planula status --url http://203.0.113.9:7337` — disclosed it in cleartext.
+    It now goes to loopback, to the daemon pinned in `$PLANULA_DAEMON`, or over
+    TLS. For anything else, set `PLANULA_DAEMON` to that node first.
+    """
+    from urllib.parse import urlsplit
+
+    from . import netguard
+
+    if urlsplit(url).scheme == "https":
+        return True
+    host = urlsplit(url).hostname
+    if netguard.is_loopback(host):
+        return True
+    pinned = os.environ.get("PLANULA_DAEMON")
+    if not pinned:
+        return False
+    here = _origin(url)
+    return here is not None and _origin(pinned) == here
+
+
 def _request(
     base_url: str, method: str, path: str, body: dict | None = None, timeout: float = 10.0
 ):
@@ -756,10 +884,19 @@ def _request(
     url = base_url.rstrip("/") + path
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json"} if data else {}
-    if tok := _read_token():
+    if (tok := _read_token()) and _token_goes_here(url):
         headers["X-Planula-Token"] = tok
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers_, newurl):
+            raise DaemonError(
+                f"the control API redirected to {newurl}; refusing to follow it "
+                "with the token attached"
+            )
+
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
 
