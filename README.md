@@ -701,6 +701,7 @@ Flags that decide behaviour:
 | `keys/publisher.json` | Your Ed25519 private key. Back this up. |
 | `web.token`, `daemon.token` | Write tokens (mode `0600`), created on first use and reused across restarts |
 | `known_publishers.json` | TOFU pins: org → pinned pubkey and key id |
+| `revocations.json` | Revocations already seen, per catalog. Deleting it forgets them. |
 | `catalog/` | Index, manifests, torrents, verification reports, revocations, endorsements |
 | `downloads/` | Torrent payloads (still seeding) |
 | `resume/` | libtorrent fastresume data — safe to delete, costs a re-check |

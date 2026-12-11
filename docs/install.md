@@ -163,6 +163,7 @@ daemon or no catalog is normal on a fresh install.
 | `~/.planula/` | keys, catalog, downloads, torrent cache, TOFU pins | `PLANULA_HOME` |
 | `~/.planula/keys/publisher.json` | your Ed25519 secret key (mode `600`) | `PLANULA_HOME` |
 | `~/.planula/known_publishers.json` | pinned publisher keys (TOFU) | `PLANULA_HOME` |
+| `~/.planula/revocations.json` | revocations already seen, per catalog; deleting it forgets them | `PLANULA_HOME` |
 | `~/.planula/catalog/` | a local catalog, if you keep one | `PLANULA_CATALOG` |
 | `~/.planula/downloads/` | default `planula get` destination | `--dest` |
 | `~/.cache/huggingface/hub/` | HF cache landing zone | `HF_HOME` |
