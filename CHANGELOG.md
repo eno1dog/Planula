@@ -15,6 +15,21 @@ assets and the PyPI upload are cut from this commit; until they exist,
 
 ### Security
 
+- **A catalog entry must match the manifest it points at.** `get` resolved the
+  requested `org/model` to a manifest and checked the signature, but never
+  compared the signed `modelId`, revision or publisher key with what the index
+  claimed. A hostile catalog could serve a different model's genuine, correctly
+  signed manifest under the name you asked for, and every check would pass
+  because the signature really was valid. `catalog verify` already made those
+  comparisons; `get` did not. Both go through one `bind_entry()` now, and the
+  refusal names both the model you asked for and the one that was signed.
+- **A revocation is remembered.** The list is fetched from the catalog it
+  defends against, so a catalog that changed hands could answer
+  `{"revoked": []}` and a revoked key was valid again. Revocations seen on any
+  previous run are kept in `$PLANULA_HOME/revocations.json`; a later list can
+  add to them but never remove them. First contact can still hide a revocation
+  — the docs say so rather than implying otherwise.
+
 - **Webseeds are checked before libtorrent gets the torrent.** libtorrent's
   own `ssrf_mitigation` does not refuse an address literal: a manifest listing
   `http://127.0.0.1:11434/` was downloaded from loopback with the mitigation

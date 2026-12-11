@@ -163,3 +163,69 @@ def test_webseed_probe(packed, tmp_path, signing_key):
         assert report[0]["webseeds"][0]["ok"], report[0]["webseeds"]
     finally:
         srv.shutdown()
+
+
+def test_a_catalog_cannot_serve_another_models_manifest(packed, tmp_path):
+    """The signature is real; it just belongs to someone else."""
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    mfile = cdir / "manifests" / "acme__catmodel.json"
+    m = json.loads(mfile.read_text())
+    # Same org on purpose: the shape check already refuses a manifest whose
+    # modelId is outside the publisher's own namespace. The remaining hole is
+    # a *different model by the same publisher* served under this name.
+    m["modelId"] = "acme/other-model"
+    mfile.write_text(json.dumps(m))
+    with pytest.raises(cat.CatalogError, match="points at a manifest for"):
+        cat.resolve_manifest(str(cdir), "acme/catmodel")
+
+
+def test_a_catalog_cannot_swap_the_revision(packed, tmp_path):
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    index = json.loads((cdir / "index.json").read_text())
+    index["models"][0]["revision"] = "0" * 16
+    (cdir / "index.json").write_text(json.dumps(index))
+    with pytest.raises(cat.CatalogError, match="the index says revision"):
+        cat.resolve_manifest(str(cdir), "acme/catmodel")
+
+
+def test_a_catalog_cannot_swap_the_publisher_key(packed, tmp_path):
+    """Pinning is only meaningful if the catalog's entry names the same key."""
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    index = json.loads((cdir / "index.json").read_text())
+    index["models"][0]["keyId"] = "ed25519:sha256:" + "0" * 16
+    (cdir / "index.json").write_text(json.dumps(index))
+    with pytest.raises(cat.CatalogError, match="the index names publisher key"):
+        cat.resolve_manifest(str(cdir), "acme/catmodel")
+
+
+def test_a_revocation_seen_once_is_not_forgotten(packed, tmp_path):
+    """The list comes from the host it defends against; a later empty list
+    must not restore a revoked key."""
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    kid = json.loads((cdir / "index.json").read_text())["models"][0]["keyId"]
+    cat.revoke(cdir, kid, "key leaked")
+    assert any(e["keyId"] == kid for e in cat.load_revoked(str(cdir)))
+
+    # The catalog changes hands and answers with nothing revoked.
+    (cdir / "revoked.json").write_text('{"schemaVersion": 1, "revoked": []}')
+    assert any(e["keyId"] == kid for e in cat.load_revoked(str(cdir)))
+
+    # Deleting the file is the same trick with more steps.
+    (cdir / "revoked.json").unlink()
+    assert any(e["keyId"] == kid for e in cat.load_revoked(str(cdir)))
+
+
+def test_revocation_memory_is_per_catalog(packed, tmp_path):
+    first = tmp_path / "first"
+    cat.add(first, packed)
+    kid = json.loads((first / "index.json").read_text())["models"][0]["keyId"]
+    cat.revoke(first, kid, "key leaked")
+    cat.load_revoked(str(first))
+
+    second = tmp_path / "second"
+    cat.add(second, packed)
+    assert cat.load_revoked(str(second)) == []

@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlsplit
 from . import fsutil, netguard
 from . import manifest as mf
 from .keys import (
+    current_home,
     key_id,  # noqa: F401 (re-export convenience)
     key_id_of,
 )
@@ -158,6 +159,71 @@ def _parse_revoked(text: str, *, source: str) -> list[dict]:
     return entries
 
 
+REVOCATION_MEMORY = "revocations.json"
+
+
+def _source_key(catalog_source: str) -> str:
+    """One identity per catalog, for the local memory of its revocation list."""
+    if _is_url(catalog_source):
+        base = (
+            catalog_source
+            if catalog_source.endswith(INDEX_NAME)
+            else catalog_source.rstrip("/") + "/"
+        )
+        return base.rstrip("/")
+    p = Path(catalog_source).expanduser()
+    if p.name in (INDEX_NAME, REVOKED_NAME):
+        p = p.parent
+    return str(p.resolve())
+
+
+def _remember_revocations(source_key: str, entries: list[dict]) -> list[dict]:
+    """Union what the catalog says now with every revocation already seen.
+
+    The revocation list is served by the same host it defends against, so a
+    catalog that changes hands can answer `{"revoked": []}` and a client would
+    treat a revoked key as valid again. Once a revocation has been seen it is
+    kept here, and a later list can add to it but never take anything away.
+
+    This is not a signature and it does not authenticate first contact — a
+    catalog you have never met can still hide a revocation. It closes the
+    downgrade, which was possible silently on every request.
+    """
+    path = current_home() / REVOCATION_MEMORY
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    catalogs = data.get("catalogs")
+    if not isinstance(catalogs, dict):
+        catalogs = {}
+    known = catalogs.get(source_key)
+    if not isinstance(known, list):
+        known = []
+
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for entry in known + entries:
+        if not isinstance(entry, dict):
+            continue
+        kid = entry.get("keyId")
+        if not isinstance(kid, str) or not kid or kid in seen:
+            continue
+        seen.add(kid)
+        merged.append(entry)
+
+    if merged != known:
+        catalogs[source_key] = merged
+        data["catalogs"] = catalogs
+        try:
+            fsutil.atomic_write_json(path, data, mode=0o644)
+        except (OSError, ValueError):
+            pass  # an unwritable state dir must not fail a download
+    return merged
+
+
 def load_revoked(catalog_source: str) -> list[dict]:
     """The catalog's revocation list.
 
@@ -180,7 +246,7 @@ def load_revoked(catalog_source: str) -> list[dict]:
                 f"cannot read the catalog's revocation list at {url}: {e} — refusing to "
                 "continue without it"
             ) from e
-        return _parse_revoked(text, source=url)
+        return _remember_revocations(_source_key(catalog_source), _parse_revoked(text, source=url))
     p = Path(catalog_source).expanduser()
     if p.name == INDEX_NAME:
         path = p.parent / REVOKED_NAME  # local source named the index file
@@ -188,13 +254,15 @@ def load_revoked(catalog_source: str) -> list[dict]:
         path = p
     else:
         path = p / REVOKED_NAME
+    source_key = _source_key(catalog_source)
     if not path.exists():
-        return []  # this local catalog publishes no revocation list
+        # No list here, but a revocation seen on an earlier run still stands.
+        return _remember_revocations(source_key, [])
     try:
         text = _read(str(path))
     except (CatalogError, OSError, ValueError) as e:
         raise CatalogError(f"cannot read the revocation list {path}: {e}") from e
-    return _parse_revoked(text, source=str(path))
+    return _remember_revocations(source_key, _parse_revoked(text, source=str(path)))
 
 
 def is_revoked(key_id_value: str, revoked: list[dict]) -> dict | None:
@@ -273,6 +341,37 @@ def find_entry(index: dict, model_id: str) -> dict:
     )
 
 
+def bind_entry(entry: dict, manifest: dict, model_id: str) -> None:
+    """The index names a model; the manifest says which model it is.
+
+    A hostile catalog can serve any publisher's real, correctly signed manifest
+    under the name you asked for. Every signature check passes, because the
+    signature is genuine — it belongs to a different model. Nothing downstream
+    compares the requested name to the signed one, so it happens here, for
+    `get` and `catalog verify` alike.
+    """
+    signed_id = manifest.get("modelId")
+    if signed_id != model_id:
+        raise CatalogError(
+            f"the catalog's entry for {model_id!r} points at a manifest for "
+            f"{signed_id!r}. Refusing: a signature proves who signed these bytes, "
+            "not that they are the model you asked for."
+        )
+    revision = entry.get("revision")
+    if revision and revision != manifest.get("revision"):
+        raise CatalogError(
+            f"{model_id!r}: the index says revision {revision}, the manifest says "
+            f"{manifest.get('revision')} — the entry and the signed file disagree"
+        )
+    kid = key_id_of(manifest)
+    entry_kid = entry.get("keyId")
+    if entry_kid and kid and entry_kid != kid:
+        raise CatalogError(
+            f"{model_id!r}: the index names publisher key {entry_kid}, the manifest "
+            f"is signed by {kid} — the entry and the signed file disagree"
+        )
+
+
 def resolve_manifest(catalog_source: str, model_id: str) -> tuple[dict, dict, list[dict]]:
     """-> (manifest, index entry, revoked list). Caller must still verify."""
     index = load_index(catalog_source)
@@ -293,6 +392,7 @@ def resolve_manifest(catalog_source: str, model_id: str) -> tuple[dict, dict, li
         mf.check_shape(manifest)
     except mf.ManifestError as e:
         raise CatalogError(f"catalog manifest {manifest_path!r} is malformed: {e}") from e
+    bind_entry(entry, manifest, model_id)
     return manifest, entry, revoked
 
 
@@ -535,16 +635,8 @@ def verify(
                 raise CatalogError(
                     f"checks failed: manifest {manifest_path!r} is malformed: {e}"
                 ) from e
-            # consistency with the index
-            if m.get("modelId") != model_id:
-                raise CatalogError(
-                    f"modelId mismatch: index says {model_id}, manifest says {m.get('modelId')}"
-                )
-            if entry.get("revision") and entry.get("revision") != m.get("revision"):
-                raise CatalogError("revision mismatch between index and manifest")
-            kid = key_id_of(m)
-            if entry.get("keyId") and kid and entry["keyId"] != kid:
-                raise CatalogError("publisher keyId mismatch between index and manifest")
+            # consistency with the index, the same rule `get` applies
+            bind_entry(entry, m, model_id)
             check_not_revoked(m, revoked, hint=ROTATION_NOTE)
 
             # the checks suite (signature, license, payload paths, exec-risk,

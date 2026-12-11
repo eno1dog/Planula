@@ -73,7 +73,17 @@ manifests from the same publisher must use the same key.
 A catalog can also **revoke** a key. Revocation is checked before bytes move:
 `get` on a revoked publisher exits early, and `verify` fails. If the revocation
 list cannot be read — a 403, a parse error, a timeout on a remote catalog — the
-lookup fails closed rather than assuming the list is empty. Revocation is not
+lookup fails closed rather than assuming the list is empty.
+
+The list is served by the same catalog it defends against, which is a real
+limit and not a small one: a catalog that changes hands can answer
+`{"revoked": []}`. So every revocation a client has seen is kept in
+`$PLANULA_HOME/revocations.json`, and a later list can add to that memory but
+never take anything away — an empty or deleted `revoked.json` does not restore
+a key you already know was revoked. What it does not fix is first contact: a
+catalog you have never met can hide a revocation, and no signature on the list
+would help unless you already trust a key to sign it. Assume revocation works
+for catalogs you keep using, not for ones you just met. Revocation is not
 retroactive for bytes already on disk; it stops new installs through a catalog
 that carries the revocation list. It is also per key: a revoked publisher can
 mint a new key, which is a rotation, not a remediation, and the new key starts
