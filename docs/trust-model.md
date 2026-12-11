@@ -23,6 +23,77 @@ It does **not** prove that the publisher is honest, that the weights are safe to
 load, or that the license claim is true. A signature is an identity, not a
 character reference.
 
+## A hash is an equality operator
+
+`sha256(a) == sha256(b)` means one thing: the bytes are the same. It is not a
+statement about what those bytes *are*. Two failures get conflated because of
+that, and they need different answers:
+
+- **Substitution.** The signature is valid and by the right key, and the weights
+  are not the ones the model's name promises. Every check that compares a hash
+  to a hash passes. A re-quantisation, a fine-tune passed off as the base, a
+  checkpoint from an earlier or later training run — all of them sign perfectly.
+- **Impersonation.** The key is not the one that name belongs to. Hashing cannot
+  see this either; pinning is what addresses it (below).
+
+The identity of a model is three things — a name, a digest, and a history — and
+a digest is only the middle one. Planula does four things about the rest, all of
+them cheap, none of them a proof:
+
+1. **Packing is reproducible.** With `SOURCE_DATE_EPOCH` set, two people packing
+   the same directory produce byte-identical `.torrent`, `SHA256SUMS` and
+   `manifest.json`, signature included. That turns "we both packed it" into
+   something you can check rather than something you are told, and agreement
+   between independent packers is evidence that needs no trust in any one of
+   them. Without the variable the clock lands in the signed body and every pack
+   differs, which is why the variable exists at all.
+2. **A manifest has a full-strength identity.** `revision` is
+   `sha256(SHA256SUMS)[0:16]` — 64 bits, because it is also a cache directory
+   name. That is enough to name a slot and not enough to be an identity: 2^32 of
+   grinding finds a collision. `manifestDigest` is the SHA-256 of the canonical
+   signed body, so the thing an endorsement or a mirror comparison rests on is
+   256 bits.
+3. **A pack can name its upstream revision.** When the payload came from a
+   Hugging Face cache snapshot, the manifest records `repoId`, `commit` and the
+   path inside it; `--upstream org/name@<commit>` does the same by hand. A branch
+   moves and a commit does not. This is the field that answers "which revision of
+   which repository", and no digest can answer it.
+4. **The container can be read.** `planula identity` digests each model file's
+   **structure** (every tensor's name, shape and type, plus the declared
+   architecture) and its **tokenizer** (vocabulary and merge table), and
+   `--compare` says whether two copies agree.
+
+The asymmetry in (4) is the reason it is stated this way everywhere it appears:
+`different` is a fact — these are not the same model, whatever the file names
+say, and a payload with the right shapes and someone else's tokenizer is a
+substitution no signature would have caught. `same` is not proof. A
+re-quantisation produces the same shapes, and so does a different fine-tune of
+the same base.
+
+### What none of that does
+
+There is no offline check that proves a model *is* the model it claims to be,
+and the published proposals for one do not hold up:
+
+- **Behavioural lineage and watermarks.** Fine-tunes of one base share almost
+  all of their behaviour, so a lineage score cannot separate a legitimate
+  re-quantisation from a substitute. Watermark schemes that survive quantisation
+  report margins around 0.01, which is inside the noise of sampling, and the one
+  large-scale audit of activation watermarks found the null it relies on did not
+  hold out of distribution.
+- **Weight statistics.** Measured on two fine-tunes of the same base, weight
+  cosine similarity is 0.998; the same model at int4 scores 0.9945. The
+  substitute is *closer* to the original than the quantisation is, so no
+  threshold on weight statistics can separate them.
+- **Attestation and transparency logs.** Useful for a build artefact whose
+  builder you trust, and no help for weights: there is no reproducible build of
+  a training run, and a log entry says a file was uploaded, not what it contains.
+
+So a lineage claim has to come from a witness you already trust — the publisher's
+own history, someone who packed the same directory, a mirror you compare against.
+Planula's job is to make each of those comparisons possible and cheap, and to
+avoid claiming one it cannot make.
+
 ## Two signed payloads
 
 `pack` signs two things with the same key:
@@ -38,7 +109,9 @@ character reference.
 
 The `revision` is `sha256(sums text)[0:16]`. Identical file sets produce the
 same revision on every machine, and that value is also the Hugging Face cache
-snapshot id.
+snapshot id. It is 64 bits on purpose and it is a directory name, not an
+identity; `manifestDigest` is the 256-bit digest of the signed body, and it is
+what a comparison should use.
 
 Because a line-oriented digest can be forged with a filename containing a
 newline, payload paths are validated *before* the digest is trusted: no control
@@ -93,15 +166,9 @@ that carries the revocation list. It is also per key: a revoked publisher can
 mint a new key, which is a rotation, not a remediation, and the new key starts
 with no endorsements.
 
-Two things can be checked without trusting a hash at all: the **structure**
-(every tensor name, shape and type, plus the declared architecture) and the
-**tokenizer** (vocabulary and merges). `planula identity` prints both, and
-`--compare` says whether two copies agree. A mismatch is a substitution no
-signature would have caught, because a substituted model can be correctly
-signed. A match is not proof of identity — a re-quantisation produces the same
-shapes, and so does a fine-tune of the same base — but it is free, it needs no
-reference database, and it is the only signal here that does not rest on the
-hash being sound.
+Pinning decides *who* you are talking to. It says nothing about whether the
+bytes are the model the name promises; that gap and what can be done about it
+are in [A hash is an equality operator](#a-hash-is-an-equality-operator).
 
 ## What the transport is allowed to do
 
