@@ -516,12 +516,41 @@
     <p class="sub reveal">
       The case for open models is not only philosophical. It is about who can build on a
       model, what happens when one host decides you may not, and where the evidence about
-      risk actually comes from. Three pieces of reporting, two primary documents and one
-      study — each linked, each quoted from its own text.
+      risk actually comes from. The first two are from December 2026: a bill that would
+      register who downloads a covered model, and a draft that would let a regulator hold a
+      weight release. Then three pieces of reporting, two primary documents and one study
+      — each linked, each quoted from its own text.
     </p>
 
     <div class="reading">
       <article class="src reveal">
+        <p class="who">US House · TRACE Act · introduced 9 December 2026</p>
+        <h3><a href="https://gottheimer.house.gov/posts/release-gottheimer-moolenaar-introduce-bipartisan-legislation-to-stop-cybercriminals-from-using-open-source-ai-hacking-tools" rel="noopener">A bill to register who uploads and downloads a covered model</a></h3>
+        <p>Two representatives introduced the TRACE Act on 9 December. It would require
+          repositories such as Hugging Face and GitHub to identify anyone who uploads or
+          downloads powerful models, agents and offensive tools built in countries of
+          concern, with the Commerce Department writing the rules.
+          <a href="https://www.semafor.com/article/12/09/2026/bipartisan-duo-wants-to-trace-ai-model-use" rel="noopener">Semafor, which reported the plan first</a>,
+          says coverage would turn on a size and capability threshold, with fines of up to
+          $50,000 for a platform that does not comply and $10,000 for a user violation. No
+          text has been published yet, so which models it reaches is still undecided.</p>
+        <blockquote>If they host a Chinese model, they need to know who is using it.
+          <cite>Rep. John Moolenaar, sponsor</cite></blockquote>
+      </article>
+
+      <article class="src reveal" style="--d:.06s">
+        <p class="who">US House · SAFE AI Act discussion draft · 2 December 2026</p>
+        <h3><a href="https://sarajacobs.house.gov/news/press-releases/reps-sara-jacobs-celeste-maloy-don-beyer-release-discussion-draft-text-of-bold-bipartisan-ai-safety-legislation" rel="noopener">A draft that can stop a weight release, not only a deployment</a></h3>
+        <p>Three members released draft text that makes a frontier developer&rsquo;s safety
+          framework enforceable. Section 703 holds an irreversible weight release after a
+          findings letter until the safety office accepts a remediation plan. It is not a ban
+          on open weights: any restriction has to rest on the model&rsquo;s capabilities, and
+          startups and academic work are not generally covered.</p>
+        <blockquote>Rules for releasing model weights must account for foreseeable modification, the durability of safeguards, and the difficulty of reversing a release; restrictions under this provision must be based on the model&rsquo;s capabilities within a covered risk area.
+          <cite>SAFE AI Act draft, section-by-section summary of &sect;202</cite></blockquote>
+      </article>
+
+      <article class="src reveal" style="--d:.12s">
         <p class="who">NTIA · US Department of Commerce · July 2024</p>
         <h3><a href="https://www.ntia.gov/sites/default/files/publications/ntia-ai-open-model-report.pdf" rel="noopener">Dual-Use Foundation Models with Widely Available Model Weights</a></h3>
         <p>The report that set current US policy: no restrictions on publishing weights, because the evidence did not support them. It is also the clearest official statement of what open weights are <em>for</em>.</p>
@@ -529,7 +558,7 @@
           <cite>NTIA, executive summary</cite></blockquote>
       </article>
 
-      <article class="src reveal" style="--d:.07s">
+      <article class="src reveal" style="--d:.18s">
         <p class="who">TechCrunch · 29 July 2024</p>
         <h3><a href="https://techcrunch.com/2024/07/29/u-s-commerce-department-report-endorses-open-ai-models/" rel="noopener">New U.S. Commerce Department report endorses &lsquo;open&rsquo; AI models</a></h3>
         <p>The plain-language version of the same finding, for people who will not read a 100-page PDF: open weights widen who gets to build with these systems.</p>
@@ -537,7 +566,7 @@
           <cite>TechCrunch, summarising the report</cite></blockquote>
       </article>
 
-      <article class="src reveal" style="--d:.14s">
+      <article class="src reveal" style="--d:.24s">
         <p class="who">WIRED · 19 November 2025</p>
         <h3><a href="https://www.wired.com/story/us-needs-open-source-ai-model-intervention-china/" rel="noopener">The US Needs an Open Source AI Intervention to Beat China</a></h3>
         <p>Reporting on what happens when a country&rsquo;s builders depend on models they cannot keep: the weights can be withdrawn, the license can change, and the host can decide the terms after you have built on them.</p>
@@ -545,7 +574,7 @@
           <cite>Nathan Lambert, ATOM Project, quoted in WIRED</cite></blockquote>
       </article>
 
-      <article class="src reveal" style="--d:.21s">
+      <article class="src reveal" style="--d:.30s">
         <p class="who">The Guardian · 5 August 2025</p>
         <h3><a href="https://www.theguardian.com/technology/2025/aug/05/openai-meta-launching-free-customisable-ai-models" rel="noopener">OpenAI takes on Meta and DeepSeek with free and customisable AI models</a></h3>
         <p>Even the labs that once shipped only APIs now publish weights, because the ecosystem around a downloadable model is worth more than a metered one. The argument has moved from whether open weights exist to how they reach people.</p>
@@ -553,13 +582,13 @@
           <cite>The Guardian</cite></blockquote>
       </article>
 
-      <article class="src reveal" style="--d:.28s">
+      <article class="src reveal" style="--d:.36s">
         <p class="who">Kapoor et al. · arXiv 2403.07918 · 2024</p>
         <h3><a href="https://arxiv.org/abs/2403.07918" rel="noopener">On the Societal Impact of Open Foundation Models</a></h3>
         <p>A multi-author assessment of what open weights actually change. Its finding is narrower and more useful than either side of the debate: most marginal risk comes from capabilities that already exist elsewhere, while the benefits — outside scrutiny, independent evaluation, competition — depend on the weights being downloadable.</p>
       </article>
 
-      <article class="src reveal" style="--d:.35s">
+      <article class="src reveal" style="--d:.42s">
         <p class="who">Mozilla · 30 July 2025</p>
         <h3><a href="https://blog.mozilla.org/netpolicy/2025/07/30/open-by-design-how-nations-can-compete-in-the-age-of-ai/" rel="noopener">Open by Design: How Nations Can Compete in the Age of AI</a></h3>
         <p>A year later, the policy argument has moved from permission to competition: if the ecosystem concentrates, the models, the compute and the terms all belong to the same few firms. Mozilla&rsquo;s point is that openness has to reach the whole stack, not just the weights.</p>
