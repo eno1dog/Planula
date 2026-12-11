@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: false   # never cancel a deploy mid-flight
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -32,21 +32,9 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --group docs
       - run: uv run mkdocs build --strict
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
 
-  deploy:
-    name: deploy to GitHub Pages
-    needs: [build]
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write       # push to Pages
-      id-token: write    # OIDC handshake with the Pages service
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+# No deploy job on purpose. planula.dev is a Cloudflare Pages project built by
+# scripts/deploy_site.sh, and mkdocs.yml sets site_url to it, so a second copy
+# on GitHub Pages would be a mirror whose canonical URLs and asset links all
+# leave the host. This workflow is the strict-build gate; publishing stays in
+# one place.

@@ -345,7 +345,7 @@ own signature.
 | `invalid-publisher` | Compare owner / repo / workflow filename / environment against the PyPI record, character for character. The workflow file must be `release.yml`, not a reusable workflow. |
 | `400 File already exists` | The version is taken. Bump the version; never `--skip-existing` on PyPI. |
 | Wheel installs but `planula web` 500s | `webui.html` missing from the wheel. Fix `[tool.hatch.build.targets.wheel]` and re-release. |
-| Docs deploy 404s | Settings → Pages → Source must be **GitHub Actions**; `github-pages` environment must allow `main`. |
+| `planula.dev` serves an old build | Deploys are manual: run `./scripts/deploy_site.sh`, then compare the `planula-build` meta tag with the commit you meant to ship. The `Docs` workflow builds strictly but does not publish; GitHub Pages is not used. |
 | Container smoke test fails on arm64 | libtorrent wheel missing for that platform. Check the resolver output before assuming the Dockerfile is wrong. |
 
 ---
