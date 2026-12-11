@@ -110,6 +110,7 @@ Every stage where bytes exist can run the same checks. `pack` writes the report;
 | `safetensors-format` | Out-of-bounds or overlapping tensor regions, hostile header sizes. |
 | `json-format` | Config or tokenizer JSON that does not parse. |
 | `file-sizes` | Manifest/reality drift. |
+| `payload-digest` | The bytes on disk are not the bytes the signed file list describes — including a file inside the signed tree that the manifest never names. `skip` when there is no content directory; `get` records a pass only for bytes it hashed itself. |
 | `chat-template` | Advisory: a chat template is present. |
 | `torrent-match` | A catalog torrent that does not match the signed manifest: btih/btmh and the file list are compared, and "no hash in the magnet" is a failure. |
 | `webseed-floor` | A webseed that is dead, ignores Range, or serves the wrong root. |
@@ -230,9 +231,9 @@ Three are worth knowing before you put `planula web` behind a public proxy:
   copy the entry you trust into that file, or fetch once from a catalog you
   control. Every later key change is a hard failure without `--accept-new-key`.
 - **Only an address you typed counts as your choice.** `planula get --catalog
-  http://10.0.0.5:8080/catalog/` and `http://localhost:8080/catalog/` reach a
+  http://10.0.0.5:7339/catalog/` and `http://localhost:7339/catalog/` reach a
   private address without a flag, because the URL names one. A *hostname* that
-  merely resolves there — `http://seedbox:8080/catalog/` — is refused: the DNS
+  merely resolves there — `http://seedbox:7339/catalog/` — is refused: the DNS
   answer is the name owner's choice, and honouring it would let whoever owns an
   A record use your node as a proxy into your LAN. Keep catalogs you do not
   control on public hosts, and use an address literal for the ones you do.

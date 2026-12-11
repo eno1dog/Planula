@@ -408,7 +408,9 @@ def web(
         "It is on by default, which changes state on the router for the life of the process.",
     ),
     downloads: Path = typer.Option(
-        None, "--downloads", help="Where downloads land (default: ~/.planula/downloads)"
+        None,
+        "--downloads",
+        help="Where downloads land (default: $PLANULA_DOWNLOADS or ~/.planula/downloads)",
     ),
     listen: str = typer.Option("0.0.0.0:6881", "--listen", help="BitTorrent listen interface:port"),
     bind_interface: str = typer.Option(

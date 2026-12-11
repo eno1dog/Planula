@@ -53,6 +53,14 @@ Say it plainly, because the failure mode of privacy tooling is confidence:
 - **Anything that is not Planula.** The flag does not touch your browser, your
   shell, or another torrent client.
 
+## By platform
+
+| Platform | What binding costs | What to watch |
+|---|---|---|
+| Linux | `SO_BINDTODEVICE`; the *userspace* bind in `doctor --egress` needs `CAP_NET_RAW`, libtorrent's own binding does not | Interfaces are names (`wg0`, `tun0`), which do not churn |
+| macOS | `IP_BOUND_IF` with the interface index; no extra privilege | `utun*` numbers are reassigned on reconnect — a stale `utun3` may be a different tunnel, or none. The egress check tells you which |
+| Windows | The adapter GUID (`{8-4-4-4-12}`) or a name `if_nameindex()` returns | Binding by friendly name is **unverified on Windows**. If the interface does not come up the session refuses instead of using the default route, but the bytes on the wire have not been checked there — run `doctor --egress` before trusting it |
+
 ## If you need an enforced boundary
 
 A network namespace or a container is the only thing that actually enforces

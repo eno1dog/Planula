@@ -2,7 +2,7 @@
 # optional range-capable webseed and an optional headless seeder.
 #
 #   export PLANULA_TOKEN="$(openssl rand -hex 16)"
-#   docker compose up -d                 # web node -> http://localhost:8080
+#   docker compose up -d                 # web node -> http://localhost:7339
 #   docker compose --profile seed up -d  # add a BEP 19 webseed on :7338
 #   docker compose up -d daemon          # headless daemon instead of web
 #
@@ -49,7 +49,7 @@ services:
       - --bind
       - 0.0.0.0
       - --port
-      - "8080"
+      - "7339"
       - --catalog
       - /data/catalog
       - --downloads
@@ -59,13 +59,13 @@ services:
     environment:
       <<: *env
       PLANULA_TOKEN: ${PLANULA_TOKEN:?set PLANULA_TOKEN (e.g. openssl rand -hex 16)}
-      PLANULA_HEALTH_URL: http://127.0.0.1:8080/api/version
+      PLANULA_HEALTH_URL: http://127.0.0.1:7339/api/version
     ports:
       # Loopback only, on purpose: this is the write API plus the catalog.
       # Put Caddy (packaging/Caddyfile) or nginx in front for TLS. Binding
-      # 8080:8080 would also publish it on every interface, where the token
+      # 7339:7339 would also publish it on every interface, where the token
       # is the only thing between the internet and the publish endpoint.
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:7339:7339"
       # Peer port stays published on all interfaces: a swarm node that cannot
       # accept inbound connections is a leech, not a seed. This port speaks
       # BitTorrent, not Planula's API, so there is nothing to authenticate.

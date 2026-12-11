@@ -6,7 +6,7 @@
 # The web UI sets its own security headers where it can; these cover the
 # static catalog responses too.
 #
-# Scope of this file: exactly one upstream, 127.0.0.1:8080. Do not add a
+# Scope of this file: exactly one upstream, 127.0.0.1:7339. Do not add a
 # reverse_proxy to 127.0.0.1:7337 — that is the daemon control API; it is
 # token-gated off loopback, but it is meant to be reachable only by local
 # clients, and putting it on the internet adds surface for no benefit.
@@ -39,7 +39,7 @@ planula.example.com {
 	}
 
 	# Write endpoints are token-protected in the app; TLS is the other half.
-	reverse_proxy 127.0.0.1:8080 {
+	reverse_proxy 127.0.0.1:7339 {
 		header_up X-Forwarded-Proto {scheme}
 		flush_interval -1
 	}

@@ -35,7 +35,7 @@ license question, not a piracy one: Apache-2.0, MIT and BSD allow it outright,
 and Llama, Gemma and Qwen allow it with conditions. Planula refuses licenses
 that are not on an SPDX allowlist, and requires `--allow-restricted` plus the
 upstream LICENSE and NOTICE before it will pack a conditional one. The license
-is a required manifest field, a license outside that list is refused, and twelve checks run
+is a required manifest field, a license outside that list is refused, and thirteen checks run
 between the swarm and your disk.
 
 ## What you get
@@ -47,7 +47,7 @@ between the swarm and your disk.
 | **A verified landing zone** | Zero-copy hardlinks into the Hugging Face cache, optional zero-copy Ollama import, plus llama.cpp and LM Studio paths. |
 | **Seeding by default** | `planula get` keeps seeding when it finishes. A daemon keeps transfers alive between commands and resumes from fastresume. |
 | **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirroring needs no permission and a mirror is as authoritative as the original. |
-| **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, torrent btih, webseed range probes. |
+| **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, webseed range probes. |
 | **Community endorsements** | Ed25519 signatures binding `{modelId, revision, checksDigest}`: a second key saying it ran the checks on these exact bytes. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
 
 ## How the pieces fit

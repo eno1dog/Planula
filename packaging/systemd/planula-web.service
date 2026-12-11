@@ -35,7 +35,7 @@ EnvironmentFile=-/etc/planula/web.env
 # If you must expose it directly, keep PLANULA_TOKEN set and serve TLS yourself.
 ExecStart=/usr/local/bin/planula web \
     --bind 127.0.0.1 \
-    --port 8080 \
+    --port 7339 \
     --catalog /var/lib/planula/catalog \
     --downloads /var/lib/planula/downloads \
     --listen 0.0.0.0:6881

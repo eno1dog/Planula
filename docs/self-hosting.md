@@ -80,7 +80,7 @@ uv tool install git+https://github.com/eno1dog/Planula   # until 0.1.0 is on PyP
 export PLANULA_HOME=/srv/planula
 planula catalog init "$PLANULA_HOME/catalog"
 planula web --catalog "$PLANULA_HOME/catalog" --bind 0.0.0.0 --port 7339
-# write token: /srv/planula/web.token (mode 0600)
+# write token: /srv/planula/web.token (0600)
 ```
 
 The write token is generated on first use and kept in
@@ -90,7 +90,7 @@ reachable. Restarts do not invalidate the browser session. Paste it into the
 UI's **this node** panel; the browser stores it locally and shows an unlock
 banner when a write is refused. `--token` (or `$PLANULA_TOKEN`) replaces the
 generated value — use that when the token is provisioned by a secret manager
-rather than read off disk. `--no-token` disables writes auth with a warning and
+rather than read off disk. `--no-token` disables write auth with a warning and
 is for a throwaway local instance only.
 
 Then use Caddy or nginx for TLS. The token protects the write actions
@@ -209,7 +209,7 @@ each release:
 tar --zstd -cf catalog-$(date -u +%Y.%m.%d).tar.zst catalog
 sha256sum catalog-*.tar.zst > SHA256SUMS.txt
 gh release create "catalog-$(date -u +%Y.%m.%d)" ./*.tar.zst SHA256SUMS.txt \
-  --repo eno1dog/catalog --generate-notes
+  --repo <your-org>/<your-catalog-repo> --generate-notes
 ```
 
 Serving the catalog over IPFS is fine (a few hundred KB of JSON); do not put
@@ -218,7 +218,8 @@ weights on IPFS. The torrent swarm already does that job better.
 ## Updating
 
 ```bash
-uv tool upgrade planula          # or: docker compose pull && docker compose up -d
+uv tool install --force git+https://github.com/eno1dog/Planula   # until 0.1.0 is on PyPI
+# or: docker compose pull && docker compose up -d
 planula doctor
 systemctl restart planula-web     # systemd installs
 ```

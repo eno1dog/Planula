@@ -39,6 +39,7 @@ planula [--version] <command> [options]
 |---|---|
 | `--version`, `-V` | Print `planula <version>` and exit. |
 | `--help` | Command help. |
+| `--install-completion`, `--show-completion` | Shell completion for bash, zsh, fish or PowerShell. |
 
 ## `keygen`
 
@@ -76,7 +77,8 @@ its own suite must not be published.
 ## `seed`
 
 ```bash
-planula seed TORRENT [--save-path DIR] [--bind ADDR] [--port PORT] [--bind-interface DEVICE]
+planula seed TORRENT [--save-path DIR] [--bind ADDR] [--port PORT]
+             [--bind-interface DEVICE] [--no-upnp]
 ```
 
 `--save-path` is the directory that *contains* the torrent's top-level name, not
@@ -109,7 +111,7 @@ planula get SOURCE [options]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--dest` | `~/.planula/downloads/<org>__<name>` | Download directory. The id folder needs a manifest; a magnet has no id yet, so it lands in `~/.planula/downloads` under the torrent's own name. |
+| `--dest` | `$PLANULA_DOWNLOADS/<org>__<name>` (`~/.planula/downloads` when unset) | Download directory. The id folder needs a manifest; a magnet has no id yet, so it lands in `~/.planula/downloads` under the torrent's own name. |
 | `--manifest` | inferred | Manifest to verify against. Inferred from the catalog or from `manifest.json` next to the torrent. |
 | `--peer` | none | Direct peer `host:port`. Repeatable. |
 | `--no-seed` | off | Exit after download instead of seeding. |
@@ -198,8 +200,8 @@ the new file.
 
 ```bash
 planula daemon [--bind 127.0.0.1] [--port 7337] [--listen 0.0.0.0:6881]
-               [--downloads DIR] [--allow-private-webseeds] [--no-dht]
-               [--no-token] [--no-upnp]
+               [--downloads DIR] [--bind-interface DEVICE] [--allow-private-webseeds]
+               [--no-dht] [--no-token] [--no-upnp]
 planula status [--json] [--url http://127.0.0.1:7337]
 planula stop TORRENT_ID [--remove] [--url ...]
 ```
@@ -213,7 +215,7 @@ one way to point at a daemon on another port.
 | `--port` | `7337` | Control API port. |
 | `--listen` | `0.0.0.0:6881` | Peer interface and port. |
 | `--bind-interface` | none | Pin libtorrent's listening socket and outgoing connections to one network device (a VPN `utun*`/`wg*`, for example). UPnP, NAT-PMP and LSD are off in this mode, and a device that does not exist refuses the start instead of falling back to the default route. Does not cover webseed or catalog fetches — [what it does and does not cover](privacy.md). |
-| `--downloads` | `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
+| `--downloads` | `$PLANULA_DOWNLOADS` or `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
 | `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter for this process. |
 | `--no-dht` | off | Do not join the DHT. Trackers and direct peers still work. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
@@ -251,7 +253,9 @@ consistent. `--no-token` is refused off loopback and warns on it.
 
 ```bash
 planula web [--catalog DIR] [--port 7339] [--bind 127.0.0.1]
-            [--token TOKEN | --no-token]
+            [--downloads DIR] [--token TOKEN | --no-token]
+            [--listen 0.0.0.0:6881] [--bind-interface DEVICE]
+            [--allow-private-webseeds] [--no-dht] [--no-upnp]
 ```
 
 Serves the UI, the embedded daemon, and `/catalog/` from the same process.
@@ -265,7 +269,7 @@ Nothing about your library is published: the announce is the torrent's infohash.
 | Option | Default | Meaning |
 |---|---|---|
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog to serve. Must contain `index.json`. |
-| `--downloads` | `~/.planula/downloads` | Where UI downloads land. |
+| `--downloads` | `$PLANULA_DOWNLOADS` or `~/.planula/downloads` | Where UI downloads land. |
 | `--bind` | `127.0.0.1` | Use `0.0.0.0` to share on the LAN. |
 | `--port` | `7339` | HTTP port. |
 | `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on first use and reused across restarts, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
@@ -279,13 +283,13 @@ Nothing about your library is published: the announce is the torrent's infohash.
 Anyone can then use your node as their catalog:
 
 ```bash
-planula get org/model --catalog http://10.0.0.5:8080/catalog/
+planula get org/model --catalog http://10.0.0.5:7339/catalog/
 ```
 
 A catalog URL must name an address, not a name that resolves to one: a
 hostname's DNS answer is the name owner's choice, not yours, so
-`http://seedbox:8080/catalog/` is refused while `http://10.0.0.5:8080/catalog/`
-and `http://localhost:8080/catalog/` work. Add a hosts entry is not enough —
+`http://seedbox:7339/catalog/` is refused while `http://10.0.0.5:7339/catalog/`
+and `http://localhost:7339/catalog/` work. Add a hosts entry is not enough —
 the point is that only what you typed counts.
 
 ## `webseed`
@@ -308,7 +312,7 @@ list it in `PLANULA_ALLOWED_HOSTS`; an IP literal always works.
 planula doctor [--json] [--bind-interface DEVICE] [--egress]
 ```
 
-Checks Python, libtorrent and v2 support, PyNaCl, RFC 8785, the installed
+Checks Python, libtorrent and v2 support, PyNaCl, RFC 8785, Typer, Rich, the installed
 `planula` entry point (by running it), the state directory, free disk, the HF
 cache filesystem, a publisher key, a catalog, a running daemon, Ollama, and the
 default ports. Exit code `1` if any check fails;
@@ -361,10 +365,10 @@ Prints the parsed metadata as JSON.
 | `PLANULA_HOME` | `~/.planula` | State root: keys, downloads, daemon, default catalog. |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for `get`, `verify`, `catalog`, and `web`. |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon URL for `status`, `stop`, and `get`. |
-| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get` and `daemon`; a `--dest` outside the daemon's root is refused. `web` takes `--downloads`. |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get`, `daemon` and `web`; `--dest`/`--downloads` win. A `--dest` outside the daemon's root is refused. |
 | `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: read from (or created in) `$PLANULA_HOME/web.token`. |
-| `PLANULA_ALLOWED_HOSTS` | the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
-| `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`. |
+| `PLANULA_ALLOWED_HOSTS` | `localhost`, `127.0.0.1`, `::1`, the machine hostname, the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
+| `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`; `HF_HUB_CACHE` wins when both are set. |
 
 ## Ports
 

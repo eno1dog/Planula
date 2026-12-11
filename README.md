@@ -70,7 +70,7 @@ Planula is that safe way to get the bytes, as one CLI:
 | Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
 | Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
 | Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
-| Safety | 12 checks: signature, license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, chat template, btih, webseed range |
+| Safety | 13 checks: signature, license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, payload digest, chat template, btih, webseed range |
 | Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
 | Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
 
@@ -182,12 +182,12 @@ docker run --rm -it \
   -v planula-data:/data \
   -v "$PWD:/models" \
   ghcr.io/eno1dog/planula:latest \
-  get acme/qwen3-1.7b-gguf --catalog http://192.168.1.20:8080/catalog/
+  get acme/qwen3-1.7b-gguf --catalog http://192.168.1.20:7339/catalog/
 ```
 
 The image installs the locked dependency set, then the wheel with `--no-deps`,
 runs under `init`, carries no compiler, and has a healthcheck defined. See
-[install](https://github.com/eno1dog/Planula/blob/main/docs/install.md#container).
+[install](https://github.com/eno1dog/Planula/blob/main/docs/install.md#docker).
 
 </details>
 
@@ -485,7 +485,7 @@ catalog host, and downloader.
 
 A valid signature proves *who published*, not *what they published*. A
 compromised or lazy publisher can sign a pickle, a traversal path, or a
-mislabelled file. So every model runs a 12-check suite at every stage where
+mislabelled file. So every model runs a 13-check suite at every stage where
 bytes exist.
 
 | Check | Catches |
@@ -499,6 +499,7 @@ bytes exist.
 | `safetensors-format` | Hostile headers: absurd lengths, out-of-bounds or overlapping regions |
 | `json-format` | Unparseable `config.json` and friends |
 | `file-sizes` | Manifest/reality drift |
+| `payload-digest` | The bytes on disk are not the bytes in the signed file list — including a file inside the signed tree that the manifest does not name. `skip` when there is no content directory; `get` records a pass only for bytes it hashed itself. |
 | `torrent-match` | A swapped `.torrent` (btih vs. signed manifest) |
 | `webseed-floor` | Dead zero-peer swarms, wrong-root mirrors (size cross-check via Range) |
 | `chat-template` | Advisory: a GGUF with no chat template is awkward to run |
@@ -548,8 +549,8 @@ planula get acme/qwen3-1.7b-gguf --min-endorsements 2
 ## The web UI
 
 ```bash
-planula web --catalog ./catalog --downloads ./downloads --port 8080
-# open http://localhost:8080
+planula web --catalog ./catalog --downloads ./downloads --port 7339
+# open http://localhost:7339
 ```
 
 One process serves the UI, an embedded daemon, and `/catalog/`. Three tabs:
@@ -563,9 +564,9 @@ One process serves the UI, an embedded daemon, and `/catalog/`. Three tabs:
 Sharing beyond localhost:
 
 ```bash
-planula web --bind 0.0.0.0 --port 8080
-# planula web 0.1.0 on http://0.0.0.0:8080
-#   write token: /home/you/.planula/web.token (mode 0600)
+planula web --bind 0.0.0.0 --port 7339
+# planula web 0.1.0 on http://0.0.0.0:7339
+#   write token: /home/you/.planula/web.token (0600)
 ```
 
 Writes are token-gated on every bind, loopback included: `127.0.0.1` does not
@@ -584,7 +585,7 @@ loopback development machine.
 `stop`. Reads stay public, so anyone can use your node as their catalog:
 
 ```bash
-planula get acme/qwen3-1.7b-gguf --catalog http://192.168.1.20:8080/catalog/
+planula get acme/qwen3-1.7b-gguf --catalog http://192.168.1.20:7339/catalog/
 ```
 
 Put TLS in front before exposing it. `packaging/Caddyfile` is a ready
@@ -595,7 +596,7 @@ reverse-proxy config.
 ### Docker Compose (fastest)
 
 ```bash
-docker compose up -d                  # web node on :8080 (UI + embedded daemon + catalog)
+docker compose up -d                  # web node on :7339 (UI + embedded daemon + catalog)
 docker compose --profile seed up -d   # + range-capable webseed on :7338
 
 # no browser? swap the UI for a headless daemon (both want port 6881):
@@ -655,12 +656,12 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
-| `planula verify TARGET` | Run the 12-check suite on a catalog id, packed dir, or downloaded dir. |
+| `planula verify TARGET` | Run the 13-check suite on a catalog id, packed dir, or downloaded dir. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
 | `planula status [--json]` | Torrents with ids, rates, peers, states. |
 | `planula stop ID [--remove]` | Pause a torrent; the id may be a unique prefix. |
-| `planula web [--catalog DIR] [--token T]` | Web UI + embedded daemon + catalog server on :8080. |
+| `planula web [--catalog DIR] [--token T]` | Web UI + embedded daemon + catalog server on :7339. |
 | `planula webseed DIR [--port 7338]` | Range-capable BEP 19 webseed for self-hosting. |
 | `planula info PATH` | Torrent or manifest metadata as JSON. |
 | `planula doctor [--json]` | 16 installation checks. |
@@ -676,7 +677,7 @@ Flags that decide behaviour:
 | `--require-manifest` | `get` | Exit 1 instead of downloading unverified |
 | `--allow-pickle` | `get` | Permit exec-risk files (refused by default) |
 | `--no-seed` | `get` | Exit after download |
-| `--allow-private-webseeds` | the same five | Permit loopback/private webseeds, which a LAN mirror needs (it turns off the outbound SSRF filter). Refused on a reachable bind, and by `get` when a daemon owns the transfer |
+| `--allow-private-webseeds` | `get`, `seed`, `verify`, `endorse`, `daemon`, `web`, `catalog verify` | Permit loopback/private webseeds, which a LAN mirror needs (it turns off the outbound SSRF filter). Refused on a reachable bind, and by `get` when a daemon owns the transfer |
 | `--no-upnp` | `get`, `seed`, `daemon`, `web` | Do not ask the router to forward the port (UPnP/NAT-PMP is on by default) |
 | `--bind-interface` | the same four | Pin libtorrent's sockets to one device (a VPN). UPnP/NAT-PMP/LSD off, missing device refuses the start. Webseed and catalog fetches are *not* covered — [details](https://planula.dev/docs/privacy/) |
 | `--v2-only` | `pack` | Pure v2 torrent |
@@ -689,7 +690,7 @@ Flags that decide behaviour:
 | `PLANULA_HOME` | `~/.planula` | Keys, catalog, downloads, TOFU pins, fastresume |
 | `PLANULA_CATALOG` | `$PLANULA_HOME/catalog` | Default catalog for every command that takes `--catalog` |
 | `PLANULA_DAEMON` | `http://127.0.0.1:7337` | Daemon control URL |
-| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get` and `daemon`; `--dest` outside the daemon's root is refused. `web` takes `--downloads` |
+| `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get`, `daemon` and `web`; `--dest`/`--downloads` win, and a `--dest` outside the daemon's root is refused |
 | `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: read from (or created in) `$PLANULA_HOME/web.token` (0600); `--no-token` opts out |
 | `PLANULA_ALLOWED_HOSTS` | bind address | Extra `Host` values the node answers, for a proxy in front |
 | `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Where the HF landing zone writes |
@@ -709,7 +710,7 @@ Flags that decide behaviour:
 | 6881 tcp/udp | Peer traffic (BitTorrent + uTP) |
 | 7337 | Daemon control API (loopback JSON) |
 | 7338 | `planula webseed` HTTP |
-| 8080 | `planula web` HTTP (UI + `/catalog/`) |
+| 7339 | `planula web` HTTP (UI + `/catalog/`) |
 
 ## Security model and non-goals
 
@@ -767,7 +768,8 @@ planula/            the package — manifest, keys, checks, torrent, engine,
                     daemon, web, webseed, hf_cache, ollama_runner, catalog
 tests/              unit + loopback integration tests (`-m "not network"`)
 docs/               MkDocs Material site (strict build); reference/ = design record
-scripts/            check_release.py — the release gate
+scripts/            check_release.py (release gate), make_badges.py, build_site.py,
+                    deploy_site.sh, check_actions_pinned.py
 packaging/          Homebrew formula, systemd units, Caddyfile, PyInstaller spec
 .github/workflows/  ci, release, codeql, scorecard, docs, container, testpypi
 ```

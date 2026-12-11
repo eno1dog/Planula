@@ -19,7 +19,10 @@ ollama run my-model
 
 - Modelfile: `FROM` (required), `PARAMETER` (num_ctx, temperature, …), `TEMPLATE` (Go templates `{{ .System }} {{ .Prompt }}`), `SYSTEM`, `LICENSE`, `MESSAGE`.
 - Ollama does **not** quantize on import (quantize first with `llama-quantize`). `ollama show --modelfile <model>` dumps a reconstructable Modelfile.
-- **`ollama create` copies the file into its blob store** (doubles disk unless cleaned) — no documented import-without-copy.
+- **`ollama create` copies the file into its blob store unless the blob is already
+  there.** Planula pre-links the GGUF at `blobs/sha256-<digest>` first, so `create`
+  finds it and skips the copy (probed on ollama 0.40.15: the hardlink survives and
+  `nlink` stays 2). A cross-device landing falls back to a copy.
 
 ## 2. LM Studio
 

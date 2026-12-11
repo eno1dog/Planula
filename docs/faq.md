@@ -67,8 +67,9 @@ model as Apache-2.0. Restricted licenses (`Llama-Community-License`,
 upstream `LICENSE`/`NOTICE` files inside the payload. Everything else is
 refused.
 
-If the license is wrong in a catalog entry, that is a metadata bug: open a
-catalog report.
+If the license is wrong in a catalog entry, that is a metadata bug: tell the
+catalog's operator — a pull request against the catalog repository is the usual
+route.
 
 ## Why does `get` refuse a `.bin` or `.pt` file?
 
@@ -79,8 +80,9 @@ GGUF. A signature proves who packed it, not that loading it is safe.
 ## Can I use this with Ollama, LM Studio, or llama.cpp?
 
 Yes. `--runner hf` (the default) hardlinks the verified files into the Hugging
-Face cache, and prints hints for llama.cpp and LM Studio. `--runner ollama`
-imports GGUF packs with a zero-copy hardlink and `ollama create`.
+Face cache and prints the `llama-server -m …` command for the landed snapshot;
+LM Studio can be pointed at that same directory. `--runner ollama` imports GGUF
+packs with a zero-copy hardlink and `ollama create`.
 `--runner hf,ollama` does both. Safetensors cannot go to Ollama; it speaks GGUF.
 
 ## Does it work without a tracker?

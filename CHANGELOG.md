@@ -9,7 +9,9 @@ changes are called out explicitly.
 
 ## [0.1.0] — 2026-12-10
 
-First public release: the whole loop, end to end.
+First public release: the whole loop, end to end. The tag, the release
+assets and the PyPI upload are cut from this commit; until they exist,
+`uv tool install git+https://github.com/eno1dog/Planula` is the install channel.
 
 ### Security
 
@@ -88,7 +90,7 @@ First public release: the whole loop, end to end.
 - HTTP request bodies with `Transfer-Encoding: chunked` are refused; the size
   cap cannot be enforced without a `Content-Length`.
 - The private-address opt-in for outbound fetches is now the address you typed,
-  not a DNS answer. `http://10.0.0.5:8080/catalog/` and `localhost` work without
+  not a DNS answer. `http://10.0.0.5:7339/catalog/` and `localhost` work without
   a flag; a hostname that merely resolves privately is refused, so a catalog
   domain cannot turn a client into a proxy into its LAN. Redirects are pinned to
   the origin host, so a private catalog cannot bounce to the metadata service.
@@ -190,8 +192,8 @@ First public release: the whole loop, end to end.
   API; downloads survive the CLI exiting, fastresume is saved continuously.
 - **Verification suite** — signature + TOFU pin, license allowlist, exec-risk
   (pickle) detection, payload path safety, GGUF header sanity, safetensors
-  header sanity, file-size drift, torrent btih cross-check, and a webseed range
-  probe. Unavailable checks report `skip`, never a silent pass.
+  header sanity, file-size drift, payload digest, torrent btih cross-check, and a
+  webseed range probe. Unavailable checks report `skip`, never a silent pass.
 - **Landing zones** — zero-copy hardlinks into the Hugging Face cache layout,
   optional zero-copy Ollama import via `ollama create`, plus llama.cpp and
   LM Studio hints.
@@ -213,7 +215,9 @@ First public release: the whole loop, end to end.
   three defaults now sit together — 7337 daemon, 7338 webseed, 7339 web — and a
   bind failure names the port and the flag rather than printing `Errno 48`. The
   node also prints the peer port it actually bound, since that is the number
-  `get --peer` needs and nothing was printing it.
+  `get --peer` needs and nothing was printing it. The shipped systemd unit,
+  desktop entry, Caddyfile and Compose file moved to 7339 with it, so a proxy
+  in front and the command behind it agree on one port.
 - **`get --timeout` defaults to no cap and watches progress instead.** The old
   1800 s wall clock killed every transfer past roughly 5 GB on a home
   connection. A transfer that receives no new bytes for 10 minutes now stops

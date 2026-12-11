@@ -21,7 +21,7 @@ Use Python 3.13:
 
 ```bash
 uv python install 3.13
-uv tool install --python 3.13 planula
+uv tool install --python 3.13 git+https://github.com/eno1dog/Planula
 ```
 
 Do not pin Python to an older version on the project's behalf unless you know
@@ -139,12 +139,13 @@ manifest. The bytes are not installed.
 
 ## Web UI returns 401 or refuses to publish
 
-Writes need a token as soon as the node is reachable from anywhere but
-loopback. `planula web` prints the token path on startup:
+Writes need a token on every bind, loopback included: the shipped unit binds
+`127.0.0.1` behind a public proxy, so a loopback bind is not private.
+`planula web` prints the token path on startup:
 
 ```
 planula web 0.1.0 on http://0.0.0.0:7339
-  write token: /home/you/.planula/web.token (mode 0600)
+  write token: /home/you/.planula/web.token (0600)
 ```
 
 ```bash

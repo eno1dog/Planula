@@ -55,7 +55,9 @@ that lets a remote party influence your machine without consent:
 ## Out of scope
 
 - The absence of anonymity. Swarms are public by design.
-- Content moderation of catalog entries. Use the catalog report form.
+- Content moderation of catalog entries. Report the publisher to whoever operates
+  the catalog you are using; a signed-but-mislabelled entry is a metadata bug, not
+  a Planula vulnerability.
 - Vulnerabilities in third-party dependencies with no Planula-specific
   exploitation path. Report them upstream, and tell us if our usage makes it
   worse.
