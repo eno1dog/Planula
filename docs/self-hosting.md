@@ -8,13 +8,20 @@ is nothing of ours to have an account with.
 
 | Process | Port | What it does |
 |---|---|---|
-| `planula web` | `8080` | Web UI, catalog over HTTP, and an embedded daemon |
+| `planula web` | `7339` | Web UI, catalog over HTTP, and an embedded daemon |
 | `planula daemon` | `7337` (control), `6881` (peers) | Headless transfers and seeding |
 | `planula webseed` | `7338` | Range-capable BEP 19 payload server |
 | `planula seed` | `6881` | One torrent, one process |
 
 `web` and `daemon` both want the peer port, so run one or the other. `web` is
 the friendly option: it already contains a daemon.
+
+These defaults stay clear of a torrent client. qBittorrent serves its Web UI on
+`8080` and announces from `6881`, so Planula's UI is on `7339` and a second
+process simply takes the next peer port — libtorrent reports which one it
+bound, and both commands print it. Nothing has to be configured out of the way;
+see [Troubleshooting](troubleshooting.md#port-already-in-use) if you want to
+pin it anyway.
 
 The control API binds to `127.0.0.1`. The peer port and the web port are the
 ones that face the network.
@@ -48,7 +55,7 @@ not welcome, start the node with `--no-dht` and give clients a `--peer` address.
 git clone https://github.com/eno1dog/Planula
 cd Planula
 docker compose up -d
-open http://localhost:8080
+open http://localhost:7339
 ```
 
 The default service builds the web node. Two optional profiles:
@@ -72,7 +79,7 @@ uv tool install git+https://github.com/eno1dog/Planula   # until 0.1.0 is on PyP
 
 export PLANULA_HOME=/srv/planula
 planula catalog init "$PLANULA_HOME/catalog"
-planula web --catalog "$PLANULA_HOME/catalog" --bind 0.0.0.0 --port 8080
+planula web --catalog "$PLANULA_HOME/catalog" --bind 0.0.0.0 --port 7339
 # write token: /srv/planula/web.token (mode 0600)
 ```
 

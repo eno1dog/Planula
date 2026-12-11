@@ -159,7 +159,7 @@ over.
 A catalog is just a URL that serves `index.json` plus manifests and torrents:
 
 ```bash
-planula get acme/mymodel --catalog http://127.0.0.1:8080/catalog/
+planula get acme/mymodel --catalog http://127.0.0.1:7339/catalog/
 ```
 
 Read [Publish a model](publishing.md) to build your own catalog, or

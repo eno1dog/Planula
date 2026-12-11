@@ -147,7 +147,7 @@ Windows on those versions — there is no compiler step and no system
 the installed `planula` command (by running it), libtorrent import and v2
 support, disk space, HF cache writability, publisher keys, catalog validity, a
 running daemon, whether the `ollama` binary is on `PATH`, and whether the
-default control ports 7337/7338/8080 are free. (6881 is the peer port; it is
+default control ports 7337/7338/7339 are free. (6881 is the peer port; it is
 expected to be in use while a daemon is seeding, so the doctor does not probe it.)
 
 ```bash
@@ -253,11 +253,11 @@ planula catalog list
 
 # 4. Seed the payload and serve the catalog (two terminals, or use the daemon).
 planula seed ./acme__qwen3-1.7b-gguf.planula/qwen3-1.7b-gguf.torrent --save-path .
-planula web --port 8080
+planula web --port 7339
 
 # 5. On another machine: download, verify, land, keep seeding.
 planula get acme/qwen3-1.7b-gguf \
-  --catalog http://192.168.1.20:8080/catalog/ --peer 192.168.1.20:6881
+  --catalog http://192.168.1.20:7339/catalog/ --peer 192.168.1.20:6881
 
 # 6. Check it whenever you like.
 planula verify acme/qwen3-1.7b-gguf
@@ -676,7 +676,7 @@ Flags that decide behaviour:
 | `--require-manifest` | `get` | Exit 1 instead of downloading unverified |
 | `--allow-pickle` | `get` | Permit exec-risk files (refused by default) |
 | `--no-seed` | `get` | Exit after download |
-| `--allow-private-webseeds` | `get`, `seed`, `daemon`, `web`, `catalog verify` | Testing only: permit loopback/private webseeds. Refused on a reachable bind, and by `get` when a daemon owns the transfer |
+| `--allow-private-webseeds` | the same five | Permit loopback/private webseeds, which a LAN mirror needs (it turns off the outbound SSRF filter). Refused on a reachable bind, and by `get` when a daemon owns the transfer |
 | `--no-upnp` | `get`, `seed`, `daemon`, `web` | Do not ask the router to forward the port (UPnP/NAT-PMP is on by default) |
 | `--v2-only` | `pack` | Pure v2 torrent |
 | `--allow-restricted` | `pack` | Non-allowlisted license, with LICENSE + NOTICE in payload |

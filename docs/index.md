@@ -17,7 +17,7 @@ land them in the tools you already use, and keep seeding so the swarm grows.
 uv tool install git+https://github.com/eno1dog/Planula
 planula doctor
 planula init        # publisher key + local catalog, idempotent
-planula web         # UI on http://127.0.0.1:8080
+planula web         # UI on http://127.0.0.1:7339
 ```
 
 Once 0.1.0 is published the first line becomes `uv tool install planula`. The

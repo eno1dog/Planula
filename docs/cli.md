@@ -88,7 +88,7 @@ the model directory itself. For a pack of `./my-model`, the torrent name is
 | `--save-path` | `.` | Directory containing the payload. |
 | `--bind` | `0.0.0.0` | Listen interface. Use `127.0.0.1` for a local test. |
 | `--port` | `6881` | Peer listen port. If it is busy libtorrent moves to the next free port; the startup line prints the port actually bound. |
-| `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
+| `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter for this process. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
 
 `seed` exits `2` when `--save-path` does not contain the torrent's top-level
@@ -116,14 +116,14 @@ planula get SOURCE [options]
 | `--accept-new-key` | off | Accept a **changed** key (rotation). First contact pins automatically; a key that replaces a pinned one is a hard failure without this. |
 | `--allow-pickle` | off | Permit exec-risk files (pickle family). Refused by default; the risk is recomputed from each file's extension, not read from the manifest's own flag. |
 | `--no-dht` | off | Do not join the DHT. Use only `--peer`, the torrent's trackers and webseeds. Ignored when a daemon runs the transfer. |
-| `--timeout` | `1800` | Seconds before giving up. |
+| `--timeout` | `0` (no cap) | Absolute seconds before giving up. Off by default: a 70 GB model over a home line has no natural wall-clock limit. A transfer that receives no new bytes for 10 minutes is stopped with a diagnosis instead. |
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. |
 | `--no-daemon` | off | Run inline even when a daemon is reachable. |
 | `--url`, `--daemon-url` | `$PLANULA_DAEMON` | Daemon control URL. Both spellings are accepted everywhere the flag appears. |
 | `--min-endorsements` | `0` | Require N valid community endorsements before installing. |
 | `--require-manifest` | off | Exit `1` when the transfer has no signed manifest instead of downloading unverified. For automation that must not accept a bare torrent. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. UPnP/NAT-PMP is on by default and changes router state for the life of the process. |
-| `--allow-private-webseeds` | off | Permit loopback/private webseeds. Testing only, and not applicable to a running daemon — it is refused rather than silently ignored. |
+| `--allow-private-webseeds` | off | Permit loopback/private webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter. Not applicable to a running daemon — it is refused rather than silently ignored. |
 
 `get` joins the DHT and announces to the torrent's trackers by default, which is
 how a download with no direct peer finds a swarm. Pass `--no-dht` for a transfer
@@ -164,7 +164,7 @@ or a directory of downloaded bytes with `--manifest`.
 | `--content` | inferred | Content directory for deep checks. |
 | `--json` | off | Machine-readable report. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |
-| `--allow-private-webseeds` | off | Local testing only: let the probe reach loopback/private webseeds. Without it, a manifest pointing at `127.0.0.1` fails the webseed check by design. |
+| `--allow-private-webseeds` | off | Let the probe reach loopback/private webseeds (a LAN mirror). Without it, a manifest pointing at `127.0.0.1` fails the webseed check by design. |
 | `--accept-new-key` | off | Accept a changed publisher key (rotation). `verify` runs the same pin check as `get`, so a substituted key fails here too. |
 
 Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation or
@@ -211,7 +211,7 @@ one way to point at a daemon on another port.
 | `--port` | `7337` | Control API port. |
 | `--listen` | `0.0.0.0:6881` | Peer interface and port. |
 | `--downloads` | `~/.planula/downloads` | Root the daemon may write to; other paths are refused. |
-| `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Testing only. |
+| `--allow-private-webseeds` | off | Permit loopback/private trackers and webseeds. Needed for a LAN mirror; it turns off the outbound SSRF filter for this process. |
 | `--no-dht` | off | Do not join the DHT. Trackers and direct peers still work. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
 | `--no-token` | off | Do not require the control token on a loopback bind. Refused off loopback. |
@@ -247,7 +247,7 @@ consistent. `--no-token` is refused off loopback and warns on it.
 ## `web`
 
 ```bash
-planula web [--catalog DIR] [--port 8080] [--bind 127.0.0.1]
+planula web [--catalog DIR] [--port 7339] [--bind 127.0.0.1]
             [--token TOKEN | --no-token]
 ```
 
@@ -264,11 +264,11 @@ Nothing about your library is published: the announce is the torrent's infohash.
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog to serve. Must contain `index.json`. |
 | `--downloads` | `~/.planula/downloads` | Where UI downloads land. |
 | `--bind` | `127.0.0.1` | Use `0.0.0.0` to share on the LAN. |
-| `--port` | `8080` | HTTP port. |
+| `--port` | `7339` | HTTP port. |
 | `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on first use and reused across restarts, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
 | `--no-token` | off | Disable write authentication. Prints a warning, is refused on a bind other machines can reach, and is mutually exclusive with `--token`. |
 | `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
-| `--allow-private-webseeds` | off | Testing only. Refused on a bind other machines can reach: it disables the private-address guard for every download and probe the node makes, including ones a visitor starts. |
+| `--allow-private-webseeds` | off | Permit loopback/private webseeds, which a LAN mirror needs. Refused on a bind other machines can reach: it disables the private-address guard for every download and probe the node makes, including ones a visitor starts. |
 | `--no-dht` | off | Do not join the DHT. |
 | `--no-upnp` | off | Do not ask the router to forward the BitTorrent port. |
 
@@ -363,7 +363,7 @@ Prints the parsed metadata as JSON.
 | `6881` | TCP + UDP | BitTorrent peer traffic (uTP on UDP). |
 | `7337` | TCP | Daemon control API (loopback only by default). |
 | `7338` | TCP | `planula webseed` (loopback by default). |
-| `8080` | TCP | `planula web` UI and catalog (loopback by default). |
+| `7339` | TCP | `planula web` UI and catalog (loopback by default). |
 
 ## Exit codes
 

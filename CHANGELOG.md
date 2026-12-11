@@ -13,6 +13,24 @@ First public release: the whole loop, end to end.
 
 ### Security
 
+- **Webseeds are checked before libtorrent gets the torrent.** libtorrent's
+  own `ssrf_mitigation` does not refuse an address literal: a manifest listing
+  `http://127.0.0.1:11434/` was downloaded from loopback with the mitigation
+  enabled. Every webseed URL in the torrent or magnet is now resolved against
+  the same policy as `fetch`, and a private target is refused unless
+  `--allow-private-webseeds` says the mirror is yours. A signed manifest can
+  still be hostile, and the transfer engine is a second outbound client.
+- **Torrent metadata is validated before the session sees it.** A file list
+  Planula refuses (a `..` segment, a backslash, a drive letter, a control
+  character) is now rejected before `add_torrent`, and a refused magnet is
+  removed from the session. The previous order added first and validated
+  second, so an unsafe torrent answered `500` while it kept running.
+- First contact with a publisher is recorded with the source of the manifest in
+  `known_publishers.json`, and `get` says so out loud with the fingerprint.
+  TOFU can never decide the first key for you — whatever served the pack chose
+  it — so the decision is now visible and auditable instead of implicit. A
+  catalog that names itself after another org is still refused by the
+  namespace binding; this covers the org it legitimately owns.
 - Manifest verification now rejects unsafe payload paths (control characters,
   `..`, absolute paths, drive letters) before the line-oriented `SHA256SUMS`
   digest is trusted, which closes a revision-collision forgery.
@@ -171,6 +189,20 @@ First public release: the whole loop, end to end.
 
 ### Changed
 
+- **`planula web` defaults to port 7339, not 8080.** 8080 is qBittorrent's Web
+  UI default, and Tomcat's and Jenkins' and most dev servers': a user running a
+  torrent client got `Address already in use` on their first command. Planula's
+  three defaults now sit together — 7337 daemon, 7338 webseed, 7339 web — and a
+  bind failure names the port and the flag rather than printing `Errno 48`. The
+  node also prints the peer port it actually bound, since that is the number
+  `get --peer` needs and nothing was printing it.
+- **`get --timeout` defaults to no cap and watches progress instead.** The old
+  1800 s wall clock killed every transfer past roughly 5 GB on a home
+  connection. A transfer that receives no new bytes for 10 minutes now stops
+  with a diagnosis (`no peers`, `metadata never arrived`, or `peers but no
+  data`), and because the daemon keeps working, the message says the transfer
+  is still running there.
+
 - `planula web` reads as a tool now, not a landing page: one graphite
   surface set, a single accent for the current section and the primary
   action, and colour kept for state. The catalog is a labelled table with
@@ -208,6 +240,14 @@ First public release: the whole loop, end to end.
   keywords, project URLs, and a `dev` extra.
 
 ### Fixed
+
+- The catalog listing stamped its cache *before* building it, so any build
+  slower than the 5 s TTL expired on arrival and every request rebuilt the
+  whole listing under the lock. At a few thousand entries that queued readers
+  until the node answered 503.
+- A first-run node with an empty catalog told a *downloader* to publish
+  something. The empty state now says there is no public catalog yet and gives
+  both paths: add a pack you built, or point at a catalog someone gave you.
 
 - SIGTERM no longer deadlocks the daemon. The signal handler called
   `request_shutdown()`, which takes the same lock the main thread holds while

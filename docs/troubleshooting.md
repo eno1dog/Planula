@@ -143,12 +143,12 @@ Writes need a token as soon as the node is reachable from anywhere but
 loopback. `planula web` prints the token path on startup:
 
 ```
-planula web 0.1.0 on http://0.0.0.0:8080
+planula web 0.1.0 on http://0.0.0.0:7339
   write token: /home/you/.planula/web.token (mode 0600)
 ```
 
 ```bash
-curl -X POST http://127.0.0.1:8080/api/get \
+curl -X POST http://127.0.0.1:7339/api/get \
   -H "Content-Type: application/json" \
   -H "X-Planula-Token: $(cat ~/.planula/web.token)" \
   -d '{"modelId":"acme/qwen3-1.7b-gguf","runner":"none"}'
@@ -166,18 +166,34 @@ once and forgot; check `echo $PLANULA_TOKEN`.
 
 ## Port already in use
 
-`doctor` checks `7337`, `7338`, and `8080`. Common causes:
+`doctor` checks `7337`, `7338`, and `7339`. Common causes:
 
 - a previous `planula web` still running;
 - a daemon on `7337` and a web node trying to start its own;
-- another service on `8080`.
+- another service on `7339` — or one on `8080`, which is why
+  the default moved.
 
 ```bash
-lsof -nP -iTCP:8080 -sTCP:LISTEN
+lsof -nP -iTCP:7339 -sTCP:LISTEN
 ```
 
 Run `web` and `daemon` one at a time; both want the peer port. Give a second
 seeder a different `--port`.
+
+**Running next to a torrent client.** qBittorrent's Web UI defaults to `8080`
+and its torrent port to `6881`; that is why Planula's UI is on `7339`. If
+qBittorrent holds `6881`, libtorrent does not fail — it takes the next free
+port, and both `planula daemon` and `planula web` print the one they actually
+bound:
+
+```
+  peers:        6882 (6881 was busy — another client may hold it)
+```
+
+That number is what a peer passes to `get --peer`, so use it rather than
+assuming `6881`. Planula and qBittorrent can run together; they simply cannot
+share the same peer port. `--listen 0.0.0.0:6891` pins it if you would rather
+be explicit.
 
 ## HF cache landing warns about a different filesystem
 

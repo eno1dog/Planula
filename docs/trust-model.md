@@ -212,6 +212,23 @@ Three are worth knowing before you put `planula web` behind a public proxy:
   download directory. `get` says where they are; treat that path as untrusted
   until `planula verify --content` passes on it. A staging directory would
   remove the distinction, but it also doubles peak disk use for a 70 GB model.
+- **A signature says who, not that they are kind.** A hostile manifest can
+  still point the *transfer* somewhere: libtorrent fetches webseeds by itself,
+  and its `ssrf_mitigation` setting does not refuse an address literal. Planula
+  therefore resolves every webseed in the torrent or magnet before adding it
+  and refuses private targets, the same rule `fetch` applies to catalogs. A LAN
+  mirror needs `--allow-private-webseeds`, and that flag is refused on a node
+  other machines can reach.
+- **First contact is unauthenticated — by definition.** A manifest proves who
+  signed it, not that the signer is who you think. When `get` meets a publisher
+  for the first time it pins the key and says so, including what served the
+  pack, because a hostile catalog can name itself `qwen` and hand you its own
+  key; the org-binding check stops it claiming a *different* org, not yours. The
+  pin is recorded with its source in `known_publishers.json`, so the decision is
+  auditable after the fact. To close the window instead of auditing it, get the
+  fingerprint from the publisher out of band and pin it before the first fetch:
+  copy the entry you trust into that file, or fetch once from a catalog you
+  control. Every later key change is a hard failure without `--accept-new-key`.
 - **Only an address you typed counts as your choice.** `planula get --catalog
   http://10.0.0.5:8080/catalog/` and `http://localhost:8080/catalog/` reach a
   private address without a flag, because the URL names one. A *hostname* that
