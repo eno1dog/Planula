@@ -28,7 +28,7 @@ from . import checks as ck
 from . import daemon as dm
 from . import manifest as mf
 from . import torrent as tr
-from .web import WebUI
+from .web import WebError, WebUI
 
 # Typer 0.29 advertises every boolean option as `--flag <bool>` in --help, as if
 # it wanted a value. A flag has no type to display; drop it for flags and leave
@@ -408,6 +408,11 @@ def web(
         raise typer.Exit(2) from e
     try:
         ui.run(host=bind, port=port)
+    except WebError as e:
+        # A refusal (e.g. --no-token on a reachable bind) is a two-line error,
+        # not a traceback that reads like a bug in the user's command.
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
     except KeyboardInterrupt:
         console.print("\n[bold]stopped.[/bold]")
 

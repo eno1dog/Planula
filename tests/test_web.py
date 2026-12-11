@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from planula import catalog as cat
 from planula import webseed_server
-from planula.web import WebUI
+from planula.web import WebError, WebUI
 
 
 @pytest.fixture()
@@ -284,3 +284,16 @@ def test_catalog_mount_publishes_only_catalog_files(ui, tmp_path):
         assert err.value.code == 404
     code, _ = _get(base, "/catalog/index.json", token=None)
     assert code == 200
+
+
+def test_no_token_is_refused_on_a_reachable_bind(tmp_path):
+    cat_dir = Path(tmp_path) / "catalog"
+    cat.init(cat_dir)
+    ui = WebUI(
+        cat_dir,
+        download_root=tmp_path / "dl",
+        no_token=True,
+        listen="127.0.0.1:21892",
+    )
+    with pytest.raises(WebError, match="loopback bind"):
+        ui.run(host="0.0.0.0", port=0)

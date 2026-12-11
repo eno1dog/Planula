@@ -46,6 +46,10 @@ First public release: the whole loop, end to end.
   own notes.
 - `planula daemon` requires its control token on loopback too, created on first
   use; a fresh machine previously ran the control API with no authentication.
+- `planula web --no-token` is refused on a bind that other machines can reach,
+  as the daemon already did. `/api/publish` reads the operator's files and
+  `/api/get` writes the download root, and `--bind 0.0.0.0 --no-token` used to
+  print a warning and serve anyway.
 - A manifest only pins a publisher key after its signature, revision and keyId
   agree. Pinning first meant a manifest that failed its own consistency check
   left the attacker's key in `known_publishers.json`, which then rejected every

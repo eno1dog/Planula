@@ -258,7 +258,7 @@ Nothing about your library is published: the announce is the torrent's infohash.
 | `--bind` | `127.0.0.1` | Use `0.0.0.0` to share on the LAN. |
 | `--port` | `8080` | HTTP port. |
 | `--token` | generated | Require `X-Planula-Token` on writes. A token is generated into `$PLANULA_HOME/web.token` (mode `0600`) on first use and reused across restarts, because a loopback bind is still reachable through a proxy; the startup line prints the path, and the value only on a TTY. `PLANULA_TOKEN` or `--token` overrides it. Reads stay public. |
-| `--no-token` | off | Disable write authentication. Prints a warning; loopback development only. Mutually exclusive with `--token`. |
+| `--no-token` | off | Disable write authentication. Prints a warning, is refused on a bind other machines can reach, and is mutually exclusive with `--token`. |
 | `--listen` | `0.0.0.0:6881` | BitTorrent interface and port for the embedded daemon. |
 | `--allow-private-webseeds` | off | Testing only. |
 | `--no-dht` | off | Do not join the DHT. |

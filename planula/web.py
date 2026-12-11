@@ -970,8 +970,8 @@ class WebUI:
 
         return Handler
 
-    def resolve_token(self) -> str | None:
-        """Decide write authentication. The bind address has no say in it.
+    def resolve_token(self, host: str) -> str | None:
+        """Decide write authentication. A loopback bind does not imply "no auth".
 
         `127.0.0.1` does not mean private: the shipped systemd unit and
         Caddyfile both run `--bind 127.0.0.1` behind a public proxy, and that
@@ -979,11 +979,18 @@ class WebUI:
         loopback. So a token is the default everywhere, kept in
         `$PLANULA_HOME/web.token` (0600) so a restart does not invalidate the
         one already pasted into the browser. `--token`/PLANULA_TOKEN overrides
-        it; `--no-token` is the explicit, warned-about opt-out.
+        it; `--no-token` is the explicit, warned-about opt-out, and it is
+        refused on a bind that other machines can reach: `/api/publish` reads
+        the operator's files and `/api/get` writes the download root.
         """
         if self.token:
             return self.token
         if self.no_token:
+            if not netguard.is_loopback(host):
+                raise WebError(
+                    f"--no-token is only allowed on a loopback bind, not {host!r}: "
+                    "writes could read the operator's files and write the download root"
+                )
             print(
                 "planula web: WARNING: --no-token disables write authentication — "
                 "use it only for loopback development",
@@ -1019,7 +1026,7 @@ class WebUI:
 
     def run(self, host: str = "127.0.0.1", port: int = 8080) -> None:
         self.bind_host = host
-        self.resolve_token()
+        self.resolve_token(host)
 
         server = netguard.ThreadBoundedHTTPServer((host, port), self.make_handler())
         bound = server.server_address[1]

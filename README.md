@@ -429,9 +429,9 @@ planula stop <torrent-id> --remove
 JSON on `127.0.0.1:7337`; `$PLANULA_DAEMON` overrides the URL. It refuses
 non-loopback `Host` headers, non-JSON writes and cross-origin writes (the
 DNS-rebinding and CSRF pair). Off loopback the control API always requires
-`$PLANULA_HOME/daemon.token` (mode 0600), generated on first use; on loopback it
-requires that token if the file exists, and `--no-token` is the warned opt-out
-for local development.
+`$PLANULA_HOME/daemon.token` (mode 0600), generated on first use. Loopback uses
+the same token, and `--no-token` is the warned opt-out for local development —
+refused on a bind another machine can reach.
 
 ### What can go wrong, and what it means
 
@@ -575,8 +575,9 @@ front of it. The token is generated on first use, stored in
 browser does not have to be re-taught. Paste it into the UI's **this node →
 token** field once; the UI stores it in `localStorage` and shows an unlock
 banner when a write is refused. It is printed on a terminal only — service logs
-get the path, never the secret. `--no-token` disables write auth and warns; use
-it only on a loopback development machine.
+get the path, never the secret. `--no-token` disables write auth and warns; it
+is refused on a bind another machine can reach, so it is only usable on a
+loopback development machine.
 
 `--token` (or `$PLANULA_TOKEN`) overrides the generated value and requires
 `X-Planula-Token` on every write — `get`, `publish`, `verify`, `endorse` and
