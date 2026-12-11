@@ -10,6 +10,7 @@ already-complete data.
 from __future__ import annotations
 
 import os
+import re
 import socket
 import time
 from pathlib import Path
@@ -113,6 +114,9 @@ class EngineError(Exception):
     pass
 
 
+#: ``{8-4-4-4-12}`` — the form libtorrent takes for a Windows adapter.
+_WINDOWS_GUID = re.compile(r"^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$")
+
 INTERFACE_NOTE = (
     "Planula pins libtorrent's sockets to {device}: peers, the DHT and UDP "
     "trackers leave by that device or not at all. It does not pin libtorrent's "
@@ -134,9 +138,10 @@ def interface_exists(device: str) -> bool:
         names = {name for _, name in socket.if_nameindex()}
     except (OSError, AttributeError):
         return True  # cannot enumerate: let the post-check decide
-    # Windows wants the adapter GUID (or its friendly name); both are
-    # GUID-shaped or enumerated above, so anything else is a typo.
-    return device in names or (os.name == "nt" and ("{" in device or "-" in device))
+    # Windows also accepts the adapter GUID, which is not a name
+    # `if_nameindex()` returns. A typo does not look like a GUID, so the shape
+    # is enough to tell the two apart.
+    return device in names or (os.name == "nt" and bool(_WINDOWS_GUID.match(device)))
 
 
 def make_session(

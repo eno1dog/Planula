@@ -5,6 +5,7 @@ miniature (no tracker, no DHT, no webseed: pure peer transfer)."""
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 
 import pytest
@@ -207,6 +208,12 @@ def test_listen_port_parsing_handles_brackets():
     assert engine.parse_listen_port("0.0.0.0:0") == 0
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="libtorrent wants a Windows adapter GUID, which if_nameindex() does "
+    "not return; binding to a friendly name is unverified there and the flag "
+    "says so in docs/privacy.md",
+)
 def test_a_bound_session_comes_up_on_the_device():
     import socket
 
