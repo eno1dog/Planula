@@ -15,6 +15,7 @@ from pathlib import Path
 import libtorrent as lt
 
 from . import __version__, fsutil
+from . import manifest as mf
 
 DHT_BOOTSTRAP_NODES = [
     ("router.bittorrent.com", 6881),
@@ -181,6 +182,25 @@ def add_direct_peer(handle, host: str, port: int) -> None:
         pass
 
 
+def check_metadata_paths(ti) -> None:
+    """Refuse torrent metadata whose payload paths Planula would not accept.
+
+    libtorrent neutralises traversal today (``../evil`` becomes ``..evil``), but
+    AGENTS invariant 1 puts path rejection on Planula, and the same validator
+    that guards a signed manifest is the one definition of a safe payload path.
+    A torrent with a backslash, a drive letter, a control character or a
+    ``..`` segment is refused before a byte is written.
+    """
+    fs = ti.files()
+    for i in range(ti.num_files()):
+        if fs.file_flags(i) & lt.file_flags_t.flag_pad_file:
+            continue
+        rel = fs.file_path(i)
+        why = mf.check_rel_path(rel)
+        if why:
+            raise EngineError(f"torrent metadata has an unsafe payload path ({why}): {rel!r}")
+
+
 def add_torrent(
     ses: lt.session,
     source: str | Path,
@@ -227,6 +247,9 @@ def add_torrent(
         # probed: atp.peers = [(host, port)] works on libtorrent 2.1.1
         atp.peers = [(str(h), int(p)) for h, p in peers]
     handle = ses.add_torrent(atp)
+    ti = handle.torrent_file()
+    if ti is not None:
+        check_metadata_paths(ti)
     for host, port in peers or []:
         add_direct_peer(handle, host, port)
     return handle
@@ -241,6 +264,11 @@ def wait_for_metadata(ses: lt.session, handle, timeout: float = 120.0) -> None:
             _raise_on_error(a)
         if time.monotonic() > deadline:
             raise EngineError("timed out waiting for torrent metadata (no peers?)")
+    # Metadata arrives from the swarm, so this is also a gate on peers: a
+    # magnet whose file list is unsafe is dropped before anything is written.
+    ti = handle.torrent_file()
+    if ti is not None:
+        check_metadata_paths(ti)
 
 
 def _wait_for_files_on_disk(ses: lt.session, handle, timeout: float = 60.0) -> None:

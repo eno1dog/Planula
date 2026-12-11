@@ -439,14 +439,20 @@ def verify_manifest(
     # contact be recorded. Pinning earlier let a manifest that fails its own
     # revision or keyId check leave the attacker's key in the store, which
     # then rejected every genuine manifest from that org.
+    pin_status = None
     if tofu:
-        verify_or_pin(
+        pin_status = verify_or_pin(
             publisher["org"],
             pubkey_b64,
             accept_new_key=accept_new_key,
             **({} if tofu_store is None else {"store": tofu_store}),
         )
-    return {"verified": True, "publisher": publisher["org"], "keyId": expected}
+    return {
+        "verified": True,
+        "publisher": publisher["org"],
+        "keyId": expected,
+        "tofu": pin_status,
+    }
 
 
 def verify_directory(dir_path: Path, manifest: dict, *, allow_extra: bool = False) -> list[str]:
@@ -472,7 +478,9 @@ def verify_directory(dir_path: Path, manifest: dict, *, allow_extra: bool = Fals
         except (ValueError, fsutil.PathEscapeError) as e:
             mismatches.append(f"{rel}: unsafe path ({e})")
             continue
-        if p.is_symlink():
+        # safe_join returns the *resolved* path, so p.is_symlink() is always
+        # False. Test the name as written, before resolution follows it.
+        if (Path(dir_path) / rel).is_symlink():
             mismatches.append(f"{rel}: is a symlink")
             continue
         if not p.is_file():

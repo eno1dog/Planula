@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -58,10 +59,19 @@ def is_within(root: Path | str, target: Path | str) -> bool:
         return False
 
 
+# Reading the umask means setting it to zero for a moment, which is process
+# state: two interleaved writers could leave it at 0, and every directory made
+# afterwards would be world-writable. One lock, so Planula's own threads never
+# interleave (another library still could; that is why the window is two
+# syscalls and not a write).
+_UMASK_LOCK = threading.Lock()
+
+
 def _default_mode() -> int:
     """0644 minus the process umask (secrets pass ``mode=0o600`` explicitly)."""
-    current = os.umask(0)
-    os.umask(current)
+    with _UMASK_LOCK:
+        current = os.umask(0)
+        os.umask(current)
     return 0o644 & ~current
 
 

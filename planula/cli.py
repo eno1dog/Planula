@@ -72,7 +72,9 @@ app.add_typer(catalog_app, name="catalog", rich_help_panel="Publish")
 console = Console()
 err = Console(stderr=True)
 
-DEFAULT_DOWNLOADS = keys.DEFAULT_DIR / "downloads"
+DEFAULT_DOWNLOADS = Path(
+    os.environ.get("PLANULA_DOWNLOADS") or (keys.DEFAULT_DIR / "downloads")
+).expanduser()
 
 
 @app.callback(invoke_without_command=True)
@@ -1438,12 +1440,22 @@ def get(
             err.print(f"[red]manifest verification failed: {e}[/red]")
             raise typer.Exit(2) from e
         console.print(f"[green]✓[/green] Signed by {res['publisher']} ({res['keyId']})")
+        if res.get("tofu") == "rotated":
+            # The one trust-anchor change in the system used to print exactly
+            # the same line as a routine success.
+            err.print(
+                "[yellow]⚠ the pinned key for this publisher changed; "
+                "--accept-new-key re-pinned it[/yellow]"
+            )
         with console.status("Verifying file hashes..."):
             bad = mf.verify_directory(dest, m)
         if bad:
             for b in bad:
                 err.print(f"[red]✗ {b}[/red]")
-            err.print("[red]verification FAILED — files will not be installed[/red]")
+            err.print(
+                "[red]verification FAILED — not landing these files in a runner[/red]\n"
+                f"[yellow]the bytes remain in {dest}; delete them or fix the source[/yellow]"
+            )
             raise typer.Exit(1)
         console.print(f"[green]✓[/green] All {len(m['files'])} files verified")
 
@@ -1471,7 +1483,10 @@ def get(
         if failed:
             for c in failed:
                 err.print(f"[red]✗ {c.title}: {c.detail}[/red]")
-            err.print("[red]checks FAILED — files will not be installed[/red]")
+            err.print(
+                "[red]checks FAILED — not landing these files in a runner[/red]\n"
+                f"[yellow]the bytes remain in {dest}; delete them or fix the source[/yellow]"
+            )
             raise typer.Exit(1)
         cs = report.summary
         warned = f", {cs.get('warn', 0)} warned" if cs.get("warn") else ""

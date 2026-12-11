@@ -14,6 +14,8 @@ import contextlib
 import hashlib
 import json
 import os
+import stat
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -124,10 +126,41 @@ def keygen(key_file: Path | None = None) -> dict:
     return record
 
 
+def _tighten_key_mode(key_file: Path) -> None:
+    """A signing key another local user can read is not a secret.
+
+    Mirrors the token path: fix the mode and say so rather than refusing to
+    sign, because failing here breaks every publish for a permissions slip
+    that chmod repairs. Windows has no POSIX mode bits to check.
+    """
+    if os.name != "posix":
+        return
+    try:
+        mode = stat.S_IMODE(key_file.stat().st_mode)
+    except OSError:
+        return
+    if not mode & 0o077:
+        return
+    try:
+        os.chmod(key_file, 0o600)
+    except OSError as e:
+        raise FileNotFoundError(
+            f"publisher key {key_file} is readable by other users (mode {mode:04o}) "
+            f"and could not be tightened: {e} — run `chmod 600 {key_file}`"
+        ) from e
+    print(
+        f"planula: tightened {key_file} from {mode:04o} to 0600 — a signing key "
+        "readable by another local user is not a secret",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def load_publisher(key_file: Path | None = None) -> dict:
     key_file = Path(key_file) if key_file is not None else _key_file()
     if not key_file.exists():
         raise FileNotFoundError(f"No publisher key at {key_file}. Run `planula keygen` first.")
+    _tighten_key_mode(key_file)
     return json.loads(key_file.read_text())
 
 
@@ -245,11 +278,13 @@ def verify_or_pin(
     pubkey_b64: str,
     store: Path | None = None,
     accept_new_key: bool = False,
-) -> None:
+) -> str:
     """TOFU check: pin on first use; abort on mismatch unless accepted.
 
-    The read, the decision and the write happen under one lock so two racing
-    processes cannot each pin a different key for the same org.
+    Returns ``"pinned"``, ``"unchanged"`` or ``"rotated"`` so a caller can say
+    that a trust anchor moved; a silent re-pin printed the same line as a
+    routine success. The read, decision and write happen under one lock so two
+    racing processes cannot each pin a different key for the same org.
     """
     if not isinstance(org, str) or not org.strip():
         # The pin key is a name, not a value: None used to become a dict key
@@ -271,7 +306,7 @@ def verify_or_pin(
         if pinned is None:
             _record_pin(known, org, pubkey_b64)
             fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
-            return
+            return "pinned"
         if pinned != pubkey_b64:
             if not accept_new_key:
                 raise KeyMismatchError(
@@ -281,3 +316,5 @@ def verify_or_pin(
                 )
             _record_pin(known, org, pubkey_b64)
             fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
+            return "rotated"
+    return "unchanged"

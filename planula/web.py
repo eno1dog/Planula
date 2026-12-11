@@ -372,7 +372,17 @@ class WebUI:
             # Probe the webseeds in the *signed* manifest. index.json is
             # unsigned, so an entry could otherwise point every visitor's node
             # at a URL of its choosing and call the answer "health".
-            for ws in (m or {}).get("webseeds") or []:
+            # A manifest field is still input: a string would iterate per
+            # character, and a long list would spawn a probe (and a thread) per
+            # entry on an unauthenticated GET. Cap and filter.
+            raw_ws = (m or {}).get("webseeds")
+            if not isinstance(raw_ws, list):
+                raw_ws = []
+            seen_ws: list[str] = []
+            for ws in raw_ws:
+                if isinstance(ws, str) and ws and ws not in seen_ws:
+                    seen_ws.append(ws)
+            for ws in seen_ws[:8]:
                 if first is None:
                     health.append({"url": ws, "ok": None, "note": "no files to probe"})
                     continue

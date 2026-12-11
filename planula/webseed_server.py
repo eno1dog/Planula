@@ -28,17 +28,18 @@ import urllib.parse
 from pathlib import Path
 from typing import BinaryIO
 
+from . import netguard
+
 CHUNK = 1 << 16
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
-class RangeStaticHandler(http.server.BaseHTTPRequestHandler):
+class RangeStaticHandler(netguard.GuardedHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     root: Path = Path(".")  # bound per-server via factory
+    bind_host: str = "127.0.0.1"
     _flushed = False
-    # One recv/send of a slow client must not pin a thread forever.
-    timeout = 15
     # Torrent clients open many parallel range requests; 64 in flight is plenty
     # for a self-hosted webseed and bounds the thread count for the rest.
     slots = threading.BoundedSemaphore(64)
@@ -65,6 +66,16 @@ class RangeStaticHandler(http.server.BaseHTTPRequestHandler):
         so a burst above the cap is refused with a fixed 503 instead of adding
         another thread.
         """
+        reject = netguard.check(self, bind_host=self.bind_host, require_json=False)
+        if reject:
+            # A rebinding page arrives with its own domain in Host and gets a
+            # same-origin view of every file under the served directory.
+            # An operator behind a public name lists it in PLANULA_ALLOWED_HOSTS.
+            try:
+                self._refuse(reject[0])
+            except OSError:
+                pass
+            return
         if not self.slots.acquire(blocking=False):
             try:
                 self._refuse(503)
@@ -92,7 +103,11 @@ class RangeStaticHandler(http.server.BaseHTTPRequestHandler):
 
     def _refuse(self, code: int) -> None:
         """Error response with a fixed body, never a filesystem path."""
-        body = {404: b"not found\n", 503: b"server busy\n"}.get(code, b"internal error\n")
+        body = {
+            404: b"not found\n",
+            421: b"unexpected host\n",
+            503: b"server busy\n",
+        }.get(code, b"internal error\n")
         self.send_response(code)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -265,14 +280,13 @@ def make_server(
     handler = type(
         "BoundRangeHandler",
         (RangeStaticHandler,),
-        {"root": directory},
+        {"root": directory, "bind_host": host},
     )
 
-    class Server(http.server.ThreadingHTTPServer):
-        daemon_threads = True
-        request_queue_size = 128
-
-    return Server((host, port), handler)
+    # The thread cap is taken before a thread exists, so a range-request flood
+    # cannot spawn one per connection; the handler's own slot cap is the
+    # second, request-level limit.
+    return netguard.ThreadBoundedHTTPServer((host, port), handler)
 
 
 def serve_forever(

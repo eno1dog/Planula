@@ -389,12 +389,40 @@ def _addresses(host: str, port: int) -> list[str]:
     return out
 
 
+_NAT64 = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
+_IPV4_COMPAT = ipaddress.ip_network("::/96")
+
+
+def _embedded_v4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """IPv4 addresses an IPv6 address can be made to carry.
+
+    ``is_global`` does not look inside NAT64, 6to4, Teredo or IPv4-compatible
+    forms on every CPython release, so ``64:ff9b::7f00:1`` was "public" even
+    though a NAT64 gateway dials 127.0.0.1. Each form is unwrapped and checked
+    as IPv4 rather than trusted to a version's heuristics.
+    """
+    found: list[ipaddress.IPv4Address] = []
+    if ip.ipv4_mapped:
+        found.append(ip.ipv4_mapped)
+    if ip.sixtofour:
+        found.append(ip.sixtofour)
+    if ip.teredo:
+        found.extend(ip.teredo)
+    if any(ip in net for net in _NAT64) or ip in _IPV4_COMPAT:
+        found.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return found
+
+
 def _is_public(address: str) -> bool:
     """False for anything a client should never be made to fetch on request.
 
     ``is_global`` already excludes loopback, RFC 1918, link-local, multicast,
     reserved and unspecified space; the explicit checks are there so the reason
-    shows up in code review. IPv4-mapped IPv6 appears as ``is_global == False``.
+    shows up in code review. An IPv6 tunnel or translation form is recursed
+    into, because the IPv4 address inside is what the network will dial.
     """
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
@@ -402,6 +430,10 @@ def _is_public(address: str) -> bool:
         return False
     if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
         return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        for embedded in _embedded_v4(ip):
+            if not _is_public(str(embedded)):
+                return False
     return ip.is_global
 
 
@@ -527,9 +559,16 @@ def fetch(
     if allow_private is None:
         allow_private = chosen_private(url)
     origin_host = (urlsplit(url).hostname or "").lower()
+    # One wall-clock budget for every hop and every body read. `timeout` alone
+    # is per socket operation, so a server that sends a byte every 14 seconds
+    # could hold the calling thread (a web request thread, a CLI) forever.
+    deadline = time.monotonic() + timeout
 
     current = url
     for _hop in range(MAX_REDIRECTS + 1):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise FetchError(f"fetch timed out after {timeout:g}s: {current}", url=current)
         parts = urlsplit(current)
         if parts.scheme not in ("http", "https"):
             raise FetchError(f"only http(s) URLs are fetched, got {current!r}", url=current)
@@ -552,11 +591,12 @@ def fetch(
         send.update(headers or {})
         send["Host"] = _host_header(host, port, parts.scheme)
 
-        conn = _pinned_connection(parts.scheme, ip, host, port, timeout)
+        conn = _pinned_connection(parts.scheme, ip, host, port, max(0.1, left))
+        body = b""
         try:
             conn.request("GET", path, headers=send)
             resp = conn.getresponse()
-            body = resp.read(max_bytes + 1)
+            body = _read_body(resp, conn, deadline, max_bytes, current)
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
             status = resp.status
         except FetchError:
@@ -595,6 +635,35 @@ def fetch(
         return Response(status=status, body=body, headers=resp_headers, url=current)
 
     raise FetchError(f"too many redirects (>{MAX_REDIRECTS})", url=url)
+
+
+def _read_body(resp, conn, deadline: float, max_bytes: int, url: str) -> bytes:
+    """Read at most ``max_bytes + 1``, but not past ``deadline``.
+
+    Each recv gets only the time left, and the loop re-checks it, so the total
+    is bounded rather than the per-operation timeout.
+    """
+    read1 = getattr(resp, "read1", None)
+    if read1 is None:  # a wrapper without read1: one bounded read
+        return resp.read(max_bytes + 1)
+    chunks: list[bytes] = []
+    total = 0
+    while total <= max_bytes:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise FetchError(f"fetch timed out: {url}", url=url)
+        try:
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                sock.settimeout(max(0.1, left))
+        except OSError:
+            pass
+        chunk = read1(min(1 << 16, max_bytes + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
 
 
 def fetch_text(url: str, **kw) -> str:

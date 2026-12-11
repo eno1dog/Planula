@@ -729,6 +729,8 @@ def run_checks(
         res = mf.verify_manifest(manifest, tofu=tofu, accept_new_key=accept_new_key)
         c.status = PASS
         c.detail = f"signed by {res['publisher']} ({res['keyId']})"
+        if res.get("tofu") == "rotated":
+            c.detail += "; accepted a changed key (--accept-new-key)"
     except Exception as e:  # noqa: BLE001
         c.status, c.detail = FAIL, str(e)
 

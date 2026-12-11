@@ -113,3 +113,53 @@ def test_a_public_url_may_not_redirect_into_private_space(monkeypatch):
     )
     with pytest.raises(ng.FetchError, match="private"):
         ng.fetch("http://catalog.example/c")
+
+
+@pytest.mark.parametrize(
+    "address,expected",
+    [
+        # The IPv4 inside each form is what the network dials, so it decides.
+        ("64:ff9b::7f00:1", False),  # NAT64 -> 127.0.0.1
+        ("64:ff9b::a9fe:a9fe", False),  # NAT64 -> 169.254.169.254
+        ("::127.0.0.1", False),  # IPv4-compatible
+        ("::ffff:169.254.169.254", False),  # IPv4-mapped
+        ("2002:7f00:1::", False),  # 6to4 -> 127.0.0.1
+        ("64:ff9b::808:808", True),  # NAT64 -> 8.8.8.8
+        ("2606:4700:4700::1111", True),
+        ("8.8.8.8", True),
+        ("10.0.0.5", False),
+    ],
+)
+def test_ipv6_forms_are_judged_by_the_ipv4_they_carry(address, expected):
+    """`is_global` did not look inside NAT64/6to4 on every CPython release."""
+    assert ng._is_public(address) is expected
+
+
+def test_check_metadata_paths_refuses_an_unsafe_name(monkeypatch):
+    """libtorrent flattens `..` today; Planula refuses the name regardless."""
+
+    class _Files:
+        def __init__(self, paths):
+            self.paths = paths
+
+        def file_flags(self, i):
+            return 0
+
+        def file_path(self, i):
+            return self.paths[i]
+
+    class _TI:
+        def __init__(self, paths):
+            self._f = _Files(paths)
+
+        def files(self):
+            return self._f
+
+        def num_files(self):
+            return len(self._f.paths)
+
+    from planula import engine
+
+    with pytest.raises(engine.EngineError, match="unsafe payload path"):
+        engine.check_metadata_paths(_TI(["ok/model.gguf", "../escape.bin"]))
+    engine.check_metadata_paths(_TI(["ok/model.gguf"]))
