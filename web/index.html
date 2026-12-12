@@ -169,10 +169,7 @@
   }
   .cta-reef .sway.s2 { animation-duration: 9s; animation-delay: -2s; }
   @keyframes sway { from { transform: rotate(-1.1deg); } to { transform: rotate(1.1deg); } }
-  @media (max-width: 720px) {
-    .cta { padding: 30px 24px; }
-    .cta-reef { display: none; }
-  }
+
 
   /* --- nav + depth gauge ------------------------------------------------ */
   header.nav {
@@ -517,6 +514,11 @@
     .shots { grid-template-columns: 1fr; }
     .cta { padding: 30px 24px 92px; }
     section { padding-top: 76px; }
+  }
+
+  @media (max-width: 720px) {
+    .cta { padding: 30px 24px; }
+    .cta-reef { display: none; }
   }
 
   /* --- reveal on scroll ------------------------------------------------- */
