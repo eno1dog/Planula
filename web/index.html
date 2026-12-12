@@ -153,7 +153,9 @@
   .gauge .tick s { display: block; width: 14px; height: 1px; background: currentColor; opacity: .4; text-decoration: none; }
   .gauge .tick.on { color: var(--teal); }
   .gauge .tick.on s { width: 24px; opacity: 1; }
-  @media (max-width: 1080px) { .gauge { display: none; } }
+  /* The gauge needs the side margin, not just any wide screen: at 1280px the
+     content runs to 1200 and the ticks would sit on the card border. */
+  @media (max-width: 1320px) { .gauge { display: none; } }
 
   /* --- hero ------------------------------------------------------------- */
   main { position: relative; z-index: 1; }
