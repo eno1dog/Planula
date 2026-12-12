@@ -499,6 +499,12 @@ compromised or lazy publisher can sign a pickle, a traversal path, or a
 mislabelled file. So every model runs a 13-check suite at every stage where
 bytes exist.
 
+That still leaves the question a hash cannot answer: whether the weights are the
+model the name promises. Reproducible packs, a 256-bit manifest digest, an
+upstream commit, structure and tokenizer comparison, and a key safety number are
+what this project does about it, each with its assumption named.
+[Model identity](docs/provenance.md) is the long version.
+
 | Check | Catches |
 |---|---|
 | `signature` | Forged or tampered manifests, key swaps (TOFU pin) |

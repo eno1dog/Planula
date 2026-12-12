@@ -34,6 +34,10 @@ assets and the PyPI upload are cut from this commit; until they exist,
   to look for), so `payload-digest` and the format checks were skipped and a
   tampered single-file pack still exited 0. It now looks for the bare paths
   beside the pack.
+- **A page that argues the identity problem instead of asserting it.** "Model
+  identity" (`docs/provenance.md`) covers the failures a signature cannot see,
+  the measurements that rule out weight statistics and watermarks as fixes, the
+  five mechanisms and the assumption each rests on, and what is still unsolved.
 - **`planula identity` reads the container instead of the hash.**
   Structure (tensor names, shapes, types, architecture) and tokenizer
   (vocabulary, merges) are digested and comparable between two copies.

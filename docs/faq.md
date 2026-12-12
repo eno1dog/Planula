@@ -27,6 +27,14 @@ Planula does not add an anonymity layer, and it does not claim to. If that
 matters, use a VPN or a seedbox outside Planula. See
 [the trust model](trust-model.md#non-goals).
 
+## Can a hash prove this is the model I asked for?
+
+No. A hash says two files are equal, not what they are, and a substituted model
+signs as cleanly as the real one. Structure and vocabulary can be compared
+between two copies (`planula identity --compare`); that proves two files are
+*different* when they are, and proves nothing when they match. Nothing offline
+proves lineage. See [Model identity](provenance.md).
+
 ## Does the catalog have to be trusted?
 
 No. The catalog is discovery: an index of manifests and torrents. A manifest

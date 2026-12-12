@@ -1,7 +1,7 @@
 site_name: Planula
 site_description: >-
-  Open-weight AI models, distributed by swarm. Signed manifests, BitTorrent v2,
-  zero-copy landing into the tools you already run.
+  A tool for moving open-weight models over BitTorrent. Signed manifests,
+  BitTorrent v2, zero-copy landing into the tools you already run.
 site_url: https://planula.dev/docs/
 repo_url: https://github.com/eno1dog/Planula
 repo_name: eno1dog/Planula
@@ -61,6 +61,7 @@ nav:
       - Run a node: self-hosting.md
   - Trust:
       - Trust model: trust-model.md
+      - Model identity: provenance.md
       - Network binding: privacy.md
       - FAQ: faq.md
   - Project:

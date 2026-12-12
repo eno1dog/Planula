@@ -70,29 +70,16 @@ substitution no signature would have caught. `same` is not proof. A
 re-quantisation produces the same shapes, and so does a different fine-tune of
 the same base.
 
-### What none of that does
-
 There is no offline check that proves a model *is* the model it claims to be,
-and the published proposals for one do not hold up:
+and the published proposals for one do not hold up: weight statistics cannot
+separate a substitute from a re-quantisation (0.998 against 0.9945, measured),
+behavioural watermarks separate families rather than releases, and there is no
+reproducible build of a training run for attestation to sign. So a lineage claim
+has to come from a witness you already trust, and the job here is to make each of
+those comparisons possible and cheap.
 
-- **Behavioural lineage and watermarks.** Fine-tunes of one base share almost
-  all of their behaviour, so a lineage score cannot separate a legitimate
-  re-quantisation from a substitute. Watermark schemes that survive quantisation
-  report margins around 0.01, which is inside the noise of sampling, and the one
-  large-scale audit of activation watermarks found the null it relies on did not
-  hold out of distribution.
-- **Weight statistics.** Measured on two fine-tunes of the same base, weight
-  cosine similarity is 0.998; the same model at int4 scores 0.9945. The
-  substitute is *closer* to the original than the quantisation is, so no
-  threshold on weight statistics can separate them.
-- **Attestation and transparency logs.** Useful for a build artefact whose
-  builder you trust, and no help for weights: there is no reproducible build of
-  a training run, and a log entry says a file was uploaded, not what it contains.
-
-So a lineage claim has to come from a witness you already trust — the publisher's
-own history, someone who packed the same directory, a mirror you compare against.
-Planula's job is to make each of those comparisons possible and cheap, and to
-avoid claiming one it cannot make.
+[Model identity](provenance.md) is the long version: the failures in detail, the
+measurements behind that paragraph, and the assumption each mechanism rests on.
 
 ## Two signed payloads
 
