@@ -54,6 +54,7 @@ between the swarm and your disk.
 | **Seeding by default** | `planula get` keeps seeding when it finishes. A daemon keeps transfers alive between commands and resumes from fastresume. |
 | **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirroring needs no permission and a mirror is as authoritative as the original. |
 | **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, webseed range probes. |
+| **Identity, not just a hash** | `planula identity` reads the container — tensor names, shapes, quantisation, vocabulary — and compares two copies. A `different` verdict is a fact; `same` is not proof of the same weights. Reproducible packs, a 256-bit manifest digest and an upstream commit back it up. [Why this is hard](provenance.md). |
 | **Community endorsements** | Ed25519 signatures binding `{modelId, revision, checksDigest}`: a second key saying it ran the checks on these exact bytes. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
 
 ## How the pieces fit
@@ -90,4 +91,6 @@ Three parts, and you can replace any one of them:
   terminals.
 - Read the [trust model](trust-model.md) before you run anything you did not
   pack yourself.
+- Read [Model identity](provenance.md) for the failures a signature cannot see,
+  the measurements that rule out the obvious fixes, and what is still unsolved.
 - [Run a node](self-hosting.md) and give other people a catalog to use.

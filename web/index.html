@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Planula — a tool for open models over BitTorrent</title>
-<meta name="description" content="Planula moves open-weight AI models over BitTorrent v2 and checks each file against the publisher's signed manifest before it lands in your tools. A tool, not a hub: no models, no catalog of record.">
+<meta name="description" content="Planula moves open-weight models over BitTorrent v2, checks the publisher's signed manifest before anything lands, and can prove two copies are not the same release. A tool, not a hub.">
 <meta name="theme-color" content="#06111b">
 <link rel="canonical" href="https://planula.dev/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Planula — a tool for open models over BitTorrent">
-<meta property="og:description" content="Open-weight models over BitTorrent v2, checked against the publisher's signature before they land in your tools. A tool, not a hub.">
+<meta property="og:description" content="Open-weight models over BitTorrent v2, checked against the publisher's signature, with a way to prove two copies are not the same release. A tool, not a hub.">
 <meta property="og:url" content="https://planula.dev/">
 <meta property="og:site_name" content="Planula">
 <meta property="og:image" content="https://planula.dev/assets/og.png">
@@ -18,6 +18,7 @@
 <meta property="og:image:alt" content="Planula — a tool for open models over BitTorrent. Every download founds a reef.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/assets/reef.svg" type="image/svg+xml">
+<script>document.documentElement.classList.add("js");</script>
 <style>
   /* The page is a dive. The background gradient is one tall linear-gradient on
      the document, so scrolling moves you down it: surface light at the top,
@@ -319,6 +320,85 @@
   .shots.two .shot img { aspect-ratio: 16 / 9.4; object-fit: cover; object-position: top left; }
   .shot figcaption { padding: 11px 15px; font: 500 11.5px/1.4 var(--mono); color: var(--mute); border-top: 1px solid var(--line-soft); }
 
+  /* --- identity: what a signature cannot see --------------------------- */
+  .fail { margin: 20px 0 0; padding: 0; list-style: none; display: grid; gap: 11px; }
+  .fail li { color: var(--dim); font-size: 14.5px; padding-left: 18px; position: relative; }
+  .fail li::before { content: "×"; position: absolute; left: 0; top: 0; color: var(--coral); font-weight: 700; }
+  .fail b { color: var(--ink); font-weight: 600; }
+
+  .cmp {
+    margin: 0; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
+    background: linear-gradient(180deg, rgba(10, 29, 43, .94), rgba(5, 15, 24, .9));
+    box-shadow: 0 34px 80px -55px rgba(0, 0, 0, .95);
+  }
+  .cmp-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); background: #081a26; }
+  .cmp-bar .cmd { font: 500 11.5px/1 var(--mono); color: var(--dim); }
+  .cmp-bar .live { margin-left: auto; display: flex; align-items: center; gap: 6px; font: 500 10.5px/1 var(--mono); color: var(--mute); letter-spacing: .05em; text-transform: uppercase; }
+  .cmp-bar .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 3px rgba(62,207,192,.15); animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
+
+  .cmp-stage { position: relative; min-height: 300px; overflow: hidden; }
+  .scene { position: absolute; inset: 0; padding: 18px 16px 16px; opacity: 0; animation: scene 15s infinite; }
+  .scene:nth-child(1) { animation-delay: 0s; }
+  .scene:nth-child(2) { animation-delay: 5s; }
+  .scene:nth-child(3) { animation-delay: 10s; }
+  @keyframes scene {
+    0% { opacity: 0; transform: translateY(8px); }
+    6%, 28% { opacity: 1; transform: none; }
+    33%, 100% { opacity: 0; transform: translateY(-8px); }
+  }
+  .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; }
+  .file { border: 1px solid var(--line-soft); border-radius: 10px; padding: 11px 12px; background: rgba(3, 12, 19, .55); min-width: 0; }
+  .file .nm { font: 500 11.5px/1.4 var(--mono); color: #cfe2ee; overflow-wrap: anywhere; }
+  .file .row { display: flex; justify-content: space-between; gap: 8px; margin-top: 7px; font: 500 11px/1.2 var(--mono); color: var(--mute); }
+  .file .row b { color: var(--dim); font-weight: 500; }
+  .file .row.hit b { color: var(--coral); }
+  .vs { align-self: center; font: 500 10px/1 var(--mono); color: var(--mute); letter-spacing: .1em; }
+  .cmp-out { margin-top: 13px; display: grid; gap: 5px; padding: 11px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: rgba(3, 12, 19, .68); font: 500 12px/1.55 var(--mono); }
+  .cmp-out span { display: flex; justify-content: space-between; gap: 12px; color: var(--mute); }
+  .cmp-out b { font-weight: 600; }
+  .cmp-out .red { color: var(--coral); }
+  .cmp-out .green { color: var(--green); }
+  .cmp-out .yellow { color: var(--amber); }
+  .stamp { display: inline-block; margin-top: 11px; padding: 7px 10px; border-radius: 8px; font: 600 11px/1.2 var(--mono); letter-spacing: .02em; }
+  .stamp.red { color: #ffd9d2; background: rgba(255,111,89,.12); border: 1px solid rgba(255,111,89,.42); }
+  .stamp.green { color: #d7ffe5; background: rgba(92,217,138,.1); border: 1px solid rgba(92,217,138,.34); }
+  .stamp.yellow { color: #ffedc2; background: rgba(245,196,81,.1); border: 1px solid rgba(245,196,81,.36); }
+  .cmp-scan {
+    position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(62,207,192,.8), transparent);
+    box-shadow: 0 0 20px rgba(62,207,192,.55); opacity: 0;
+    animation: sweep 5s linear infinite;
+  }
+  @keyframes sweep { 0% { top: 10%; opacity: 0; } 9% { opacity: .9; } 46% { top: 90%; opacity: .9; } 55% { opacity: 0; } 100% { top: 10%; opacity: 0; } }
+  .cmp-rail { display: flex; gap: 6px; padding: 0 16px 14px; }
+  .cmp-rail i { flex: 1; height: 2px; border-radius: 1px; background: var(--line); animation: rail 15s infinite; }
+  .cmp-rail i:nth-child(1) { animation-delay: 0s; }
+  .cmp-rail i:nth-child(2) { animation-delay: 5s; }
+  .cmp-rail i:nth-child(3) { animation-delay: 10s; }
+  @keyframes rail { 0%, 4% { background: var(--teal); } 30%, 100% { background: var(--line); } }
+  .cmp figcaption { padding: 12px 16px 14px; border-top: 1px solid var(--line-soft); color: var(--mute); font-size: 12px; line-height: 1.5; }
+  .cmp figcaption code { color: var(--dim); font-size: 11.5px; }
+
+  .mech { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+  .mech article { border-top: 1px solid var(--line); padding-top: 14px; min-width: 0; }
+  .mech .n { font: 600 10.5px/1 var(--mono); color: var(--teal); letter-spacing: .08em; }
+  .mech h3 { margin: 9px 0 6px; font: 600 12.5px/1.35 var(--mono); letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+  .mech p { margin: 0; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
+  .mech .as { display: block; margin-top: 7px; color: var(--mute); font: 500 10.5px/1.45 var(--mono); }
+  @media (max-width: 1040px) { .mech { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .mech { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 480px) { .mech { grid-template-columns: 1fr; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* The demo is still readable with motion off: show the first run only,
+       because the "different" verdict is the fact worth seeing. */
+    .scene { position: absolute; animation: none; opacity: 0; }
+    .scene:first-child { position: relative; opacity: 1; }
+    .cmp-stage { min-height: 0; }
+    .cmp-scan, .cmp-rail, .cmp-bar .live i { display: none; }
+  }
+
   /* --- faq ------------------------------------------------------------- */
   .faq { margin-top: 30px; border-top: 1px solid var(--line-soft); }
   .faq details { border-bottom: 1px solid var(--line-soft); }
@@ -361,8 +441,11 @@
   /* --- reveal on scroll ------------------------------------------------- */
   /* IntersectionObserver adds .in; the transition does the rest. Nothing is
      hidden if scripting is off, because the class is only ever added. */
-  .reveal { opacity: 0; transform: translateY(22px); }
-  .reveal.in {
+  /* Content is visible unless scripting is running to observe it. The `js`
+     class is added in the head, before this rule applies, so nothing below the
+     fold disappears when scripts are blocked. */
+  html.js .reveal { opacity: 0; transform: translateY(22px); }
+  html.js .reveal.in {
     opacity: 1; transform: none;
     transition: opacity .85s cubic-bezier(.22,.7,.2,1) var(--d, 0s),
                 transform .85s cubic-bezier(.22,.7,.2,1) var(--d, 0s);
@@ -374,7 +457,7 @@
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     * { transition: none !important; animation: none !important; }
-    .reveal { opacity: 1; transform: none; }
+    html.js .reveal, .reveal { opacity: 1 !important; transform: none !important; }
     .snow, .rays { display: none; }
   }
 </style>
@@ -401,6 +484,7 @@
       <a href="#why">Why a swarm</a>
       <a href="#reading">Reading</a>
       <a href="#checks">What it checks</a>
+      <a href="#identity">Identity</a>
       <a href="#start">Get started</a>
       <a href="/docs/" class="keep">Docs</a>
       <a href="https://github.com/eno1dog/Planula" rel="noopener">GitHub</a>
@@ -411,6 +495,7 @@
         <a href="#why">Why a swarm</a>
         <a href="#reading">Reading</a>
         <a href="#checks">What it checks</a>
+        <a href="#identity">Identity</a>
         <a href="#start">Get started</a>
         <a href="/docs/">Docs</a>
         <a href="https://github.com/eno1dog/Planula" rel="noopener">GitHub</a>
@@ -427,6 +512,7 @@
     <span class="tick" data-at="0"><b>surface</b><s></s></span>
     <span class="tick" data-at="1200"><b>twilight</b><s></s></span>
     <span class="tick" data-at="2400"><b>midnight</b><s></s></span>
+    <span class="tick" data-at="2800"><b>drop-off</b><s></s></span>
     <span class="tick" data-at="3800"><b>abyss</b><s></s></span>
   </div>
 </div>
@@ -694,6 +780,169 @@
     </div>
   </section>
 
+  <section id="identity" class="wrap" aria-labelledby="identity-title">
+    <p class="zone reveal"><span>2,800 m · the drop-off</span><span class="dash"></span><span class="m">where a name stops being enough</span></p>
+    <div class="split">
+      <div class="reveal">
+        <h2 id="identity-title">A signature proves who.<br>Not what.</h2>
+        <p class="sub">
+          Every check above passes on a substituted model, because the publisher signed
+          whatever they uploaded. A re-quantisation sold as the original, a fine-tune
+          relabelled as its base, an older checkpoint under a newer name — each one carries
+          a valid signature by the key that name belongs to. A hash says two files are
+          equal. It does not say what they are.
+        </p>
+        <ul class="fail">
+          <li><b>Substitution.</b> The bytes are not the model the name promises, and the
+            signature is genuine.</li>
+          <li><b>Impersonation.</b> The key is not the one the name belongs to, and a first
+            downloader has nothing to compare it against.</li>
+          <li><b>A name changes hands.</b> A repo or an org is deleted and the name is
+            re-registered, so every script that names it now points somewhere else.</li>
+        </ul>
+        <p class="sub" style="margin-top:18px">
+          The usual fixes do not survive measurement. Two fine-tunes of one base score
+          <strong>0.998</strong> weight cosine; the same model at int4 scores
+          <strong>0.9945</strong>. The substitute sits closer to the original than the
+          legitimate quantisation does. Watermarks that survive quantisation report margins
+          around <strong>0.01</strong>, inside the noise of sampling. Attestation signs a
+          build that training never produces.
+        </p>
+        <p class="hero-actions" style="margin-top:22px">
+          <a class="btn" href="/docs/provenance/">The full argument <span aria-hidden="true">→</span></a>
+        </p>
+      </div>
+
+      <figure class="cmp reveal" style="--d:.08s"
+              aria-label="Animated example of planula identity --compare. Three runs: two copies with different shapes report different; two copies with matching shapes and vocabulary report same, which is not proof; two files with no names in common report unknown.">
+        <div class="cmp-bar" aria-hidden="true">
+          <span class="cmd">planula identity --compare</span>
+          <span class="live"><i></i> reading both containers</span>
+        </div>
+        <div class="cmp-stage" aria-hidden="true">
+          <div class="scene">
+            <div class="pair">
+              <div class="file">
+                <div class="nm">acme/model-Q8_0.gguf</div>
+                <div class="row"><span>tensors</span><b>413</b></div>
+                <div class="row"><span>vocab</span><b>256,196</b></div>
+                <div class="row"><span>arch</span><b>gemma3</b></div>
+              </div>
+              <span class="vs">vs</span>
+              <div class="file">
+                <div class="nm">downloads/acme__model.gguf</div>
+                <div class="row hit"><span>tensors</span><b>412</b></div>
+                <div class="row hit"><span>vocab</span><b>256,000</b></div>
+                <div class="row"><span>arch</span><b>gemma3</b></div>
+              </div>
+            </div>
+            <div class="cmp-out">
+              <span>structure: <b class="red">different</b></span>
+              <span>tokenizer: <b class="red">different</b></span>
+            </div>
+            <span class="stamp red">different — not the same release</span>
+          </div>
+
+          <div class="scene">
+            <div class="pair">
+              <div class="file">
+                <div class="nm">acme/model-Q8_0.gguf</div>
+                <div class="row"><span>tensors</span><b>413</b></div>
+                <div class="row"><span>vocab</span><b>256,196</b></div>
+                <div class="row"><span>arch</span><b>gemma3</b></div>
+              </div>
+              <span class="vs">vs</span>
+              <div class="file">
+                <div class="nm">downloads/acme__model.gguf</div>
+                <div class="row"><span>tensors</span><b>413</b></div>
+                <div class="row"><span>vocab</span><b>256,196</b></div>
+                <div class="row"><span>arch</span><b>gemma3</b></div>
+              </div>
+            </div>
+            <div class="cmp-out">
+              <span>structure: <b class="green">same</b></span>
+              <span>tokenizer: <b class="green">same</b></span>
+            </div>
+            <span class="stamp green">same — not proof of the same weights</span>
+          </div>
+
+          <div class="scene">
+            <div class="pair">
+              <div class="file">
+                <div class="nm">model.safetensors</div>
+                <div class="row"><span>tensors</span><b>291</b></div>
+                <div class="row"><span>vocab</span><b>tokenizer.json</b></div>
+                <div class="row"><span>arch</span><b>llama</b></div>
+              </div>
+              <span class="vs">vs</span>
+              <div class="file">
+                <div class="nm">model-Q4_K_M.gguf</div>
+                <div class="row"><span>tensors</span><b>291</b></div>
+                <div class="row"><span>vocab</span><b>128,000</b></div>
+                <div class="row"><span>arch</span><b>llama</b></div>
+              </div>
+            </div>
+            <div class="cmp-out">
+              <span>structure: <b class="yellow">unknown</b></span>
+              <span>tokenizer: <b class="yellow">unknown</b></span>
+            </div>
+            <span class="stamp yellow">unknown — no file names in common</span>
+          </div>
+
+          <div class="cmp-scan"></div>
+        </div>
+        <div class="cmp-rail" aria-hidden="true"><i></i><i></i><i></i></div>
+        <figcaption>
+          Three runs, three different jobs. <code>different</code> is a fact: these are not
+          the same release. <code>same</code> only says the shapes and vocabulary agree,
+          which a fine-tune of the same base also does. <code>unknown</code> means nothing
+          matched up to compare — not a pass.
+        </figcaption>
+      </figure>
+    </div>
+
+    <p class="sub reveal" style="margin-top:40px">
+      What Planula does instead, and the assumption each one rests on:
+    </p>
+    <div class="mech">
+      <article class="reveal">
+        <span class="n">01</span>
+        <h3>Reproducible pack</h3>
+        <p>Set the clock, and an independent packer gets the same four files, signature included.</p>
+        <span class="as">assumes: they worked alone</span>
+      </article>
+      <article class="reveal" style="--d:.05s">
+        <span class="n">02</span>
+        <h3>manifestDigest</h3>
+        <p>256 bits over the signed body, recomputed on the way in and out.</p>
+        <span class="as">assumes: SHA-256</span>
+      </article>
+      <article class="reveal" style="--d:.1s">
+        <span class="n">03</span>
+        <h3>upstream</h3>
+        <p>repoId and a 40-hex commit in the signed manifest, so a moved branch cannot pass for the old bytes.</p>
+        <span class="as">assumes: that history is honest</span>
+      </article>
+      <article class="reveal" style="--d:.15s">
+        <span class="n">04</span>
+        <h3>identity --compare</h3>
+        <p>Reads tensors and vocabulary instead of a hash, and can prove two copies are not one release.</p>
+        <span class="as">assumes: you have a second copy</span>
+      </article>
+      <article class="reveal" style="--d:.2s">
+        <span class="n">05</span>
+        <h3>Safety number</h3>
+        <p>Six groups of four digits over the public key, short enough to read down a phone line.</p>
+        <span class="as">assumes: a clean second channel</span>
+      </article>
+    </div>
+    <div class="note reveal">
+      <strong>What is still unsolved.</strong> A substitute with no second copy, the lineage
+      of a fine-tune, and the first key anyone sees. None of those are closed by an
+      implementation, and <a href="/docs/provenance/">the page says why</a>.
+    </div>
+  </section>
+
   <section class="wrap" aria-labelledby="look-title">
     <p class="zone reveal"><span>3,200 m · the bottom</span><span class="dash"></span><span class="m">what a node looks like from here</span></p>
     <h2 id="look-title" class="reveal">What a node looks like in a browser.</h2>
@@ -801,7 +1050,7 @@
   "name": "Planula",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows",
-  "description": "A tool that moves open-weight models over BitTorrent v2, checked against the publisher's signature before they land in your tools.",
+  "description": "A tool that moves open-weight models over BitTorrent v2, checks the publisher's signature, and can prove two copies are not the same release.",
   "softwareVersion": "0.1.0",
   "url": "https://planula.dev/",
   "codeRepository": "https://github.com/eno1dog/Planula",

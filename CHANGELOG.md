@@ -34,6 +34,13 @@ assets and the PyPI upload are cut from this commit; until they exist,
   to look for), so `payload-digest` and the format checks were skipped and a
   tampered single-file pack still exited 0. It now looks for the bare paths
   beside the pack.
+- **The landing page makes the identity argument instead of linking to it.**
+  A section below the checks names the two failures a signature cannot see, the
+  measured reasons the obvious fixes do not work, and the five mechanisms with
+  the assumption each rests on. An animated `identity --compare` shows the three
+  verdicts in turn: `different` as a fact, `same` as agreement that is not proof,
+  and `unknown` as a comparison that could not be made. Motion stops for
+  `prefers-reduced-motion`, and the first run stays readable without it.
 - **A page that argues the identity problem instead of asserting it.** "Model
   identity" (`docs/provenance.md`) covers the failures a signature cannot see,
   the measurements that rule out weight statistics and watermarks as fixes, the
