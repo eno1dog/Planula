@@ -95,6 +95,85 @@
     to   { transform: translateY(106vh) translateX(var(--drift, 14px)); opacity: 0; }
   }
 
+  /* --- the reef: a larva settles, a colony grows ----------------------- */
+  .reef-band {
+    position: relative; z-index: 1; height: clamp(118px, 12vw, 178px);
+    margin: -8px 0 -2px; overflow: hidden; pointer-events: none;
+  }
+  .reef-band::after {
+    content: ""; position: absolute; inset: auto 0 0; height: 70%;
+    background: radial-gradient(120% 100% at 50% 100%, rgba(62, 207, 192, .10), transparent 72%);
+  }
+  .reef-band svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* pathLength="1" makes every stroke the same dash, whatever its real length. */
+  .reef-band [pathLength] {
+    stroke-dasharray: 1; stroke-dashoffset: 1;
+    animation: coral-grow 1.9s cubic-bezier(.25, .8, .3, 1) forwards;
+    animation-delay: var(--d, 0s);
+  }
+  /* With scripting, the colony waits (paused) until the band is on screen; the
+     observer resumes it inline. A `:not()` class toggle here left Chromium's
+     play-state stuck on the old value, so the pause is unconditional under
+     `html.js` and the resume is inline. */
+  html.js .reef-band [pathLength] { animation-play-state: paused; }
+  @keyframes coral-grow { to { stroke-dashoffset: 0; } }
+  .reef-band .fill {
+    transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(0);
+    animation: coral-rise 1.15s cubic-bezier(.2, .8, .25, 1) forwards;
+    animation-delay: var(--d, .2s);
+  }
+  html.js .reef-band .fill { animation-play-state: paused; }
+  @keyframes coral-rise { to { transform: scaleY(1); } }
+  .reef-band .seed {
+    opacity: 0;
+    animation: seed-fall 1.5s cubic-bezier(.3, .7, .3, 1) forwards;
+    animation-delay: var(--d, 0s);
+  }
+  @keyframes seed-fall {
+    0% { opacity: 0; transform: translateY(-18px) scale(.5); }
+    22% { opacity: .9; }
+    68% { opacity: .55; transform: translateY(6px) scale(1); }
+    100% { opacity: 0; transform: translateY(10px) scale(.7); }
+  }
+  html.js .reef-band .seed { animation-play-state: paused; }
+  .reef-band .tip {
+    opacity: 0; animation: tip 3.6s ease-in-out infinite;
+    animation-delay: var(--d, 1.8s);
+  }
+  @keyframes tip { 0%, 100% { opacity: .12; } 50% { opacity: .85; } }
+  .reef-band .bub { opacity: 0; animation: bubble 9s linear infinite; animation-delay: var(--d, 0s); }
+  @keyframes bubble {
+    0% { opacity: 0; transform: translateY(8px); }
+    12% { opacity: .5; }
+    75% { opacity: .22; }
+    100% { opacity: 0; transform: translateY(-74px); }
+  }
+  .reef-band .larva { opacity: 0; animation: drift 24s linear infinite; animation-delay: var(--d, 0s); }
+  @keyframes drift {
+    0% { opacity: 0; transform: translate(0, 0); }
+    8% { opacity: .45; }
+    50% { transform: translate(58px, -16px); }
+    92% { opacity: .35; }
+    100% { opacity: 0; transform: translate(116px, 4px); }
+  }
+
+  /* The call to action gets the same reef, already grown, swaying. */
+  .cta { position: relative; overflow: hidden; }
+  .cta-reef {
+    position: absolute; right: 22px; bottom: 0; width: 330px; height: 96px;
+    opacity: .45; pointer-events: none;
+  }
+  .cta-reef .sway {
+    transform-box: fill-box; transform-origin: 50% 100%;
+    animation: sway 7.5s ease-in-out infinite alternate;
+  }
+  .cta-reef .sway.s2 { animation-duration: 9s; animation-delay: -2s; }
+  @keyframes sway { from { transform: rotate(-1.1deg); } to { transform: rotate(1.1deg); } }
+  @media (max-width: 720px) {
+    .cta { padding: 30px 24px; }
+    .cta-reef { display: none; }
+  }
+
   /* --- nav + depth gauge ------------------------------------------------ */
   header.nav {
     position: sticky; top: 0; z-index: 30;
@@ -415,7 +494,7 @@
   /* --- cta + footer ---------------------------------------------------- */
   .cta {
     margin-top: 76px; border: 1px solid var(--line); border-radius: 18px;
-    padding: 46px 42px; background:
+    padding: 46px 42px 104px; background:
       radial-gradient(520px 240px at 88% 0%, rgba(62,207,192,.16), transparent 70%),
       linear-gradient(180deg, rgba(12,34,49,.95), rgba(6,17,27,.9));
     display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap;
@@ -436,7 +515,7 @@
     .cards, .steps { grid-template-columns: 1fr; }
     .cards { gap: 12px; }
     .shots { grid-template-columns: 1fr; }
-    .cta { padding: 30px 24px; }
+    .cta { padding: 30px 24px 92px; }
     section { padding-top: 76px; }
   }
 
@@ -460,7 +539,11 @@
     html { scroll-behavior: auto; }
     * { transition: none !important; animation: none !important; }
     html.js .reveal, .reveal { opacity: 1 !important; transform: none !important; }
-    .snow, .rays { display: none; }
+    .snow, .rays, .reef-band .larva, .reef-band .seed { display: none; }
+    .reef-band [pathLength], .cta-reef [pathLength] { stroke-dashoffset: 0 !important; }
+    .reef-band .fill { transform: none !important; }
+    .reef-band .tip { opacity: .45 !important; }
+    .reef-band .bub { opacity: .3 !important; transform: none !important; }
   }
 </style>
 </head>
@@ -559,6 +642,116 @@
       </figure>
     </div>
   </section>
+
+  <div class="reef-band" aria-hidden="true">
+    <svg viewBox="0 0 1440 180" preserveAspectRatio="xMidYMax slice" focusable="false">
+      <!-- the sand line, then colonies in the order a seed would land -->
+      <path pathLength="1" style="--d:0s" d="M0 176c120-6 220 4 360 2s240-8 360-6 240 8 360 6 240-6 360-4"
+            fill="none" stroke="rgba(130,200,210,.22)" stroke-width="1.4"/>
+
+      <g stroke="rgba(62,207,192,.62)" stroke-width="4" fill="none" stroke-linecap="round">
+        <path pathLength="1" style="--d:.15s" d="M110 178c0-18-1-32-3-44"/>
+        <path pathLength="1" style="--d:.3s" d="M109 148c-10-6-16-14-18-24"/>
+        <path pathLength="1" style="--d:.38s" d="M110 141c10-5 16-13 18-23"/>
+        <path pathLength="1" style="--d:.47s" d="M91 124c-4-6-5-11-4-16"/>
+        <path pathLength="1" style="--d:.55s" d="M128 118c1-6 0-11-2-16"/>
+      </g>
+      <circle class="seed" cx="87" cy="92" r="1.8" fill="#bff4ec" style="--d:.02s"/>
+      <circle class="tip" cx="87" cy="105" r="3" fill="#3ecfc0" style="--d:1.9s"/>
+      <circle class="tip" cx="126" cy="99" r="2.4" fill="#3ecfc0" style="--d:2.3s"/>
+
+      <g stroke="rgba(130,215,208,.5)" stroke-width="2.2" fill="none" stroke-linecap="round">
+        <path pathLength="1" style="--d:.32s" d="M300 178v-70"/>
+        <path pathLength="1" style="--d:.44s" d="M300 178c-14-20-24-38-28-58"/>
+        <path pathLength="1" style="--d:.52s" d="M300 178c14-20 24-38 28-58"/>
+        <path pathLength="1" style="--d:.6s" d="M300 178c-24-10-40-24-48-42"/>
+        <path pathLength="1" style="--d:.68s" d="M300 178c24-10 40-24 48-42"/>
+        <path pathLength="1" style="--d:.76s" d="M300 178c-32-2-52-12-64-26"/>
+        <path pathLength="1" style="--d:.84s" d="M300 178c32-2 52-12 64-26"/>
+      </g>
+
+      <circle class="seed" cx="300" cy="96" r="1.7" fill="#c9f2ec" style="--d:.14s"/>
+      <g fill="rgba(255,111,89,.2)" stroke="rgba(255,133,113,.52)" stroke-width="2">
+        <rect class="fill" x="444" y="127" width="12" height="51" rx="6" style="--d:.36s"/>
+        <rect class="fill" x="461" y="108" width="13" height="70" rx="6.5" style="--d:.2s"/>
+        <rect class="fill" x="479" y="136" width="11" height="42" rx="5.5" style="--d:.52s"/>
+      </g>
+
+      <circle class="seed" cx="467" cy="94" r="1.7" fill="#ffe7b8" style="--d:.18s"/>
+      <g stroke="rgba(245,196,81,.46)" stroke-width="2" fill="rgba(245,196,81,.1)" stroke-linecap="round">
+        <path class="fill" style="--d:.42s" d="M604 178c0-9 18-15 46-15s46 6 46 15Z"/>
+        <path pathLength="1" style="--d:.72s" fill="none" d="M616 168c-8-10-12-20-12-28"/>
+        <path pathLength="1" style="--d:.77s" fill="none" d="M625 166c-5-12-6-24-4-34"/>
+        <path pathLength="1" style="--d:.82s" fill="none" d="M635 165c-2-13-1-26 2-36"/>
+        <path pathLength="1" style="--d:.87s" fill="none" d="M645 164v-38"/>
+        <path pathLength="1" style="--d:.92s" fill="none" d="M655 165c2-13 1-26-2-36"/>
+        <path pathLength="1" style="--d:.97s" fill="none" d="M665 166c5-12 6-24 4-34"/>
+        <path pathLength="1" style="--d:1.02s" fill="none" d="M674 168c8-10 12-20 12-28"/>
+      </g>
+      <circle class="seed" cx="645" cy="108" r="1.8" fill="#ffe7b8" style="--d:.28s"/>
+      <circle class="tip" cx="604" cy="140" r="2.2" fill="#f5c451" style="--d:2.2s"/>
+      <circle class="tip" cx="645" cy="126" r="2.4" fill="#f5c451" style="--d:2.5s"/>
+      <circle class="tip" cx="686" cy="140" r="2.2" fill="#f5c451" style="--d:2.8s"/>
+
+      <g stroke="rgba(255,143,122,.5)" stroke-width="3.4" fill="none" stroke-linecap="round">
+        <path pathLength="1" style="--d:.56s" d="M840 178c0-20 0-35-2-52"/>
+        <path pathLength="1" style="--d:.7s" d="M839 145c-12-8-20-18-23-30"/>
+        <path pathLength="1" style="--d:.78s" d="M840 138c12-6 20-15 23-27"/>
+        <path pathLength="1" style="--d:.86s" d="M816 115c-2-7-2-12 0-17"/>
+        <path pathLength="1" style="--d:.94s" d="M863 111c2-7 2-12 0-17"/>
+      </g>
+      <circle class="seed" cx="840" cy="108" r="1.8" fill="#ffd6cc" style="--d:.38s"/>
+      <circle class="tip" cx="816" cy="98" r="2.6" fill="#ff8f7a" style="--d:2.4s"/>
+      <circle class="tip" cx="863" cy="94" r="2.5" fill="#ff8f7a" style="--d:2.8s"/>
+
+      <g stroke="rgba(90,190,180,.38)" stroke-width="2" fill="none" stroke-linecap="round">
+        <path pathLength="1" style="--d:.5s" d="M960 178c-6-16-4-34 4-48"/>
+        <path pathLength="1" style="--d:.6s" d="M980 178c8-20 6-40-4-56"/>
+        <path pathLength="1" style="--d:.7s" d="M1002 178c-4-14-2-26 4-38"/>
+        <path pathLength="1" style="--d:.8s" d="M1022 178c6-18 4-32-2-44"/>
+        <path pathLength="1" style="--d:.9s" d="M1042 178c-2-12 0-22 6-30"/>
+      </g>
+
+      <g stroke="rgba(62,207,192,.5)" stroke-width="4" fill="none" stroke-linecap="round">
+        <path pathLength="1" style="--d:.24s" d="M1180 178c0-26-2-48-4-66"/>
+        <path pathLength="1" style="--d:.42s" d="M1178 138c-14-8-24-20-28-36"/>
+        <path pathLength="1" style="--d:.52s" d="M1179 128c14-6 24-18 28-32"/>
+        <path pathLength="1" style="--d:.62s" d="M1150 102c-3-9-3-16 0-22"/>
+        <path pathLength="1" style="--d:.72s" d="M1207 96c3-9 3-16 0-22"/>
+        <path pathLength="1" style="--d:.82s" d="M1176 112c-8-6-14-14-16-22"/>
+      </g>
+      <circle class="seed" cx="1178" cy="92" r="1.8" fill="#bff4ec" style="--d:.06s"/>
+      <circle class="tip" cx="1150" cy="80" r="3" fill="#3ecfc0" style="--d:2.1s"/>
+      <circle class="tip" cx="1207" cy="74" r="2.6" fill="#3ecfc0" style="--d:2.6s"/>
+
+      <g fill="rgba(245,196,81,.13)" stroke="rgba(245,196,81,.4)" stroke-width="2">
+        <rect class="fill" x="1318" y="148" width="9" height="30" rx="4.5" style="--d:.62s"/>
+        <rect class="fill" x="1332" y="138" width="10" height="40" rx="5" style="--d:.72s"/>
+        <rect class="fill" x="1347" y="154" width="8" height="24" rx="4" style="--d:.82s"/>
+      </g>
+
+      <g fill="rgba(205,240,255,.55)">
+        <circle class="bub" cx="102" cy="150" r="2.4" style="--d:.6s"/>
+        <circle class="bub" cx="470" cy="145" r="2" style="--d:2.4s"/>
+        <circle class="bub" cx="851" cy="150" r="2.3" style="--d:4.1s"/>
+        <circle class="bub" cx="1186" cy="140" r="2" style="--d:5.2s"/>
+        <circle class="bub" cx="300" cy="130" r="1.7" style="--d:3.2s"/>
+      </g>
+
+      <g class="larva" style="--d:0s" fill="rgba(214,240,255,.55)">
+        <ellipse cx="220" cy="58" rx="2.5" ry="4.2"/>
+        <path d="M220 62l-3 5h6Z" opacity=".55"/>
+      </g>
+      <g class="larva" style="--d:8s" fill="rgba(214,240,255,.45)">
+        <ellipse cx="760" cy="40" rx="2.2" ry="3.8"/>
+        <path d="M760 44l-3 4.5h6Z" opacity=".55"/>
+      </g>
+      <g class="larva" style="--d:16s" fill="rgba(214,240,255,.5)">
+        <ellipse cx="1080" cy="66" rx="2.4" ry="4"/>
+        <path d="M1080 70l-3 5h6Z" opacity=".55"/>
+      </g>
+    </svg>
+  </div>
 
   <section id="why" class="wrap" aria-labelledby="why-title">
     <p class="zone reveal"><span>0 m · the surface</span><span class="dash"></span><span class="m">where every request starts</span></p>
@@ -1017,6 +1210,27 @@
         <a class="btn primary" href="/docs/install/">Install <span aria-hidden="true">→</span></a>
         <a class="btn" href="/docs/self-hosting/">Run a node</a>
       </div>
+      <svg class="cta-reef" viewBox="0 0 240 118" focusable="false" aria-hidden="true">
+        <g class="sway" stroke="rgba(62,207,192,.55)" stroke-width="3" fill="none" stroke-linecap="round">
+          <path d="M40 116c0-18-2-32-4-44"/>
+          <path d="M38 88c-10-6-16-14-18-24"/>
+          <path d="M39 82c10-5 16-13 18-23"/>
+          <path d="M21 64c-3-6-3-11-1-15"/>
+        </g>
+        <g class="sway s2" stroke="rgba(255,143,122,.45)" stroke-width="2.6" fill="none" stroke-linecap="round">
+          <path d="M110 116c0-20 1-36 3-50"/>
+          <path d="M112 82c-11-7-18-16-21-26"/>
+          <path d="M113 74c11-5 18-13 21-23"/>
+          <path d="M92 58c-3-6-3-11-1-15"/>
+        </g>
+        <g stroke="rgba(245,196,81,.35)" stroke-width="2" fill="none" stroke-linecap="round">
+          <path d="M170 116c-4-12-2-24 4-34"/>
+          <path d="M186 116c5-14 4-26-1-36"/>
+          <path d="M202 116c-2-10 0-18 4-26"/>
+        </g>
+        <circle class="tip" cx="20" cy="49" r="2.4" fill="#3ecfc0"/>
+        <circle class="tip" cx="91" cy="43" r="2.2" fill="#ff8f7a"/>
+      </svg>
     </div>
   </section>
 </main>
@@ -1129,6 +1343,31 @@ document.querySelectorAll(".navmenu nav a").forEach(function (a) {
     });
   }, { rootMargin: "0px 0px -14% 0px", threshold: 0.08 });
   items.forEach(function (el) { io.observe(el); });
+})();
+
+/* The reef only grows once it is on screen. Waiting for the observer means the
+   visitor sees the first polyp land instead of a finished colony. */
+(function () {
+  var band = document.querySelector(".reef-band");
+  if (!band) return;
+  var parts = band.querySelectorAll("[pathLength], .fill, .seed");
+
+  function grow() {
+    parts.forEach(function (el) { el.style.animationPlayState = "running"; });
+  }
+
+  if (!("IntersectionObserver" in window)) {
+    grow();
+    return;
+  }
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      grow();
+      io.disconnect();
+    });
+  }, { threshold: 0.2 });
+  io.observe(band);
 })();
 
 /* Depth readout: the dive is the page, so the gauge is just scroll position

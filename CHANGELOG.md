@@ -34,6 +34,13 @@ assets and the PyPI upload are cut from this commit; until they exist,
   to look for), so `payload-digest` and the format checks were skipped and a
   tampered single-file pack still exited 0. It now looks for the bare paths
   beside the pack.
+- **The landing page shows the metaphor instead of only naming it.** A reef
+  band under the hero grows on scroll: a larva settles at each spot, the colony
+  extends from the sand, and bubbles and drifting planulae keep the water alive.
+  The call to action closes with the same reef, already grown. It is inline SVG
+  and CSS only, triggered when the band is actually on screen, and
+  `prefers-reduced-motion` shows the finished reef without the fall or the
+  growth.
 - **The landing page makes the identity argument instead of linking to it.**
   A section below the checks names the two failures a signature cannot see, the
   measured reasons the obvious fixes do not work, and the five mechanisms with
