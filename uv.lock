@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11, <3.14"
 resolution-markers = [
     "python_full_version >= '3.11.5'",
@@ -401,36 +401,33 @@ wheels = [
 
 [[package]]
 name = "libtorrent"
-version = "2.1.1"
+version = "2.1.3"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/2f/cb6f0bdd846fb72acbd0b4c363c16b36e56c6101f896b30ec865395c4ddd/libtorrent-2.1.1-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:5c951beaadc26d00dbf49051e2fd4ec5d714c2c1a727870c7a2fefe8d047c1f7", size = 7411638, upload-time = "2026-08-10T17:37:34.324Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/95/bd4df0d598e69ff4c3075a04cd04489ba787511b3921b37294a3848453ef/libtorrent-2.1.1-cp311-cp311-macosx_15_0_arm64.whl", hash = "sha256:068a693e4aa744b41c0fcb7bac80befff8182981462f5e9b33c73dfe1c13704b", size = 7366596, upload-time = "2026-08-10T17:37:35.902Z" },
-    { url = "https://files.pythonhosted.org/packages/3c/8d/4f52fd7130ffa932b2b459b1fcebefeab1bdc4d1c5df89961afba324d9eb/libtorrent-2.1.1-cp311-cp311-macosx_15_0_x86_64.whl", hash = "sha256:ea022e090e164365f81dee4f68be5d3ff03401c5f2d926c7192e33ce4280c0d6", size = 7382767, upload-time = "2026-08-10T17:37:37.539Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/f2/ca63e2b43b3c7301c2df41a7882466eff189869f30443b68722ed0c8949b/libtorrent-2.1.1-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:2841a67cf5ca155704d04076749bb84562f6b851b9a5301d234d132544f2f076", size = 8437400, upload-time = "2026-08-10T17:37:39.034Z" },
-    { url = "https://files.pythonhosted.org/packages/cc/04/821365b3523973b749edeee73cc12215fe20523fd98e3169c6c8f5a77dd1/libtorrent-2.1.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:36c823ddd89283cd37f03a8cc0dae17f096ba45247e029713ee0f8f00b8ecf08", size = 8247792, upload-time = "2026-08-10T17:37:40.953Z" },
-    { url = "https://files.pythonhosted.org/packages/b9/0c/ad74117479cafc5d593ead28ad27afdc2529b55df7a0ca208f7bf2c08bfd/libtorrent-2.1.1-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:f5dcce4334a9e933d6544132f931c40f70ac2f9b651a793c76e52aff17011a49", size = 14173229, upload-time = "2026-08-10T17:37:42.741Z" },
-    { url = "https://files.pythonhosted.org/packages/4e/dd/9ceb4dcc723f9123c1054099ad5b7ed1a099fc8aa38fb8721168fea1308f/libtorrent-2.1.1-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:c7ca5ac707c974639b5047d44cdeec401c360385d6b638158c7390087be08ec2", size = 14301275, upload-time = "2026-08-10T17:37:44.888Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/30/e54f0adf658a930ef7323e8c4e37a1e175c6382baeaf02beab30a28d6c67/libtorrent-2.1.1-cp311-cp311-win32.whl", hash = "sha256:9c2061d1062b18c2af35bee667023b9e88ce192bd2e19a347be2930d93b63d03", size = 4325109, upload-time = "2026-08-10T17:37:46.732Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/ba/9185569da1602bd53e01ff4a7a877b8cb8dbf519f1fc4bbdf56646d03ef5/libtorrent-2.1.1-cp311-cp311-win_amd64.whl", hash = "sha256:1db0d91cc90f6f8b0deef088ad9366d534b98dce9399f76de0f1eecefb56bff7", size = 5014796, upload-time = "2026-08-10T17:37:48.046Z" },
-    { url = "https://files.pythonhosted.org/packages/c2/10/77694ec3f50d3678cf2a7143f380f8a043ee62f653bfce8977ce9b307ea8/libtorrent-2.1.1-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:768375f62631acd298a118d6e4f3e288af8220880d6432a49125f0539ce446d4", size = 7418245, upload-time = "2026-08-10T17:37:49.616Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/78/bad3873f65ba26586cd380a81ed002498e74848db92b0bec1676768c105b/libtorrent-2.1.1-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:188aa0f03a2d6e967956a45534cbfd04d81641deb7b92b816e56723fc7ae5078", size = 7372771, upload-time = "2026-08-10T17:37:51.311Z" },
-    { url = "https://files.pythonhosted.org/packages/6c/78/ca385948e656f2307b01aa2e139df4c1828e7645d5a1f8ffe09fbcd35bb3/libtorrent-2.1.1-cp312-cp312-macosx_15_0_x86_64.whl", hash = "sha256:c8d843dc910a31e5cfc2b8e3d1bd5b7ae8b02a1100eeb19764157b7a5ed81308", size = 7392110, upload-time = "2026-08-10T17:37:53.162Z" },
-    { url = "https://files.pythonhosted.org/packages/21/e2/105cab89d59a94bbaaac322bee2f507eda0b5af32756deb333112dfb58a5/libtorrent-2.1.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:580b07d04b30c9d85f73ceaab5184035e815ee4ff3f37ba5b8f887292ae949f1", size = 8423265, upload-time = "2026-08-10T17:37:54.705Z" },
-    { url = "https://files.pythonhosted.org/packages/0c/58/345ed75b4b4d908b488f9c5cf46dad249b3940be1c5ee16c38a5d87f2e85/libtorrent-2.1.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:90c11511a67c118e2fd6043c717d42663e60da03ab8d4851b2ad5a500a5e0134", size = 8245815, upload-time = "2026-08-10T17:37:56.411Z" },
-    { url = "https://files.pythonhosted.org/packages/f2/96/d623ecc609eafcdaf78e12410b3a81dcd543fc94a73e9db11d59d25524d1/libtorrent-2.1.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:08ce0c0275e60ec1aa0d13f46099e41ddc184273af175cc0a7d3812c31bc9134", size = 14159891, upload-time = "2026-08-10T17:37:58.206Z" },
-    { url = "https://files.pythonhosted.org/packages/36/65/0bcc5613669084b5cfe53fa399176a0a6cc809f7319859d95d216677c5b2/libtorrent-2.1.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:0a2bc058e53e11ef38b1dafbdb8595b5a1d6c7881c0b04fd01afae99e2845be5", size = 14301049, upload-time = "2026-08-10T17:38:00.299Z" },
-    { url = "https://files.pythonhosted.org/packages/51/dc/04c867f00154fb679d704293c9fb1bf11824ca906dbba0a9df352d24def7/libtorrent-2.1.1-cp312-cp312-win32.whl", hash = "sha256:2845d60a35ea1a97a96c70c5817d898c0d9fe5e50fe1cd86d3ca995b3e1afa0d", size = 4323872, upload-time = "2026-08-10T17:38:02.333Z" },
-    { url = "https://files.pythonhosted.org/packages/5a/8f/a262d268098f58f17a221c8b8c632eaf187bc810b4cf2a633937b3c6bd3e/libtorrent-2.1.1-cp312-cp312-win_amd64.whl", hash = "sha256:493954405d15f14b9d9f9b1762ae78e7fecc5a44699f74cb433a9800fa3a7b45", size = 5018631, upload-time = "2026-08-10T17:38:03.893Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/31/e38b29f397ef5ba615136a9ae1c9795d71d3d5856c43c12a20aab058e513/libtorrent-2.1.1-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:94767ff3e8bf4fb35cff3f638188ba5ca69dec331bf3b96254289bee635102a1", size = 7418386, upload-time = "2026-08-10T17:38:05.307Z" },
-    { url = "https://files.pythonhosted.org/packages/56/e7/8c92ca04c63f6e909f768dceae64559b9e73ed615a084bc04ca53a3ef60d/libtorrent-2.1.1-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:bae8a30fa1b4988881124c76867f8e61f9887a42e55638693d7a1b0038bdebe8", size = 7372882, upload-time = "2026-08-10T17:38:06.77Z" },
-    { url = "https://files.pythonhosted.org/packages/5d/3f/a8b5ac66bc80f143b4ea734dbc6f19d9d80dd04ca1a078fda8c8772faae2/libtorrent-2.1.1-cp313-cp313-macosx_15_0_x86_64.whl", hash = "sha256:baea3ba15ad692d8d87b6cf6685c91611f0ce0367ce6213c4ce52f20e62a5b8c", size = 7391859, upload-time = "2026-08-10T17:38:08.303Z" },
-    { url = "https://files.pythonhosted.org/packages/f0/2e/674ea2526d6bf8c3728848eeefc0b66e8ae3cd8d01e67317bac3c005a4ce/libtorrent-2.1.1-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:d456d5c772e64267211eca995f5a61cfa9e476de9494b300b42fd6fdf71675ca", size = 8423724, upload-time = "2026-08-10T17:38:09.887Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/e4/ef1bacf71afb4feba617aebe699ad75e9ae36f025f047fd078df3730c45e/libtorrent-2.1.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f", size = 8246041, upload-time = "2026-08-10T17:38:11.701Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/bc/d35c775bb7b111623d7402e8c589353642bd0c474a07d50a985aa35612cc/libtorrent-2.1.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:f4104e121fd20949ea681abb63377de5dcdbbeda68f0d27ceb074b24877ddaa9", size = 14159928, upload-time = "2026-08-10T17:38:13.604Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/02/42a632b930a61c96a4aed9ca3e451ed61a46ef19ef9d8d31e95772c624ba/libtorrent-2.1.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:98a0cccb5da53e855c8ea6d8b06f190f05de3219732882a1cd2643df15faa22a", size = 14301102, upload-time = "2026-08-10T17:38:15.511Z" },
-    { url = "https://files.pythonhosted.org/packages/c2/5b/b84a328fe45983ff2f6a77d6d466ad78d39127894f0fd6f44bd64269fffa/libtorrent-2.1.1-cp313-cp313-win32.whl", hash = "sha256:ee9030a6062b671a71ce1bf873e3b62481b7ef9abbe6bce1768c2efb8426f8f8", size = 4323886, upload-time = "2026-08-10T17:38:18.005Z" },
-    { url = "https://files.pythonhosted.org/packages/f0/2b/b843874837440dadb6d6cde2374a311367efdb40f86375de46cf9a0e59ea/libtorrent-2.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:fa11aa801d5b9184f067f559c465d3074a4e878d9c671b00dd4930d6dfce2b46", size = 5018669, upload-time = "2026-08-10T17:38:19.403Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/63/03d04090aa38c4e0e22f05d4b0f933ad8595554c7dc260edb6ac5da75106/libtorrent-2.1.3-cp311-cp311-macosx_15_0_arm64.whl", hash = "sha256:678ac46b87446ebd8ea19b6b8bdb5715feba18f27c1e178b0ab460670732700f", size = 7516265, upload-time = "2026-11-23T20:51:14.872Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/72/c72f5d1d05331bf769bfcee5c068d5bc0fcebb43aef71eeb0b9cf595700b/libtorrent-2.1.3-cp311-cp311-macosx_15_0_x86_64.whl", hash = "sha256:7bba49cfe811d074d44192ab367113936281f8d354b095600391e2d9d7bf950f", size = 7454242, upload-time = "2026-11-23T20:51:16.502Z" },
+    { url = "https://files.pythonhosted.org/packages/29/b7/3e42bc1ed35c9ec8a20e96e0c72df0d1b7b8ccc01182805647ed1dbbc0c0/libtorrent-2.1.3-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:f1789b7d8f4088958f0533ce54d50551baa70f4d62efb3fc1dcd69d226e832ed", size = 8502130, upload-time = "2026-11-23T20:51:18.299Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/79/72b8c40f67eb8b9c690a149fb92b665ef44d6d552bb99a6e1b6beedf6e56/libtorrent-2.1.3-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:c16aa6344533d272d9a04ebee8e6f1956e72c66b80f5ae29eac4262227566ebf", size = 8317087, upload-time = "2026-11-23T20:51:20.408Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/24/abc87490b4bbe1928a846d375f499d05ea05b01416c41b53d28030a4c4cb/libtorrent-2.1.3-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:81f0e5e68a5602bf8e496c9a7eea7df1ab3e06ff252d4b76e6e0e9b1e996cdd7", size = 14255029, upload-time = "2026-11-23T20:51:22.684Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/2d/4c5d6499fb4da44ee03e3bce627067a9e3aa74c09d82e0d0468048e29fe0/libtorrent-2.1.3-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:5c91f7ea8984413e98db3bfd867d251f8fdba2e2b2cfd8589d635d898bd62f71", size = 14383666, upload-time = "2026-11-23T20:51:25.409Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/4d/0e49d39db87e505f5768fc204287ff1ea7ab83d2ef38b9787faf5a6b5213/libtorrent-2.1.3-cp311-cp311-win32.whl", hash = "sha256:93b46bef017bd35f63288639469437716ac8f21473a9a041851af96064b645a0", size = 4366334, upload-time = "2026-11-23T20:51:27.941Z" },
+    { url = "https://files.pythonhosted.org/packages/69/9c/d07a7929cab9ca18ae64b0e6a0bf98663a2d9709204376630b2e1cc6e013/libtorrent-2.1.3-cp311-cp311-win_amd64.whl", hash = "sha256:dd269933026586762842e1a012f9445e28ba71ed4519006288e32ef1a97504b0", size = 4998268, upload-time = "2026-11-23T20:51:29.916Z" },
+    { url = "https://files.pythonhosted.org/packages/03/5f/e0e2e12bff53816ca483ac2041f87cc1d30d4ec1788491b334e241415b87/libtorrent-2.1.3-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:83aab90bb71ae272bb2caec18f0076d8d9ca315facc88e05238f58f32596525a", size = 7520495, upload-time = "2026-11-23T20:51:31.436Z" },
+    { url = "https://files.pythonhosted.org/packages/46/48/7f9e0feec75d6de2e2b989d4ec8ed3af0042eab03210db6e5c7c7a385005/libtorrent-2.1.3-cp312-cp312-macosx_15_0_x86_64.whl", hash = "sha256:acccbfaa388a28dca9cb4019be9f48a535e9dda03c158d9a9e1768d221ed37fb", size = 7463915, upload-time = "2026-11-23T20:51:33.51Z" },
+    { url = "https://files.pythonhosted.org/packages/79/21/48a87a92fd8c6992bdd6c216c9134544496c78193afb5745c6ff4809b456/libtorrent-2.1.3-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:3eeafc54293c392027b4764326d5ffbc48578669948038c6a293670fb42d8531", size = 8487468, upload-time = "2026-11-23T20:51:35.683Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/e0/1bd6a396c2aabd7e46b0178f796677aa1063dab20427dc4c384e94268a9a/libtorrent-2.1.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:ab98faefe0d2be0517767264099dec2baeee3814e2c87fa81bc9da510f0a7fc7", size = 8312623, upload-time = "2026-11-23T20:51:37.984Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/f1/0b52d16e8e74ab769c3e6b54a8e94a32ae0876461642585eb08968d15c30/libtorrent-2.1.3-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:84425926d0bed72eb31870638d6ef771e55e3a08ead1fd0d8c11104e6e02e9e5", size = 14241273, upload-time = "2026-11-23T20:51:40.186Z" },
+    { url = "https://files.pythonhosted.org/packages/44/55/a1fa8453d52f877b15af6c8f8cb0c5a69b08ef420683f09df25602a9c131/libtorrent-2.1.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:c8b7e44c797b98365d3c9e8a2d381110e59c900dc72f6d9a24b070a214fb6cb0", size = 14384129, upload-time = "2026-11-23T20:51:42.697Z" },
+    { url = "https://files.pythonhosted.org/packages/23/da/71a34bdb0026d26364b2badeec2ddfac07dbb9d27b8377cab774426730ec/libtorrent-2.1.3-cp312-cp312-win32.whl", hash = "sha256:2ee784b1a4354da04d6f1e28a9b00ecb12beefdc15e0a74afbeb7376c14d8308", size = 4365372, upload-time = "2026-11-23T20:51:44.855Z" },
+    { url = "https://files.pythonhosted.org/packages/65/fc/67376d03365c9b9ff62872dd4c73714ad78d28091675f45a6c31cf9a3fe0/libtorrent-2.1.3-cp312-cp312-win_amd64.whl", hash = "sha256:9cb8cbf4dc96b9570908d3db606bd2d50cd951b9568e7b7c0fb95e13734929e9", size = 5002426, upload-time = "2026-11-23T20:51:46.369Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/2d/bff732cf53b32a32c3ece0e4868844138342871dd061f6b944264ee37a66/libtorrent-2.1.3-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:e1c7c9272d497c5bfa0780a3a5e00e607869a77f5cecb31b27cab2f0b2aef3b9", size = 7520796, upload-time = "2026-11-23T20:51:47.92Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/b4/c6cedc4254801d21edf1be838cc4e27e3c17cea2ffbce647592c0cb93fc7/libtorrent-2.1.3-cp313-cp313-macosx_15_0_x86_64.whl", hash = "sha256:2b8d22638517aa714f946ac6f48b1f3e8b547a88b96fccf724a3f7930696a85c", size = 7464200, upload-time = "2026-11-23T20:51:49.782Z" },
+    { url = "https://files.pythonhosted.org/packages/40/69/2354eddc3268ec5eb662c11b9386000a3338c570a31b715a4261818543b0/libtorrent-2.1.3-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:ecd19fac37f3c21f81e0afb50d712db8f995ac901006f958a6f53c0b172c76c9", size = 8487344, upload-time = "2026-11-23T20:51:53.529Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/4f/64c0e3bd3f03bb48bef8d6f1f0b0a8447ca8f9b20edb6a5a1a2df917a85d/libtorrent-2.1.3-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:eabedd26b6b340c72fb14d8dbad27a3b45bfc4abdb44a35d4f70455e28222fa7", size = 8312481, upload-time = "2026-11-23T20:51:55.685Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/87/0bb4aa09dcc5f0d28e46a900e9b79236e1965418972b35a4bf5e84530e54/libtorrent-2.1.3-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:066c397131cff370e41ef03dbd11483fc56bcd2a5083a2449db54209ddb08bd4", size = 14241883, upload-time = "2026-11-23T20:51:57.747Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/9d/f3b07fbc272f72df484869e707c59075a10dc8c00dec266a787b19a01f62/libtorrent-2.1.3-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:f3b01d2cc668a4a75b837f6e546932063a0d4a753e81ca10e9fc5bcd269c1342", size = 14384222, upload-time = "2026-11-23T20:52:00.822Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/72/fc3235b5760143cf044b03e3a2fa1aeffd456954bde61c8f1e76d2728bb6/libtorrent-2.1.3-cp313-cp313-win32.whl", hash = "sha256:ddefadef9b93443078bdafa28863c2cd311ee45cd97c0a1a6b7cbac3968bd30b", size = 4365662, upload-time = "2026-11-23T20:52:02.839Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/9e/76a7f60686c985e25f3483766aa9e3df68d3408551f058fe96669496e85b/libtorrent-2.1.3-cp313-cp313-win_amd64.whl", hash = "sha256:1c281deb5049370c7d5f0e0c09ebaa736644db8be003878bb2f1314ef3b33e37", size = 5002483, upload-time = "2026-11-23T20:52:04.24Z" },
 ]
 
 [[package]]
@@ -863,8 +860,8 @@ resolution-markers = [
     "python_full_version < '3.11.5'",
 ]
 dependencies = [
-    { name = "markdown", marker = "python_full_version < '3.11.5'" },
-    { name = "pyyaml", marker = "python_full_version < '3.11.5'" },
+    { name = "markdown" },
+    { name = "pyyaml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f3/fe/ac50ee24a80a1b344e643f6fb626063cc7041b978cd1dd9a7f9963ae1cd1/pymdown_extensions-12.3.tar.gz", hash = "sha256:a7f2a4e0bc60c6e6babfa7922cfb3b01cd640eb00fb208f3c582e12bae00ea67", size = 870532, upload-time = "2026-10-14T22:40:43.252Z" }
 wheels = [
@@ -879,8 +876,8 @@ resolution-markers = [
     "python_full_version >= '3.11.5'",
 ]
 dependencies = [
-    { name = "markdown", marker = "python_full_version >= '3.11.5'" },
-    { name = "pyyaml", marker = "python_full_version >= '3.11.5'" },
+    { name = "markdown" },
+    { name = "pyyaml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fc/68/6da10ec6620ea74b621437f2d20df2e96f1c44dc3976c7136de4ebd0cc68/pymdown_extensions-13.1.2.tar.gz", hash = "sha256:724701395585d027fb18a6ad3377636570bac4f2917ed809f06cbc811d7e60bb", size = 902399, upload-time = "2026-11-20T18:44:39.775Z" }
 wheels = [
@@ -1149,7 +1146,7 @@ wheels = [
 
 [[package]]
 name = "typer"
-version = "0.29.1"
+version = "0.29.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -1158,9 +1155,9 @@ dependencies = [
     { name = "rich" },
     { name = "shellingham" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6c/aa/0de7986aa1fa856adb961c67345189b97d13f6e250b34ba68884df865f07/typer-0.29.1.tar.gz", hash = "sha256:ab6eb3880bf67ce96147734717f9ec333c06f66e361f3ea947d0be43da39f242", size = 205843, upload-time = "2026-11-11T09:18:39.782Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/8f/4583099c74623e04610d9df01ff58a9217935e88fdbd4b14167ebe99c134/typer-0.29.3.tar.gz", hash = "sha256:8189a53bb9684dc551e0b61e71904b323214884f2eb14bfe71aa859ae980d10a", size = 205982, upload-time = "2026-11-26T08:20:50.693Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/ff/51969745f31cea6bcd12151e668febcf979656316e67a7755942267c1273/typer-0.29.1-py3-none-any.whl", hash = "sha256:00dbc549c13428bec1be55fe1f4d0fb8c6637a310e4f178ef14abe9534ee7b58", size = 121064, upload-time = "2026-11-11T09:18:38.671Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/43/a3e7ce867dc4fa852f4223ada99d29bc9ba5faf32496b63ec587cd10a0d7/typer-0.29.3-py3-none-any.whl", hash = "sha256:1fd37275046faecc86caa2e0e313978c10db71533fc0fe1a48f4e03a60efc23c", size = 121082, upload-time = "2026-11-26T08:20:49.527Z" },
 ]
 
 [[package]]
