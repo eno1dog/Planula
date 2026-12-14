@@ -23,7 +23,7 @@
 
 ARG PYTHON_VERSION=3.13
 
-FROM ghcr.io/astral-sh/uv:0.9.26@sha256:9a23023be68b2ed09750ae636228e903a54a05ea56ed03a934d00fe9fbeded4b AS uv-bin
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv-bin
 
 # The digest below is the 3.13 image. CI passes PYTHON_VERSION=3.13; a bump
 # without a matching digest fails the build loudly rather than silently
