@@ -217,6 +217,16 @@ assets and the PyPI upload are cut from this commit; until they exist,
 
 ### Added
 
+- **A one-line install for the standalone binary.** `curl -fsSL
+  https://planula.dev/install.sh | sh` detects the OS and architecture, fetches
+  the release archive and `SHA256SUMS.txt`, refuses to install on a checksum
+  mismatch, and installs atomically to `$HOME/.local/bin/planula` without sudo
+  or profile edits. When `gh` is installed and authenticated it also verifies
+  the build-provenance attestation (`--attestation` makes that mandatory,
+  `--no-attestation` skips it). `--version`, `--dest`, and
+  `PLANULA_RELEASE_BASE_URL` (a mirror, with a warning) are supported. The
+  script lives at `web/install.sh` and is deployed as `/install.sh`; it has no
+  release to install until the first tag exists.
 - `--bind-interface DEVICE` on `get`, `seed`, `daemon` and `web` pins libtorrent
   to one network device: both `listen_interfaces` and `outgoing_interfaces`.
   Peers, the DHT and UDP trackers leave by that device or not at all, because

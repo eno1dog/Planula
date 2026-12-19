@@ -133,7 +133,8 @@ invented model ids used for the docs.)*
 | **uv / pipx / pip** | `uv tool install planula` · `pipx install planula` · `pip install planula` | Published at the first tagged release; `0.1.0` is not on PyPI yet |
 | **Homebrew** | `brew install eno1dog/tap/planula` | After the first release; the formula's checksum is a placeholder until then |
 | **Container** | `docker run --rm -it ghcr.io/eno1dog/planula:latest --help` | Multi-arch (amd64/arm64), built by `container.yml`; the image is private until the first release |
-| **Release binary** | download `planula-v<version>-<os>-<arch>.zip` | No Python needed, from the GitHub Releases page after the first tag |
+| **Release binary** | `curl -fsSL https://planula.dev/install.sh \| sh` | No Python, no sudo; checks `SHA256SUMS.txt` and the build attestation when `gh` is available. After the first tag — the script has no release to fetch until then |
+| **Release zip** | download `planula-v<version>-<os>-<arch>.zip` | Manual download from the GitHub Releases page after the first tag |
 
 The badges at the top of this README are local SVG files generated from
 `pyproject.toml` by `scripts/make_badges.py`, not hosted services. GitHub's own
@@ -199,6 +200,16 @@ runs under `init`, carries no compiler, and has a healthcheck defined. See
 
 <details>
 <summary><b>Release binary details</b></summary>
+
+```bash
+curl -fsSL https://planula.dev/install.sh | sh
+```
+
+The script checks the archive against `SHA256SUMS.txt` (refusing on a mismatch)
+and runs `gh attestation verify` when `gh` is installed and authenticated. It
+installs to `$HOME/.local/bin`, needs no sudo, and accepts `--version`,
+`--dest`, `--attestation`, and `--no-attestation`; see
+[install](https://github.com/eno1dog/Planula/blob/main/docs/install.md#release-binary).
 
 Each GitHub Release carries one zip per platform, plus `SHA256SUMS.txt` and a
 build-provenance attestation:

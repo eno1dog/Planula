@@ -109,7 +109,50 @@ Linux users should use `uv`, `pipx`, or the container; the tap is macOS-only.
 
 Each GitHub Release carries standalone archives for Linux x86_64/arm64, macOS
 arm64/x86_64, and Windows x86_64, plus `SHA256SUMS.txt`. These embed Python, so
-no interpreter is needed:
+no interpreter is needed.
+
+### One-line install
+
+```bash
+curl -fsSL https://planula.dev/install.sh | sh
+```
+
+The script detects the OS and architecture, resolves the latest release (or the
+tag given to `--version`), downloads the archive and `SHA256SUMS.txt`, and
+refuses to install unless the digest matches. It installs to
+`$HOME/.local/bin/planula` as an atomic rename, never runs `sudo`, never edits
+your shell profile, and removes its temporary directory on exit. To pass
+options through a pipe, use `sh -s --`:
+
+```bash
+curl -fsSL https://planula.dev/install.sh | sh -s -- --version v0.1.0
+# or, from a checkout: sh web/install.sh --dest ~/bin
+```
+
+| Option | Meaning |
+|---|---|
+| `--version TAG` | Install a specific release tag (default: latest). |
+| `--dest DIR` | Install directory (default `$HOME/.local/bin`). |
+| `--attestation` | Require `gh attestation verify` to succeed; no `gh` is an error. |
+| `--no-attestation` | Skip the provenance check. |
+| `-h`, `--help` | Show usage. |
+
+`PLANULA_INSTALL_DIR` changes the default destination and
+`PLANULA_RELEASE_BASE_URL` points the script at a mirror; a non-default base
+prints a warning on stderr so a redirected install is not silent.
+
+What the checksum does and does not prove: the archive and `SHA256SUMS.txt` are
+fetched from the same release, so the digest catches a truncated download, a
+corrupt mirror, or a swapped asset; it does not by itself prove who produced the
+release. When `gh` is installed, authenticated, and has `attestation verify`,
+the script also runs `gh attestation verify <archive> --repo eno1dog/Planula`,
+which checks the build-provenance attestation against the repository's release
+workflow. A failed attestation refuses the install; a missing or unauthenticated
+`gh` is reported as `skipped` unless `--attestation` was passed. The script
+itself is fetched over TLS from `planula.dev` and trusts that host and your
+system's trust store — read it first if you would rather not pipe to `sh`.
+
+### Manual download
 
 ```bash
 # pick the archive for your platform, e.g.
