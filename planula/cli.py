@@ -1038,6 +1038,19 @@ def keys_fingerprint(
     console.print("  read this to someone over a different channel to confirm it")
 
 
+def _parse_expires(value: str) -> tuple[str | None, int | None]:
+    """Parse `--expires`: `<N>d` days from packing, or an ISO-8601 timestamp."""
+    text = (value or "").strip()
+    if text.endswith("d") and text[:-1].isascii() and text[:-1].isdigit():
+        days = int(text[:-1])
+        if days < 1:
+            raise ValueError("--expires days must be at least 1")
+        return None, days
+    if not text:
+        raise ValueError("--expires needs <N>d or an ISO-8601 timestamp")
+    return text, None
+
+
 def _age(stamp: object) -> str:
     """Human age of a pin, because a two-year-old TOFU decision is a decision
     nobody re-made."""
@@ -1072,6 +1085,18 @@ def pack(
         "automatically when the payload is inside a Hugging Face cache snapshot.",
     ),
     description: str = typer.Option("", "--description"),
+    version: int = typer.Option(
+        1,
+        "--version",
+        help="Release sequence number for this model id. Bump it on every release; "
+        "clients remember the highest one they have seen and refuse a rollback.",
+    ),
+    expires: str = typer.Option(
+        "90d",
+        "--expires",
+        help="Freshness lifetime: <N>d days from pack time, or an ISO-8601 UTC "
+        "timestamp with timezone. Verification fails once it passes.",
+    ),
     v2_only: bool = typer.Option(False, "--v2-only", help="Pure v2 torrent (smaller swarm)"),
     allow_restricted: bool = typer.Option(
         False,
@@ -1089,6 +1114,14 @@ def pack(
     if "/" not in name:
         err.print("[red]--name must look like org/name[/red]")
         raise typer.Exit(2)
+    if version < 1:
+        err.print("[red]--version must be a positive integer[/red]")
+        raise typer.Exit(2)
+    try:
+        expires_at, expires_days = _parse_expires(expires)
+    except ValueError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
     if license in mf.RESTRICTED_LICENSES and not allow_restricted:
         err.print(
             f"[red]{license} requires --allow-restricted and LICENSE/NOTICE files "
@@ -1127,6 +1160,9 @@ def pack(
             allow_restricted=allow_restricted,
             out=out,
             upstream=upstream_ref,
+            version=version,
+            expires=expires_at,
+            freshness_days=expires_days,
             progress=prog,
         )
     except publish.PublishError as e:
@@ -1158,6 +1194,11 @@ def pack(
     up = result.manifest.get("upstream") or {}
     if up.get("repoId"):
         t.add_row("upstream", f"{up['repoId']} @ {up['commit'][:12]}")
+    if result.manifest.get("expires"):
+        t.add_row(
+            "freshness",
+            f"version {result.manifest.get('version')} until {result.manifest['expires']}",
+        )
     console.print(t)
     # Never soft-wrap a magnet: the line is meant to be copied, and a wrap
     # inside the URI breaks it in terminals and transcripts.

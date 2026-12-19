@@ -50,19 +50,19 @@ license question, not a piracy one: Apache-2.0, MIT and BSD allow it outright,
 and Llama, Gemma and Qwen allow it with conditions. Planula refuses licenses
 that are not on an SPDX allowlist, and requires `--allow-restricted` plus the
 upstream LICENSE and NOTICE before it will pack a conditional one. The license
-is a required manifest field, a license outside that list is refused, and fourteen checks run
+is a required manifest field, a license outside that list is refused, and fifteen checks run
 between the swarm and your disk.
 
 ## What you get
 
 | | |
 |---|---|
-| **Signed manifests** | Ed25519 over RFC 8785 canonical JSON plus a sorted `sha256sum` payload. The signature is the trust root, not the host. |
+| **Signed manifests** | Ed25519 over RFC 8785 canonical JSON plus a sorted `sha256sum` payload. Signed `version`/`expires` fields refuse expired releases and rollbacks against a per-model high-water mark. The signature is the trust root, not the host. |
 | **BitTorrent v2 hybrid torrents** | Per-file SHA-256 Merkle trees verify every 16 KiB block; hybrid v1+v2 keeps Transmission and aria2 in the swarm. |
 | **A verified landing zone** | Zero-copy hardlinks into the Hugging Face cache, optional zero-copy Ollama import, plus llama.cpp and LM Studio paths. |
 | **Seeding by default** | `planula get` keeps seeding when it finishes. A daemon keeps transfers alive between commands and resumes from fastresume. |
 | **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirroring needs no permission and a mirror is as authoritative as the original. |
-| **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, upstream commit match against Hugging Face, webseed range probes. |
+| **A verification suite** | Signature, signed freshness/rollback, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, upstream commit match against Hugging Face, webseed range probes. |
 | **Identity, not just a hash** | `planula identity` reads the container — tensor names, shapes, quantisation, vocabulary — and compares two copies. A `different` verdict is a fact; `same` is not proof of the same weights. Reproducible packs, a 256-bit manifest digest, and a signed upstream commit checked against Hugging Face back it up. [Why this is hard](provenance.md). |
 | **Community endorsements** | Ed25519 signatures binding `{modelId, revision, manifestDigest, checksDigest, identityDigest}`: a second key saying it ran the checks on these exact bytes and read this structure and vocabulary. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
 

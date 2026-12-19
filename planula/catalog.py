@@ -522,15 +522,43 @@ def add(catalog_dir: Path, packed_dir: Path, *, replace: bool = False) -> dict:
     dest = catalog_dir / entry["manifestPath"]
     if dest.is_file():
         try:
-            old_revision = json.loads(dest.read_text()).get("revision")
+            old_manifest = json.loads(dest.read_text())
         except ValueError:
-            old_revision = None
+            old_manifest = None
+        old_revision = old_manifest.get("revision") if isinstance(old_manifest, dict) else None
         if old_revision and old_revision != m["revision"] and not replace:
             raise CatalogError(
                 f"{dest.name} already holds revision {old_revision}. Republish with "
                 "`catalog add --replace` if this is a deliberate update; clients keep "
                 "the old revision pinned until they see the new manifest."
             )
+        if isinstance(old_manifest, dict):
+            old_pub = old_manifest.get("publisher")
+            old_key = old_pub.get("pubkey") if isinstance(old_pub, dict) else None
+            new_key = (m.get("publisher") or {}).get("pubkey")
+            old_version = old_manifest.get("version")
+            new_version = m.get("version")
+            if old_key == new_key and type(old_version) is int:
+                if type(new_version) is not int:
+                    raise CatalogError(
+                        f"{m['modelId']} is already at version {old_version}; refusing "
+                        "to replace it with a manifest that has no version/expires — "
+                        "repack a new release with version and expiry instead"
+                    )
+                if new_version < old_version:
+                    raise CatalogError(
+                        f"{m['modelId']} is already at version {old_version}; refusing "
+                        f"to replace it with older version {new_version} — bump --version "
+                        "for every release"
+                    )
+                if new_version == old_version and old_manifest.get("manifestDigest") != m.get(
+                    "manifestDigest"
+                ):
+                    raise CatalogError(
+                        f"{m['modelId']} version {new_version} already exists with a "
+                        "different manifestDigest — bump --version rather than reusing a "
+                        "release number for different signed bytes"
+                    )
     dest.parent.mkdir(parents=True, exist_ok=True)
     fsutil.atomic_write_bytes(dest, manifest_file.read_bytes())
     # the pack-time verification report rides along (deep checks ran on the

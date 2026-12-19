@@ -48,6 +48,9 @@ def pack_model(
     allow_restricted: bool = False,
     out: Path | None = None,
     upstream: dict | None = None,
+    version: int | None = 1,
+    expires: str | None = None,
+    freshness_days: int | None = None,
     publisher: dict | None = None,
     signing_key=None,
     auto_keygen: bool = True,
@@ -119,19 +122,25 @@ def pack_model(
     fsutil.atomic_write_bytes(torrent_path, creation.torrent_bytes)
 
     files = mf.build_file_entries(content, torrent_name=creation.name)
-    m = mf.build_manifest(
-        model_id=name,
-        files=files,
-        license_spdx=license_spdx,
-        magnet=creation.magnet,
-        webseeds=webseeds,
-        description=description,
-        base_model=base_model,
-        org=org,
-        publisher_pubkey_b64=publisher["public"],
-        allow_restricted=allow_restricted,
-        upstream=upstream or hf_cache.upstream_of(content),
-    )
+    try:
+        m = mf.build_manifest(
+            model_id=name,
+            files=files,
+            license_spdx=license_spdx,
+            magnet=creation.magnet,
+            webseeds=webseeds,
+            description=description,
+            base_model=base_model,
+            org=org,
+            publisher_pubkey_b64=publisher["public"],
+            allow_restricted=allow_restricted,
+            upstream=upstream or hf_cache.upstream_of(content),
+            version=version,
+            expires=expires,
+            freshness_days=freshness_days,
+        )
+    except mf.ManifestError as e:
+        raise PublishError(str(e)) from e
     mf.sign_manifest(m, signing_key)
     manifest_path = mf.save_manifest(m, out / "manifest.json")
     fsutil.atomic_write_text(out / "SHA256SUMS", mf.sums_text(files))

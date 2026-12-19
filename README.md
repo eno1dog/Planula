@@ -76,7 +76,7 @@ Planula is that safe way to get the bytes, as one CLI:
 | Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
 | Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
 | Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
-| Safety | 14 checks: signature, license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, payload digest, chat template, btih, upstream commit match, webseed range |
+| Safety | 15 checks: signature, signed version/expiry (freshness and rollback), license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, payload digest, chat template, btih, upstream commit match, webseed range |
 | Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
 | Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
 
@@ -508,7 +508,7 @@ catalog host, and downloader.
 
 A valid signature proves *who published*, not *what they published*. A
 compromised or lazy publisher can sign a pickle, a traversal path, or a
-mislabelled file. So every model runs a 14-check suite at every stage where
+mislabelled file. So every model runs a 15-check suite at every stage where
 bytes exist.
 
 That still leaves the question a hash cannot answer: whether the weights are the
@@ -520,6 +520,7 @@ what this project does about it, each with its assumption named.
 | Check | Catches |
 |---|---|
 | `signature` | Forged or tampered manifests, key swaps (TOFU pin) |
+| `freshness` | Expired manifests, replayed older `version` values, and the same version with different signed bytes (TOFU high-water mark) |
 | `license` | Non-open-source licenses (protocol-level allowlist) |
 | `exec-risk` | Pickle-family files — `.bin/.pt/.pkl` execute code on load |
 | `payload-paths` | `../`, absolute paths, NUL bytes, symlinks escaping the root |
@@ -537,6 +538,16 @@ what this project does about it, each with its assumption named.
 When a check cannot run it reports **skip**, never a silent pass. The report is
 a portable artifact: `verification.json` ships inside every pack, and
 endorsements are signatures over its digest.
+
+Freshness is part of the signed manifest: `version` is a per-model release
+sequence and `expires` is a UTC timestamp. A mirror replaying an older signed
+manifest is refused against the highest version your pin store has seen for that
+publisher and model, and a manifest whose expiry has passed is refused before
+anything is trusted or pinned. Packing defaults to version `1` for 90 days;
+bump `--version` on every release and pass `--expires <N>d` or an ISO-8601
+timestamp when you need a different window. Manifests from before these fields
+still verify on a fresh store, and become refused once a versioned release has
+been seen.
 
 ```bash
 planula verify acme/qwen3-1.7b-gguf --catalog ./catalog
@@ -561,10 +572,10 @@ python -m planula.verify ./acme__mymodel.planula
 Same checks, same report, plain text. The one it cannot run is `torrent-match` —
 the check that stops a catalog pairing a correct manifest with somebody else's
 `.torrent` — and the output says so below the table rather than letting thirteen
-of fourteen checks read as a clean sheet. `--no-pin` checks the signature
-without reading or writing the pin store, for a host whose home directory should
-stay untouched; the trade is that a valid signature by a *different* key then
-passes.
+of fifteen checks read as a clean sheet. `--no-pin` checks the signature
+(and expiry) without reading or writing the pin store, for a host whose home
+directory should stay untouched; the trade is that a valid signature by a
+*different* key passes and rollback memory is not consulted.
 
 ## Community endorsements
 
@@ -710,7 +721,7 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
-| `planula verify TARGET` | Run the 14-check suite on a catalog id, packed dir, or downloaded dir. |
+| `planula verify TARGET` | Run the 15-check suite on a catalog id, packed dir, or downloaded dir. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
 | `planula status [--json]` | Torrents with ids, rates, peers, states. |

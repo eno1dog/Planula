@@ -84,6 +84,8 @@ planula pack CONTENT --name ORG/NAME --license SPDX [options]
 | `--base-model` | none | Upstream base model id, recorded in the manifest. |
 | `--upstream` | auto | `org/name@<40-hex commit>` — the immutable source revision. Detected automatically when the payload is inside a Hugging Face cache snapshot. |
 | `--description` | `""` | Free text shown in the catalog and web UI. |
+| `--version` | `1` | Signed release sequence number for this model id. Bump on every release; clients remember the highest seen and refuse rollback. |
+| `--expires` | `90d` | Signed freshness lifetime: `<N>d` days from pack time, or an ISO-8601 timestamp with timezone. Verification fails once it passes. |
 | `--v2-only` | off | Pure v2 torrent. Smaller swarm: older clients cannot join. |
 | `--allow-restricted` | off | Permit a restricted license, if `LICENSE` and `NOTICE` are in the payload. |
 | `--allow-check-failures` | off | Exit 0 even when `verification.json` has a failing check. Debugging only. |
@@ -155,8 +157,9 @@ how a download with no direct peer finds a swarm. Pass `--no-dht` for a transfer
 confined to explicit peers or a mirror. Nothing about the model or your library
 is published; the announce is the torrent's infohash.
 
-Verification happens after the transfer: the signature, then every file hash,
-then the rest of the check suite on the bytes on disk (paths, exec-risk,
+Verification happens after the transfer: the signature and signed freshness
+(`expires`, plus the pinned per-model high-water `version`), then every file
+hash, then the rest of the check suite on the bytes on disk (paths, exec-risk,
 formats, sizes, torrent binding). A failure exits `1` and the bytes are not
 installed. The webseed floor is not probed here — `planula verify` does that
 without holding a finished download hostage. With a daemon running, the
@@ -209,7 +212,8 @@ libtorrent, for hosts where the BitTorrent engine has no wheel (CPython 3.14,
 Windows arm64) or where a full install does not belong. `torrent-match` cannot
 run without libtorrent; it is reported as skipped with a note under the table,
 not counted as a pass. `--no-pin` leaves the pin store alone and checks the
-signature only, which also means a valid signature by a different key passes.
+signature and expiry only, which also means a valid signature by a different key
+passes and the per-model rollback high-water mark is not consulted.
 When the manifest names an upstream revision, `upstream-match` asks Hugging
 Face for that commit's metadata and compares the signed files: LFS files by
 SHA-256 and size, non-LFS files by git blob id when the payload is on disk and

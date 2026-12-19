@@ -50,6 +50,7 @@ def packed(tmp_path, signing_key):
         webseeds=["http://127.0.0.1:1/"],  # floor present; not probed here
         publisher_pubkey_b64=base64.b64encode(bytes(signing_key.verify_key)).decode(),
         org="acme",
+        version=1,
     )
     mf.sign_manifest(m, signing_key)
     mf.save_manifest(m, out / "manifest.json")
@@ -95,6 +96,42 @@ def test_verify_catches_tampered_manifest(packed, tmp_path):
     report = cat.verify(str(cdir), check_webseeds=False)
     assert report[0]["ok"] is False
     assert "verification failed" in report[0]["error"] or "signature" in report[0]["error"]
+
+
+def test_catalog_refuses_version_reuse_and_rollback(packed, tmp_path, signing_key):
+    cdir = tmp_path / "catalog"
+    cat.add(cdir, packed)
+    mfile = cdir / "manifests" / "acme__catmodel.json"
+
+    # Same version, changed signed bytes (a changed webseed) is a substitution.
+    m = json.loads(mfile.read_text())
+    m["webseeds"] = ["http://127.0.0.1:2/"]
+    mf.sign_manifest(m, signing_key)
+    changed = tmp_path / "changed.planula"
+    changed.mkdir()
+    (changed / "manifest.json").write_text(json.dumps(m))
+    (changed / "catmodel.torrent").write_bytes((packed / "catmodel.torrent").read_bytes())
+    with pytest.raises(cat.CatalogError, match="different manifestDigest"):
+        cat.add(cdir, changed, replace=True)
+
+    # A lower version after a higher one is a rollback.
+    current = json.loads(mfile.read_text())
+    current["version"] = 2
+    mf.sign_manifest(current, signing_key)
+    (cdir / "manifests" / "acme__catmodel.json").write_text(json.dumps(current))
+    m["version"] = 1
+    mf.sign_manifest(m, signing_key)
+    (changed / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(cat.CatalogError, match="older version"):
+        cat.add(cdir, changed, replace=True)
+
+    # Dropping the signed freshness fields is also a downgrade, not an update.
+    m.pop("version")
+    m.pop("expires")
+    mf.sign_manifest(m, signing_key)
+    (changed / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(cat.CatalogError, match="no version/expires"):
+        cat.add(cdir, changed, replace=True)
 
 
 def test_revocation_blocks(packed, tmp_path, signing_key):

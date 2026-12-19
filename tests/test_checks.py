@@ -14,6 +14,7 @@ import hashlib
 import json
 import shutil
 import struct
+from datetime import UTC, datetime, timedelta
 
 import nacl.signing
 import pytest
@@ -98,6 +99,59 @@ def test_good_pack_passes(packed, good_content, tmp_path):
     # the pack carries its own verification report
     v = json.loads((packed.out_dir / "verification.json").read_text())
     assert v["summary"][ck.FAIL] == 0
+
+
+def test_pack_model_emits_a_fresh_versioned_manifest(packed):
+    m = packed.manifest
+    assert m["version"] == 1
+    expires = mf.parse_timestamp(m["expires"])
+    assert expires > datetime.now(UTC)
+    report = ck.run_checks(m, content_dir=packed.out_dir.parent, check_webseeds=False)
+    fresh = _by_id(report, "freshness")
+    assert fresh.status == ck.PASS
+    assert "version 1" in fresh.detail
+
+
+def test_expired_manifest_fails_the_freshness_check_not_the_signature():
+    sk = nacl.signing.SigningKey.generate()
+    files = [
+        {
+            "path": "m/model.gguf",
+            "size": 1,
+            "sha256": "0" * 64,
+            "format": "gguf",
+            "execRisk": False,
+        }
+    ]
+    m = mf.build_manifest(
+        model_id="x/y",
+        files=files,
+        license_spdx="Apache-2.0",
+        publisher_pubkey_b64=base64.b64encode(bytes(sk.verify_key)).decode(),
+        version=1,
+        freshness_days=1,
+    )
+    m["expires"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    mf.sign_manifest(m, sk)
+    report = ck.run_checks(m, check_webseeds=False, tofu=False)
+    assert _by_id(report, "signature").status == ck.PASS
+    fresh = _by_id(report, "freshness")
+    assert fresh.status == ck.FAIL and "expired" in fresh.detail
+    assert not report.ok()
+
+
+def test_pack_model_rejects_expired_explicit_expiry(good_content, tmp_path, publisher_key):
+    with pytest.raises(publish.PublishError, match="later than createdAt"):
+        publish.pack_model(
+            good_content,
+            name="acme/goodmodel",
+            license_spdx="Apache-2.0",
+            webseeds=["http://127.0.0.1:1/"],
+            out=tmp_path / "packed",
+            publisher={"public": base64.b64encode(bytes(publisher_key.verify_key)).decode()},
+            signing_key=publisher_key,
+            expires="1999-01-01T00:00:00+00:00",
+        )
 
 
 def test_bad_gguf_magic_fails(tmp_path, good_content):
@@ -244,6 +298,7 @@ def test_skips_are_honest():
     report = ck.run_checks(m, check_webseeds=False)
     assert _by_id(report, "gguf-format").status == ck.SKIP
     assert _by_id(report, "file-sizes").status == ck.SKIP
+    assert _by_id(report, "freshness").status == ck.SKIP
 
 
 def test_missing_webseed_floor_fails():

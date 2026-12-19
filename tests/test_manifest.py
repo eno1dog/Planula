@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import nacl.signing
 import pytest
@@ -392,6 +393,169 @@ def test_upstream_is_validated_when_present(signing_key, files):
         mf.sign_manifest(m, signing_key)
         with pytest.raises(mf.VerificationError):
             mf.check_shape(m)
+
+
+# --- signed freshness and rollback protection ----------------------------------
+
+
+def _versioned(
+    files,
+    signing_key,
+    *,
+    version=1,
+    expires=None,
+    freshness_days=30,
+    description="",
+    model_id="test/model",
+):
+    pub = _b64(bytes(signing_key.verify_key))
+    m = mf.build_manifest(
+        model_id=model_id,
+        files=files,
+        license_spdx="Apache-2.0",
+        magnet="magnet:?xt=urn:btih:x",
+        publisher_pubkey_b64=pub,
+        description=description,
+        version=version,
+        expires=expires,
+        freshness_days=None if expires is not None else freshness_days,
+    )
+    mf.sign_manifest(m, signing_key)
+    return m
+
+
+def test_versioned_manifest_roundtrips_and_is_reproducible(files, monkeypatch):
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "4102444800")  # 2100-01-01T00:00:00Z
+    sk = nacl.signing.SigningKey.generate()
+    a = _versioned(files, sk, version=3)
+    b = _versioned(files, sk, version=3)
+    assert a == b
+    assert a["version"] == 3
+    assert a["expires"].startswith("2100-01-31T00:00:00")
+    assert mf.verify_manifest(a, tofu=False)["version"] == 3
+
+
+def test_freshness_fields_must_appear_together_and_be_well_typed(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    base = _manifest(files, pub)
+    assert "version" not in base and "expires" not in base
+
+    bad_shapes = [
+        {"expires": "2030-01-01T00:00:00+00:00"},
+        {"version": 1},
+        {"version": 0, "expires": "2030-01-01T00:00:00+00:00"},
+        {"version": True, "expires": "2030-01-01T00:00:00+00:00"},
+        {"version": "1", "expires": "2030-01-01T00:00:00+00:00"},
+        {"version": 1, "expires": "2030-01-01T00:00:00"},
+        {"version": 1, "expires": "not-a-timestamp"},
+    ]
+    for change in bad_shapes:
+        m = json.loads(json.dumps(base))
+        m.update(change)
+        with pytest.raises(mf.VerificationError):
+            mf.check_shape(m)
+
+
+def test_build_manifest_rejects_expiry_before_creation(signing_key, files):
+    pub = _b64(bytes(signing_key.verify_key))
+    with pytest.raises(mf.ManifestError, match="later than createdAt"):
+        mf.build_manifest(
+            model_id="test/model",
+            files=files,
+            license_spdx="Apache-2.0",
+            publisher_pubkey_b64=pub,
+            version=1,
+            expires="1999-01-01T00:00:00+00:00",
+        )
+
+
+def test_expired_manifest_is_refused_before_pinning(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    m = _versioned(files, signing_key, version=1)
+    m["expires"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    mf.sign_manifest(m, signing_key)
+    with pytest.raises(mf.FreshnessError, match="expired"):
+        mf.verify_manifest(m, tofu=True, tofu_store=store)
+    assert not store.exists()
+
+
+def test_rollback_is_refused_against_the_pinned_high_water_mark(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    older = _versioned(files, signing_key, version=1)
+    newer = _versioned(files, signing_key, version=2, description="newer")
+    mf.verify_manifest(newer, tofu=True, tofu_store=store)
+    with pytest.raises(mf.FreshnessError, match="rollback refused"):
+        mf.verify_manifest(older, tofu=True, tofu_store=store)
+    # The refused manifest did not lower the mark.
+    entry = keys.load_pins(store)["test"]
+    assert entry["versions"]["test/model"]["version"] == 2
+    assert mf.verify_manifest(newer, tofu=True, tofu_store=store)["verified"] is True
+
+
+def test_same_version_with_different_manifest_is_refused(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    first = _versioned(files, signing_key, version=1, description="first")
+    swapped = _versioned(files, signing_key, version=1, description="swapped")
+    assert first["manifestDigest"] != swapped["manifestDigest"]
+    mf.verify_manifest(first, tofu=True, tofu_store=store)
+    with pytest.raises(mf.FreshnessError, match="substitution refused"):
+        mf.verify_manifest(swapped, tofu=True, tofu_store=store)
+    assert mf.verify_manifest(first, tofu=True, tofu_store=store)["verified"] is True
+
+
+def test_unversioned_manifest_cannot_bypass_a_versioned_pin(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    versioned = _versioned(files, signing_key, version=2)
+    mf.verify_manifest(versioned, tofu=True, tofu_store=store)
+    legacy = _manifest(files, _b64(bytes(signing_key.verify_key)))
+    mf.sign_manifest(legacy, signing_key)
+    with pytest.raises(mf.FreshnessError, match="carries no version/expires"):
+        mf.verify_manifest(legacy, tofu=True, tofu_store=store)
+
+
+def test_legacy_manifest_still_verifies_before_any_freshness_version(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    legacy = _manifest(files, _b64(bytes(signing_key.verify_key)))
+    mf.sign_manifest(legacy, signing_key)
+    assert mf.verify_manifest(legacy, tofu=True, tofu_store=store)["verified"] is True
+    assert "versions" not in keys.load_pins(store)["test"]
+
+
+def test_high_water_mark_is_per_model(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    model_a_v5 = _versioned(files, signing_key, version=5, model_id="test/model")
+    mf.verify_manifest(model_a_v5, tofu=True, tofu_store=store)
+    # A different model id under the same publisher starts its own sequence.
+    model_b_v1 = _versioned(files, signing_key, version=1, model_id="test/other")
+    assert mf.verify_manifest(model_b_v1, tofu=True, tofu_store=store)["verified"] is True
+    versions = keys.load_pins(store)["test"]["versions"]
+    assert versions["test/model"]["version"] == 5
+    assert versions["test/other"]["version"] == 1
+
+
+def test_malformed_version_history_fails_closed(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    m = _versioned(files, signing_key, version=2)
+    mf.verify_manifest(m, tofu=True, tofu_store=store)
+    data = json.loads(store.read_text())
+    data["test"]["versions"]["test/model"]["version"] = "2"
+    store.write_text(json.dumps(data))
+    with pytest.raises(mf.FreshnessError, match="malformed version"):
+        mf.verify_manifest(m, tofu=True, tofu_store=store)
+
+
+def test_rotation_resets_the_version_history(signing_key, files, tmp_path):
+    store = tmp_path / "known_publishers.json"
+    old_v5 = _versioned(files, signing_key, version=5)
+    mf.verify_manifest(old_v5, tofu=True, tofu_store=store)
+
+    rotated = nacl.signing.SigningKey.generate()
+    new_v1 = _versioned(files, rotated, version=1)
+    res = mf.verify_manifest(new_v1, tofu=True, tofu_store=store, accept_new_key=True)
+    assert res["tofu"] == "rotated"
+    entry = keys.load_pins(store)["test"]
+    assert entry["pubkey"] == _b64(bytes(rotated.verify_key))
+    assert entry["versions"]["test/model"]["version"] == 1
 
 
 def test_upstream_is_detected_inside_a_hf_snapshot(tmp_path):

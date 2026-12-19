@@ -72,6 +72,10 @@ class KeyMismatchError(Exception):
     """A publisher's key differs from the locally pinned key (possible spoof)."""
 
 
+class FreshnessError(Exception):
+    """A pinned publisher's seen release version contradicts this manifest."""
+
+
 def key_id(pubkey_b64: str) -> str:
     """Stable human-checkable fingerprint of a public key."""
     raw = base64.b64decode(pubkey_b64)
@@ -265,13 +269,25 @@ def _pin_lock(store: Path):
                 pass
 
 
-def _record_pin(known: dict, org: str, pubkey_b64: str, source: str | None = None) -> None:
+def _record_pin(
+    known: dict,
+    org: str,
+    pubkey_b64: str,
+    source: str | None = None,
+    *,
+    model_id: str | None = None,
+    version: int | None = None,
+    manifest_digest: str | None = None,
+) -> None:
     """Write one pin, remembering where the trust came from.
 
     ``source`` is forensic, not a control: first contact is unauthenticated by
     definition, so a human has to be able to see afterwards *which* catalog
     chose the key they trusted. It is recorded and never compared — a pack
     fetched from a mirror must keep working.
+
+    A fresh pin (first contact or an accepted rotation) starts a fresh version
+    history: rotating the key is the user's explicit reset of the trust anchor.
     """
     entry = {
         "pubkey": pubkey_b64,
@@ -280,7 +296,29 @@ def _record_pin(known: dict, org: str, pubkey_b64: str, source: str | None = Non
     }
     if source:
         entry["pinnedFrom"] = str(source)
+    if model_id is not None and version is not None:
+        entry["versions"] = {
+            model_id: {"version": version, "manifestDigest": manifest_digest},
+        }
     known[org] = entry
+
+
+def _versions_for(entry: dict, org: str, store: Path) -> dict:
+    """The pin's seen-version map. A malformed map fails closed.
+
+    Forgetting a high-water mark would make a replay of any older manifest
+    look like first sight, so a corrupt history is treated like a corrupt pin,
+    not as "no versions yet".
+    """
+    versions = entry.get("versions")
+    if versions is None:
+        return {}
+    if not isinstance(versions, dict):
+        raise FreshnessError(
+            f"pin store {store} has malformed version history for '{org}' — restore it "
+            "from backup, or delete it deliberately to re-pin every publisher"
+        )
+    return versions
 
 
 def pin_publisher(org: str, pubkey_b64: str, store: Path | None = None) -> None:
@@ -310,12 +348,90 @@ def get_pinned(org: str, store: Path | None = None) -> str | None:
     return entry["pubkey"]
 
 
+def _advance_version(
+    entry: dict,
+    org: str,
+    store: Path,
+    *,
+    model_id: str,
+    version: int | None,
+    manifest_digest: str | None,
+) -> bool:
+    """Check the per-model high-water mark; return True if the store changed.
+
+    A publisher signs a monotonically increasing ``version`` with each release.
+    Remembering the highest version this machine has seen from the pinned key
+    refuses a mirror replaying an older signed manifest (rollback) and rejects
+    a pre-freshness manifest once a versioned one has been seen. The record
+    also binds the version to ``manifestDigest``, so two different manifests
+    claiming the same version are refused as substitution.
+    """
+    if version is not None and (type(version) is not int or version < 1):
+        raise FreshnessError(f"manifest version for {model_id!r} is not a positive integer")
+    versions = _versions_for(entry, org, store)
+    record = versions.get(model_id)
+    if record is not None:
+        if not isinstance(record, dict):
+            raise FreshnessError(
+                f"pin store {store} has malformed version history for {model_id!r} "
+                f"(publisher '{org}') — restore it from backup, or delete the pin "
+                "deliberately"
+            )
+        seen_version = record.get("version")
+        if type(seen_version) is not int or seen_version < 1:
+            raise FreshnessError(
+                f"pin store {store} has a malformed version for {model_id!r} "
+                f"(publisher '{org}') — restore it from backup, or delete the pin "
+                "deliberately"
+            )
+        seen_digest = record.get("manifestDigest")
+        if seen_digest is not None and not isinstance(seen_digest, str):
+            raise FreshnessError(
+                f"pin store {store} has a malformed manifest digest for {model_id!r} "
+                f"(publisher '{org}') — restore it from backup, or delete the pin "
+                "deliberately"
+            )
+        if version is None:
+            raise FreshnessError(
+                f"rollback refused: {org} published {model_id} at version {seen_version}, "
+                "but this manifest carries no version/expires — a pre-freshness manifest "
+                "cannot be ordered against a release already seen"
+            )
+        if version < seen_version:
+            raise FreshnessError(
+                f"rollback refused: {org} published {model_id} at version {seen_version}, "
+                f"but this manifest offers version {version}"
+            )
+        if version == seen_version:
+            if seen_digest and manifest_digest and seen_digest != manifest_digest:
+                raise FreshnessError(
+                    f"manifest substitution refused: {model_id} version {version} was "
+                    f"already seen with manifestDigest {seen_digest}; this manifest "
+                    f"hashes to {manifest_digest}"
+                )
+            if manifest_digest and seen_digest is None:
+                record["manifestDigest"] = manifest_digest
+                return True
+            return False
+        versions[model_id] = {"version": version, "manifestDigest": manifest_digest}
+        entry["versions"] = versions
+        return True
+    if version is not None:
+        versions[model_id] = {"version": version, "manifestDigest": manifest_digest}
+        entry["versions"] = versions
+        return True
+    return False
+
+
 def verify_or_pin(
     org: str,
     pubkey_b64: str,
     store: Path | None = None,
     accept_new_key: bool = False,
     source: str | None = None,
+    model_id: str | None = None,
+    version: int | None = None,
+    manifest_digest: str | None = None,
 ) -> str:
     """TOFU check: pin on first use; abort on mismatch unless accepted.
 
@@ -327,6 +443,11 @@ def verify_or_pin(
     ``source`` names where the manifest came from and is stored with the pin.
     That is the one thing TOFU cannot decide for you: on first contact whatever
     served the pack also chose the key, so the record has to say who that was.
+
+    When ``model_id`` is supplied the pin also remembers the highest signed
+    ``version`` seen for that model, so an older manifest replayed by a mirror
+    is refused. ``accept_new_key`` resets that history because the user
+    explicitly replaced the trust anchor.
     """
     if not isinstance(org, str) or not org.strip():
         # The pin key is a name, not a value: None used to become a dict key
@@ -346,7 +467,15 @@ def verify_or_pin(
                 "backup, or delete it deliberately to re-pin every publisher"
             )
         if pinned is None:
-            _record_pin(known, org, pubkey_b64, source)
+            _record_pin(
+                known,
+                org,
+                pubkey_b64,
+                source,
+                model_id=model_id,
+                version=version,
+                manifest_digest=manifest_digest,
+            )
             fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
             return "pinned"
         if pinned != pubkey_b64:
@@ -356,7 +485,23 @@ def verify_or_pin(
                     f"(expected {key_id(pinned)}, got {key_id(pubkey_b64)}). "
                     "If this is a deliberate rotation, re-run with --accept-new-key."
                 )
-            _record_pin(known, org, pubkey_b64)
+            _record_pin(
+                known,
+                org,
+                pubkey_b64,
+                model_id=model_id,
+                version=version,
+                manifest_digest=manifest_digest,
+            )
             fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
             return "rotated"
+        if model_id is not None and _advance_version(
+            entry,
+            org,
+            store,
+            model_id=model_id,
+            version=version,
+            manifest_digest=manifest_digest,
+        ):
+            fsutil.atomic_write_json(store, known, mode=0o600, sort_keys=True)
     return "unchanged"

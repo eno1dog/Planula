@@ -218,6 +218,8 @@ phone call per publisher you care about.
 | Mirror serves different bytes | per-file SHA-256 and BEP 52 Merkle roots (existing checks) | bit-exactness | SHA-256 |
 | Catalog pairs your manifest with someone else's torrent | `torrent-match` (btih against the signed magnet) | same swarm as the signed release | libtorrent agrees with the signed hash |
 | Old release passed off as a new one | `manifestDigest` | 256-bit identity of the signed body | SHA-256 |
+| Mirror replays an older signed release (rollback) | signed `version` + per-model high-water mark in the pin store | this machine has already seen a higher release from that key | the pin store survives; first contact can be old |
+| Publisher stops publishing / mirror replays forever (freeze) | signed `expires` timestamp | the release has a bounded freshness window | the publisher actually republishes |
 | Endorsement replayed onto another release with the same 64-bit revision | endorsement's `manifestDigest` + `identityDigest` | vouch names the signed body and the structure/vocabulary read | SHA-256 |
 | A name that now points somewhere else | `upstream` repoId + commit, checked by `upstream-match` against Hugging Face | the signed files are the files at that commit | Hugging Face serves that commit honestly |
 | Publisher claims an upstream commit and ships different weights | `upstream-match` | a fact that the files and the commit disagree | you have an upstream to check against |

@@ -20,6 +20,7 @@ import base64
 import hashlib
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -28,7 +29,10 @@ from nacl.exceptions import BadSignatureError
 from nacl.signing import SigningKey, VerifyKey
 
 from . import fsutil
+from . import keys as _keys
 from .keys import KeyMismatchError, key_id, verify_or_pin  # noqa: F401 (re-export)
+
+DEFAULT_FRESHNESS_DAYS = 90
 
 # One place decides what a model id may look like. It is used as a single path
 # component (`org/name` -> `org__name`) in the downloads dir, the catalog and
@@ -142,6 +146,10 @@ class VerificationError(ManifestError):
     pass
 
 
+class FreshnessError(VerificationError):
+    """A manifest is expired, rolled back, or reuses a seen release version."""
+
+
 def classify_file(path: str) -> tuple[str, bool]:
     """Return (format, exec_risk) for a file path."""
     ext = Path(path).suffix.lower()
@@ -249,6 +257,31 @@ def _created_at() -> str:
         raise ManifestError(str(e)) from e
 
 
+def _now() -> datetime:
+    """Current UTC time, in one place so tests can reason about expiration."""
+    return datetime.now(UTC)
+
+
+def parse_timestamp(value: str) -> datetime:
+    """Parse an ISO-8601 timestamp that must carry a timezone offset.
+
+    A naive timestamp is a different instant on every machine; freshness
+    decisions cannot rest on one.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("not an ISO-8601 timestamp")
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError as e:
+        raise ValueError(str(e)) from e
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError("timestamp has no timezone offset")
+    return dt.astimezone(UTC)
+
+
 def build_manifest(
     *,
     model_id: str,
@@ -263,6 +296,9 @@ def build_manifest(
     publisher_pubkey_b64: str | None = None,
     allow_restricted: bool = False,
     upstream: dict | None = None,
+    version: int | None = None,
+    expires: str | None = None,
+    freshness_days: int | None = None,
 ) -> dict:
     if "/" not in model_id:
         raise ManifestError(f"model id must look like org/name, got {model_id!r}")
@@ -281,6 +317,33 @@ def build_manifest(
                 )
         else:
             raise ManifestError(f"license {license_spdx!r} is not on the allowlist")
+    created_at = _created_at()
+    freshness: dict = {}
+    if version is not None or expires is not None or freshness_days is not None:
+        if version is None:
+            raise ManifestError("freshness requires a release version")
+        if type(version) is not int or version < 1:
+            raise ManifestError("version must be a positive integer")
+        if expires is not None and freshness_days is not None:
+            raise ManifestError("pass expires or freshness_days, not both")
+        created_dt = parse_timestamp(created_at)
+        if expires is None:
+            days = DEFAULT_FRESHNESS_DAYS if freshness_days is None else freshness_days
+            if type(days) is not int or days < 1:
+                raise ManifestError("freshness_days must be a positive integer")
+            try:
+                expires_dt = created_dt + timedelta(days=days)
+            except OverflowError as e:
+                raise ManifestError("freshness_days is out of range") from e
+        else:
+            try:
+                expires_dt = parse_timestamp(expires)
+            except ValueError as e:
+                raise ManifestError(f"expires is not a valid ISO-8601 timestamp: {e}") from e
+            if expires_dt <= created_dt:
+                raise ManifestError("expires must be later than createdAt")
+        freshness = {"version": version, "expires": expires_dt.isoformat()}
+
     manifest = {
         "schemaVersion": 1,
         "modelId": model_id,
@@ -307,7 +370,8 @@ def build_manifest(
             "keyId": key_id(publisher_pubkey_b64) if publisher_pubkey_b64 else None,
             "pubkey": publisher_pubkey_b64,
         },
-        "createdAt": _created_at(),
+        "createdAt": created_at,
+        **freshness,
         "manifestDigest": None,  # filled below; excluded from its own input
     }
 
@@ -361,6 +425,22 @@ def check_shape(manifest: dict) -> None:
         raise VerificationError(f"manifest modelId is not org/name: {model_id!r}")
     if not isinstance(manifest.get("revision"), str):
         raise VerificationError("manifest has no revision")
+    version = manifest.get("version")
+    expires = manifest.get("expires")
+    if version is None:
+        if expires is not None:
+            raise VerificationError("manifest has expires without version")
+    else:
+        if type(version) is not int or version < 1:
+            raise VerificationError("manifest version is not a positive integer")
+        if not isinstance(expires, str):
+            raise VerificationError("manifest version has no expires timestamp")
+        try:
+            parse_timestamp(expires)
+        except ValueError as e:
+            raise VerificationError(
+                f"manifest expires is not an ISO-8601 timestamp with timezone: {e}"
+            ) from e
     upstream = manifest.get("upstream")
     if upstream is not None:
         if not isinstance(upstream, dict):
@@ -458,6 +538,8 @@ def verify_manifest(
     Raises VerificationError / KeyMismatchError on any failure.
     """
     check_shape(manifest)
+    version = manifest.get("version")
+    expires = manifest.get("expires")
     publisher = manifest["publisher"]
     pubkey_b64 = publisher.get("pubkey")
     if not pubkey_b64:
@@ -504,24 +586,45 @@ def verify_manifest(
             f"keyId mismatch: manifest says {publisher['keyId']}, pubkey hashes to {expected}"
         )
 
-    # Only now, with a signature over a self-consistent manifest, may a first
-    # contact be recorded. Pinning earlier let a manifest that fails its own
-    # revision or keyId check leave the attacker's key in the store, which
-    # then rejected every genuine manifest from that org.
+    # Signed freshness: an expired manifest is refused even with a valid
+    # signature, so a mirror that keeps serving an old release (or a publisher
+    # that stops publishing) cannot freeze a client forever. This runs before
+    # pinning so a rejected manifest cannot become trust on first contact.
+    if expires is not None:
+        expires_dt = parse_timestamp(expires)
+        now = _now()
+        if now > expires_dt:
+            raise FreshnessError(
+                f"manifest expired at {expires} (now {now.isoformat(timespec='seconds')}) — "
+                "the publisher freshness window has passed; ask for a current manifest"
+            )
+
+    # Only now, with a signature over a self-consistent, current manifest, may
+    # a first contact be recorded. Pinning earlier let a manifest that fails
+    # its own revision, keyId or freshness check leave the attacker's key in
+    # the store, which then rejected every genuine manifest from that org.
     pin_status = None
     if tofu:
-        pin_status = verify_or_pin(
-            publisher["org"],
-            pubkey_b64,
-            accept_new_key=accept_new_key,
-            source=tofu_source,
-            **({} if tofu_store is None else {"store": tofu_store}),
-        )
+        try:
+            pin_status = verify_or_pin(
+                publisher["org"],
+                pubkey_b64,
+                accept_new_key=accept_new_key,
+                source=tofu_source,
+                model_id=manifest["modelId"],
+                version=version,
+                manifest_digest=manifest_digest(manifest),
+                **({} if tofu_store is None else {"store": tofu_store}),
+            )
+        except _keys.FreshnessError as e:
+            raise FreshnessError(str(e)) from e
     return {
         "verified": True,
         "publisher": publisher["org"],
         "keyId": expected,
         "tofu": pin_status,
+        "version": version,
+        "expires": expires,
     }
 
 

@@ -907,8 +907,12 @@ def run_checks(
         generated_at=fsutil.reproducible_timestamp(),
     )
 
-    # 1. signature — the trust root
+    # 1. signature — the trust root. Freshness failures are raised only after
+    # the signature and body checks passed; they belong to the next check.
     c = report.add(Check("signature", "Manifest signature is valid"))
+    fresh = report.add(
+        Check("freshness", "Manifest version is current (not expired or rolled back)")
+    )
     try:
         res = mf.verify_manifest(
             manifest, tofu=tofu, accept_new_key=accept_new_key, tofu_source=tofu_source
@@ -917,8 +921,32 @@ def run_checks(
         c.detail = f"signed by {res['publisher']} ({res['keyId']})"
         if res.get("tofu") == "rotated":
             c.detail += "; accepted a changed key (--accept-new-key)"
+        if res.get("version") is None:
+            fresh.status = SKIP
+            fresh.detail = "manifest carries no version/expires (pre-freshness manifest)"
+        else:
+            fresh.status = PASS
+            fresh.detail = f"version {res['version']}, expires {res['expires']}"
+            if tofu:
+                fresh.detail += "; rollback guard active"
+            else:
+                fresh.detail += "; pin/rollback store not consulted"
+    except mf.FreshnessError as e:
+        # verify_manifest checks the signature and self-consistency before
+        # expiry or the rollback high-water mark, so the signature itself is
+        # valid even though this release is refused.
+        c.status = PASS
+        pub = (manifest.get("publisher") or {}).get("org", "?")
+        pubkey = (manifest.get("publisher") or {}).get("pubkey")
+        try:
+            kid = mf.key_id(pubkey) if isinstance(pubkey, str) and pubkey else "?"
+        except Exception:  # noqa: BLE001
+            kid = "?"
+        c.detail = f"signed by {pub} ({kid})"
+        fresh.status, fresh.detail = FAIL, str(e)
     except Exception as e:  # noqa: BLE001
         c.status, c.detail = FAIL, str(e)
+        fresh.status, fresh.detail = SKIP, "manifest did not verify"
 
     # 2. license — protocol-level open-source gate
     c = report.add(Check("license", "License is open-source allowlisted"))

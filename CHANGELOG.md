@@ -22,6 +22,20 @@ changes are called out explicitly.
   recompute the identity digest when the payload is local; the card is built
   only from signed `.gguf`/`.safetensors` files and a `tokenizer.json` the
   manifest lists, so an unsigned sibling file cannot change the verdict.
+- **Signed freshness closes rollback and freeze without a CA.** New packs carry
+  a publisher-signed `version` (per model, default `1`) and `expires` timestamp
+  (default 90 days from `createdAt`; `--expires <N>d` or an ISO-8601 instant).
+  Verification refuses an expired manifest before any pin or bytes are trusted,
+  and the TOFU pin store keeps the highest `version` and `manifestDigest` seen
+  for each model under that publisher. A replayed older version, a
+  pre-freshness manifest after a versioned one, and two different manifests
+  claiming the same version are refused. Legacy manifests without the fields
+  still verify on a fresh store, but cannot be replayed once a versioned release
+  has been seen. `--accept-new-key` resets the per-model history because the
+  user explicitly replaced the trust anchor, and `--no-pin` still checks expiry
+  but has no rollback memory. `catalog add` refuses to publish a reused version
+  with different signed bytes, a lower version, or an unversioned manifest over
+  a versioned one for the same publisher key.
 
 ## [0.1.0] — 2026-12-10
 

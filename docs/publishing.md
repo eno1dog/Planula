@@ -25,6 +25,8 @@ model directory, a container image, or a git repository.
 planula pack ./my-model \
   --name acme/mymodel \
   --license Apache-2.0 \
+  --version 1 \
+  --expires 90d \
   --description "A small instruct model, Q8_0 GGUF" \
   --webseed https://cdn.example.com/models/
 ```
@@ -75,10 +77,24 @@ the full 256-bit SHA-256 of the canonical signed body: `revision` is a directory
 name and only 64 bits, which is enough to fill a cache slot and not enough to be
 an identity someone could not grind.
 
+Every pack carries a signed freshness window. `--version` is a positive integer
+release sequence for that model id (default `1`); `--expires` is either `<N>d`
+days from `createdAt` (default `90d`) or an ISO-8601 timestamp with a timezone.
+Verification refuses an expired manifest, and clients remember the highest
+version they have seen for that publisher and model, so bump `--version` on
+every release and republish before expiry. Two different signed manifests
+claiming the same version are refused, and `catalog add` rejects a reused
+version with different bytes or a lower version than the catalog already holds.
+A key rotation (`--accept-new-key`) resets that client-side history because the
+trust anchor was replaced; the new key should still continue the sequence.
+When `SOURCE_DATE_EPOCH` is historical, pass an explicit `--expires` if you need
+the reproduced manifest to remain fresh today.
+
 Packing is reproducible. Set `SOURCE_DATE_EPOCH` and two people packing the same
 directory produce byte-identical `manifest.json`, `.torrent` and
 `SHA256SUMS`, including the signature — which is what makes "we independently
-got the same signed bytes" a checkable claim instead of a promise.
+got the same signed bytes" a checkable claim instead of a promise. `expires`
+defaults relative to the same `createdAt`, so the freshness field reproduces too.
 
 Paths are validated before that digest is trusted (`..`, absolute paths, control
 characters, backslashes and drive letters are refused at verification time),
@@ -150,9 +166,13 @@ planula get acme/mymodel --catalog https://catalog.example.com/catalog/
 
 ## Publishing an update
 
-Pack a new revision, add it, and keep the old one in the catalog. A revision is
-content-addressed, so old torrents keep working and old pins keep verifying.
-Do not reuse a version number or a revision for different bytes.
+Pack a new revision with the next `--version` and a fresh `--expires`, add it,
+and keep the old one in the catalog. A revision is content-addressed, so old
+torrents keep working and old pins keep verifying, while clients that already
+saw the newer version refuse a mirror replaying the older signed manifest. Do
+not reuse a version number or a revision for different bytes; `catalog add`
+refuses that reuse, a lower version, or dropping `version`/`expires` for the
+same publisher key.
 
 `catalog add` verifies the signature and recomputes the revision before it
 writes anything, and it refuses to replace an existing entry for that model id
@@ -204,6 +224,8 @@ reports how many distinct orgs those keys claim — `org` is self-asserted text.
 
 - [ ] Payload contains `LICENSE` (and `NOTICE` if the license needs it).
 - [ ] `--license` matches the upstream terms.
+- [ ] `--version` is higher than the previous release and `--expires` gives the
+      window you intend to publish the next one within.
 - [ ] `planula verify ./downloads/<model> --manifest ...` passes on a machine
       that did not pack it. If the manifest claims an `upstream` revision,
       `upstream-match` passes there too (pass the content directory so non-LFS

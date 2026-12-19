@@ -647,6 +647,8 @@ class WebUI:
                 webseeds=job.get("webseeds") or None,
                 base_model=job.get("baseModel") or None,
                 description=job.get("description") or "",
+                version=job.get("version", 1),
+                expires=job.get("expires") or None,
                 out=out,
                 auto_keygen=True,
             )
@@ -710,6 +712,9 @@ class WebUI:
                 "availability floor for peers with no swarm (any range-capable "
                 "static host works: R2/S3/nginx, or `planula webseed DIR`)"
             )
+        version = body.get("version", 1)
+        if type(version) is not int or version < 1:
+            raise WebError("version must be a positive integer")
         with self._jobs_lock:
             self._job_seq += 1
             jid = f"job-{self._job_seq}"
@@ -723,6 +728,8 @@ class WebUI:
                 "webseeds": webseeds,
                 "baseModel": body.get("baseModel"),
                 "description": body.get("description"),
+                "version": version,
+                "expires": body.get("expires"),
                 "pieces": 0,
             }
             self.jobs[jid] = job

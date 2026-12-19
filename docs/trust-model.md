@@ -159,6 +159,40 @@ Pinning decides *who* you are talking to. It says nothing about whether the
 bytes are the model the name promises; that gap and what can be done about it
 are in [A hash is an equality operator](#a-hash-is-an-equality-operator).
 
+## Freshness and rollback
+
+A valid signature does not say *when*. A mirror that keeps serving yesterday's
+correctly signed manifest, or a publisher that stops publishing, would otherwise
+freeze a client on an old release forever. New manifests carry two
+publisher-signed fields:
+
+- `version` — a positive integer release sequence for that `modelId`. Bump it on
+  every release; `pack` defaults to `1`.
+- `expires` — a timezone-aware ISO-8601 timestamp. `pack` defaults to 90 days
+  after `createdAt` (`--expires <N>d` or an explicit timestamp). Because it is
+  derived from `createdAt`, reproducible packs stay reproducible.
+
+Verification refuses an expired manifest before pinning a key or accepting
+bytes. The TOFU pin entry also remembers, for each model under that publisher,
+the highest `version` and the `manifestDigest` it was seen with:
+
+- a lower `version` than the remembered high-water mark is refused as a
+  rollback;
+- the same `version` with a different `manifestDigest` is refused as a
+  substitution — two different signed documents cannot both be release 3;
+- a pre-freshness manifest (no `version`/`expires`) still verifies on a fresh
+  store, but once a versioned release has been seen for that model, an
+  unversioned manifest is refused rather than allowed to bypass the check.
+
+The high-water mark is per model and lives in the same `0600` pin store as the
+key; a corrupt or tampered version history fails closed, like a corrupt pin.
+`--accept-new-key` rotates the key and starts a fresh version history because the
+user explicitly replaced the trust anchor. `--no-pin` still enforces `expires`,
+but without a pin store there is no rollback memory. Neither field defends
+against first contact being an already-old manifest: it bounds the damage
+(expiry) and detects a downgrade on every later contact, which is the Debian
+`Release` file model without a CA.
+
 ## What the transport is allowed to do
 
 Peers, trackers, webseeds, and the catalog are untrusted transport. Any of them
@@ -182,6 +216,7 @@ Every stage where bytes exist can run the same checks. `pack` writes the report;
 | Check | What it catches |
 |---|---|
 | `signature` | Tampered or unsigned manifests, wrong key, bad key ID. |
+| `freshness` | Expired `expires` timestamps; a lower signed `version` than the pinned high-water mark; a different `manifestDigest` claiming the same version; a pre-freshness manifest replayed after a versioned one. `skip` only for a legacy manifest on a fresh store. |
 | `license` | SPDX id off the allowlist, or a restricted license without the required files. |
 | `exec-risk` | Pickle-family files (`.bin`, `.pt`, `.pkl`, …) that execute code on load. `get` recomputes this from the file's real extension rather than trusting the manifest's own flag, and refuses unless `--allow-pickle`. |
 | `payload-paths` | `..`, absolute paths, NUL bytes, drive letters, symlinks that escape the download root, and similar path smuggling. `get` enforces this *before* landing bytes, not only in the report. |
