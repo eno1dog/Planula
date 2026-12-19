@@ -619,13 +619,16 @@
 
         <div class="install">
           <span class="sigil" aria-hidden="true">$</span>
-          <code id="install-cmd"><span class="p">uv tool install</span> <span class="url">git+https://github.com/eno1dog/Planula</span></code>
+          <code id="install-cmd"><span class="p">curl -fsSL</span> <span class="url">https://planula.dev/install.sh</span> <span class="p">| sh</span></code>
           <button class="copy" type="button" data-copy="#install-cmd">copy</button>
         </div>
         <p class="under-install">
-          No clone, no venv: <code>uv</code> puts <code>planula</code> on your PATH.
-          Once 0.1.0 is on PyPI the command is just <code>uv tool install planula</code>.
-          The <a href="/docs/install/">install guide</a> covers pip, Docker and checkouts.
+          The standalone binary installer: no Python, no sudo, checksum-verified,
+          with build-provenance verification when <code>gh</code> is available.
+          It has a release to fetch once the first tag exists — until then,
+          <code>uv tool install git+https://github.com/eno1dog/Planula</code> works
+          today. The <a href="/docs/install/">install guide</a> covers pip, Docker
+          and checkouts.
         </p>
 
         <div class="hero-actions">
@@ -930,13 +933,17 @@
     <p class="zone reveal"><span>2,400 m · midnight zone</span><span class="dash"></span><span class="m">no light reaches here</span></p>
     <div class="split">
       <div class="reveal">
-        <h2 id="checks-title">Thirteen checks.<br>A skip is never a pass.</h2>
+        <h2 id="checks-title">Fourteen checks.<br>A skip is never a pass.</h2>
         <p class="sub">
           <code>chat-template</code> is advisory and normally only warns.
           <code>webseed-floor</code> is probed by <code>verify</code> and
           <code>catalog verify</code>, not by <code>get</code>, so a finished download
-          does not wait on the network. A check that cannot run is <code>skip</code>,
-          never a silent pass. Format checks follow the file's real extension, not the
+          does not wait on the network. <code>upstream-match</code> asks Hugging Face
+          whether the signed payload really is the claimed commit: LFS files by
+          SHA-256 and size, non-LFS files by git blob id when the payload is on disk,
+          and size only (a <code>warn</code>) otherwise. An unreachable upstream is a
+          <code>skip</code>, never a pass. A check that cannot run is <code>skip</code>
+          for the same reason. Format checks follow the file's real extension, not the
           label an attacker wrote next to it.
         </p>
         <div class="note">
@@ -965,6 +972,7 @@
           <li><code>payload-digest</code></li>
           <li><code>chat-template</code></li>
           <li><code>torrent-match</code></li>
+          <li><code>upstream-match</code></li>
           <li><code>webseed-floor</code></li>
         </ul>
         <div class="quote" style="margin-top:26px">
@@ -1115,8 +1123,8 @@
       <article class="reveal" style="--d:.1s">
         <span class="n">03</span>
         <h3>upstream</h3>
-        <p>repoId and a 40-hex commit in the signed manifest, so a moved branch cannot pass for the old bytes.</p>
-        <span class="as">assumes: that history is honest</span>
+        <p>repoId and a 40-hex commit, signed and checked against Hugging Face's commit metadata, so a moved branch or a swapped release cannot pass for the old bytes.</p>
+        <span class="as">assumes: huggingface.co serves that commit honestly</span>
       </article>
       <article class="reveal" style="--d:.15s">
         <span class="n">04</span>

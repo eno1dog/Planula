@@ -63,7 +63,10 @@ If the payload was packed from a Hugging Face cache snapshot
 `upstream: {repoId, commit, path}`. A branch moves and a commit does not, so
 this is the field that answers "which revision of which repo is this", which no
 digest can answer by itself. `--upstream org/name@<commit>` sets it for payloads
-that came from somewhere else.
+that came from somewhere else. `pack` and `verify` then run `upstream-match`,
+which checks every signed file against Hugging Face's metadata for that commit;
+a missing file or a hash/size mismatch fails the pack, and an unreachable
+upstream is reported as a `skip` rather than a pass.
 
 `revision` is the first 16 hex characters of `sha256(SHA256SUMS)`. It is stable
 for identical file sets and doubles as the Hugging Face cache snapshot id, so the
@@ -199,7 +202,9 @@ reports how many distinct orgs those keys claim — `org` is self-asserted text.
 - [ ] Payload contains `LICENSE` (and `NOTICE` if the license needs it).
 - [ ] `--license` matches the upstream terms.
 - [ ] `planula verify ./downloads/<model> --manifest ...` passes on a machine
-      that did not pack it.
+      that did not pack it. If the manifest claims an `upstream` revision,
+      `upstream-match` passes there too (pass the content directory so non-LFS
+      files are checked by git blob id, not just size).
 - [ ] At least one webseed answers Range requests, or a seeder is online.
 - [ ] Catalog entry added, `catalog verify` passes, catalog is reachable.
 - [ ] The key is backed up and its fingerprint is published somewhere.

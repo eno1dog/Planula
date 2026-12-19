@@ -131,8 +131,11 @@ The content root is `./downloads`, not `./downloads/my-model`: files land as
 `<dest>/<torrent-name>/…`, and the manifest's paths are relative to `<dest>`.
 
 This runs the full suite: signature, license, payload paths, exec-risk files,
-format headers, file sizes, torrent binding and the webseed floor. Checks that
-cannot run are reported as `skip`, never as a silent pass.
+format headers, file sizes, torrent binding, the upstream revision claim (when
+the manifest names one), and the webseed floor. `upstream-match` asks Hugging
+Face for that commit's metadata; offline it is reported as `skip`, and
+`--no-upstream-check` disables it explicitly. Checks that cannot run are
+reported as `skip`, never as a silent pass.
 
 ## 7. Keep it alive
 

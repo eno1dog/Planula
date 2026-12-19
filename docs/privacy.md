@@ -45,9 +45,11 @@ Say it plainly, because the failure mode of privacy tooling is confidence:
 
 - **libtorrent's webseed fetches** are not guaranteed to use the pinned
   interface. Treat them as uncovered.
-- **Planula's own HTTP fetches** — catalog, manifest, revocation list — use the
-  normal route. They never contact peers, but they do reveal your IP to
-  whatever host serves them.
+- **Planula's own HTTP fetches** — catalog, manifest, revocation list, and the
+  `upstream-match` metadata request to `huggingface.co` — use the normal route.
+  They never contact peers, but they do reveal your IP to whatever host serves
+  them. `--no-upstream-check` or `--no-webseed-check` skips the corresponding
+  network check when you do not want it to leave the machine.
 - **DNS.** Name resolution is the resolver's business, not the socket's. A
   proxy or tunnel that only carries TCP will still leak queries.
 - **Anything that is not Planula.** The flag does not touch your browser, your

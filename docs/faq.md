@@ -30,10 +30,32 @@ matters, use a VPN or a seedbox outside Planula. See
 ## Can a hash prove this is the model I asked for?
 
 No. A hash says two files are equal, not what they are, and a substituted model
-signs as cleanly as the real one. Structure and vocabulary can be compared
-between two copies (`planula identity --compare`); that proves two files are
-*different* when they are, and proves nothing when they match. Nothing offline
-proves lineage. See [Model identity](provenance.md).
+signs as cleanly as the real one. When a manifest names an `upstream` Hugging
+Face revision, the `upstream-match` check asks the hub for that commit's file
+metadata and compares the signed files: LFS files by SHA-256 and size, non-LFS
+files by git blob id when the payload is on disk (size only and `warn` without
+it). That binds the bytes to what Hugging Face says that commit contained, and
+still rests on the hub serving it honestly; an unreachable upstream is a `skip`,
+not a pass. When there is no upstream claim, structure and vocabulary can be
+compared between two copies (`planula identity --compare`); that proves two
+files are *different* when they are, and proves nothing when they match.
+Nothing offline proves lineage. See [Model identity](provenance.md).
+
+## How do I install without Python?
+
+Use the standalone release binary installer after the first tagged release:
+
+```bash
+curl -fsSL https://planula.dev/install.sh | sh
+```
+
+It detects your OS and architecture, checks the archive against the release's
+`SHA256SUMS.txt` (refusing on a mismatch), and runs `gh attestation verify`
+when `gh` is installed and authenticated. It installs to `$HOME/.local/bin`,
+uses no `sudo`, and does not edit your shell profile. The
+[install guide](install.md#release-binary) lists `--version`, `--dest`, and the
+other options. Until a release exists, Python installs still work: see
+[Install](install.md).
 
 ## Does the catalog have to be trusted?
 

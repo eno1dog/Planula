@@ -26,8 +26,17 @@ planula init        # publisher key + local catalog, idempotent
 planula web         # UI on http://127.0.0.1:7339
 ```
 
-Once 0.1.0 is published the first line becomes `uv tool install planula`. The
-[install guide](install.md) covers pip, Docker, and working from a checkout.
+Once 0.1.0 is published the first line becomes `uv tool install planula`. If
+you want no Python at all, the standalone binary has a one-line installer:
+
+```bash
+curl -fsSL https://planula.dev/install.sh | sh
+```
+
+It verifies `SHA256SUMS.txt` before installing and checks the build-provenance
+attestation when `gh` is available; it needs a tagged release to exist first.
+The [install guide](install.md) covers pip, Docker, the release binary, and
+working from a checkout.
 
 ## The problem it solves
 
@@ -41,7 +50,7 @@ license question, not a piracy one: Apache-2.0, MIT and BSD allow it outright,
 and Llama, Gemma and Qwen allow it with conditions. Planula refuses licenses
 that are not on an SPDX allowlist, and requires `--allow-restricted` plus the
 upstream LICENSE and NOTICE before it will pack a conditional one. The license
-is a required manifest field, a license outside that list is refused, and thirteen checks run
+is a required manifest field, a license outside that list is refused, and fourteen checks run
 between the swarm and your disk.
 
 ## What you get
@@ -53,8 +62,8 @@ between the swarm and your disk.
 | **A verified landing zone** | Zero-copy hardlinks into the Hugging Face cache, optional zero-copy Ollama import, plus llama.cpp and LM Studio paths. |
 | **Seeding by default** | `planula get` keeps seeding when it finishes. A daemon keeps transfers alive between commands and resumes from fastresume. |
 | **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirroring needs no permission and a mirror is as authoritative as the original. |
-| **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, webseed range probes. |
-| **Identity, not just a hash** | `planula identity` reads the container — tensor names, shapes, quantisation, vocabulary — and compares two copies. A `different` verdict is a fact; `same` is not proof of the same weights. Reproducible packs, a 256-bit manifest digest and an upstream commit back it up. [Why this is hard](provenance.md). |
+| **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, upstream commit match against Hugging Face, webseed range probes. |
+| **Identity, not just a hash** | `planula identity` reads the container — tensor names, shapes, quantisation, vocabulary — and compares two copies. A `different` verdict is a fact; `same` is not proof of the same weights. Reproducible packs, a 256-bit manifest digest, and a signed upstream commit checked against Hugging Face back it up. [Why this is hard](provenance.md). |
 | **Community endorsements** | Ed25519 signatures binding `{modelId, revision, checksDigest}`: a second key saying it ran the checks on these exact bytes. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
 
 ## How the pieces fit

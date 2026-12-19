@@ -45,6 +45,41 @@ project venv. Reinstall the tool:
 uv tool install --force --python 3.13 git+https://github.com/eno1dog/Planula
 ```
 
+## `upstream-match` failed, warned, or skipped
+
+`upstream-match` compares a signed manifest's `upstream` revision with Hugging
+Face's metadata for that commit.
+
+- **`skip` with "no upstream revision claimed"** — the manifest has no
+  `upstream` field, so there is nothing to check. Local directories pack without
+  one; pass `--upstream org/name@<commit>` when packing to record it.
+- **`skip` with "could not reach huggingface.co"** — the lookup is a network
+  call through the SSRF-filtered fetch path. Offline verification still checks
+  everything else; the claim stays unverified.
+- **`warn` with "matched by size only"** — non-LFS files (config JSON,
+  tokenizer files) are in git, and Hugging Face reports their git blob id rather
+  than a SHA-256. Pass the content directory so the local file can be hashed and
+  compared; with `planula verify ./downloads --content ./downloads` it is
+  checked, otherwise only the size is compared.
+- **`fail`** — a file is missing from the claimed commit, or its SHA-256, git
+  blob id, or size differs. That is either a wrong `upstream` value or a payload
+  that is not the revision it claims; do not redistribute it under that claim.
+
+## `install.sh` fails
+
+- **`checksum mismatch`** — the downloaded archive does not match the digest in
+  `SHA256SUMS.txt`; the script refuses to install. Retry the download, and if it
+  repeats, treat the mirror or network path as suspect.
+- **`gh attestation verify failed`** — the archive's build provenance did not
+  verify against the repository. Do not install it; report it as a security
+  issue.
+- **macOS refuses to run the binary** — Gatekeeper quarantines some downloads.
+  For a manual zip, `xattr -d com.apple.quarantine ./planula`; a file fetched by
+  `install.sh` with `curl` normally carries no quarantine flag.
+- **`SHA256SUMS.txt has no entry`** — the release asset name and platform do not
+  match; check `uname -s` / `uname -m` and whether the release published that
+  archive.
+
 ## Zero peers, forever
 
 Zero peers is usually reachability, not a dead swarm.

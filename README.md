@@ -76,7 +76,7 @@ Planula is that safe way to get the bytes, as one CLI:
 | Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
 | Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
 | Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
-| Safety | 13 checks: signature, license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, payload digest, chat template, btih, webseed range |
+| Safety | 14 checks: signature, license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, payload digest, chat template, btih, upstream commit match, webseed range |
 | Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
 | Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
 
@@ -507,7 +507,7 @@ catalog host, and downloader.
 
 A valid signature proves *who published*, not *what they published*. A
 compromised or lazy publisher can sign a pickle, a traversal path, or a
-mislabelled file. So every model runs a 13-check suite at every stage where
+mislabelled file. So every model runs a 14-check suite at every stage where
 bytes exist.
 
 That still leaves the question a hash cannot answer: whether the weights are the
@@ -529,6 +529,7 @@ what this project does about it, each with its assumption named.
 | `file-sizes` | Manifest/reality drift |
 | `payload-digest` | The bytes on disk are not the bytes in the signed file list — including a file inside the signed tree that the manifest does not name. `skip` when there is no content directory; `get` records a pass only for bytes it hashed itself. |
 | `torrent-match` | A swapped `.torrent` (btih vs. signed manifest) |
+| `upstream-match` | A signed upstream claim that disagrees with Hugging Face's commit metadata: LFS files by SHA-256, non-LFS by git blob id with the payload (size-only `warn` without it); unreachable upstream is `skip` |
 | `webseed-floor` | Dead zero-peer swarms, wrong-root mirrors (size cross-check via Range) |
 | `chat-template` | Advisory: a GGUF with no chat template is awkward to run |
 
@@ -558,8 +559,8 @@ python -m planula.verify ./acme__mymodel.planula
 
 Same checks, same report, plain text. The one it cannot run is `torrent-match` —
 the check that stops a catalog pairing a correct manifest with somebody else's
-`.torrent` — and the output says so below the table rather than letting twelve
-of thirteen checks read as a clean sheet. `--no-pin` checks the signature
+`.torrent` — and the output says so below the table rather than letting thirteen
+of fourteen checks read as a clean sheet. `--no-pin` checks the signature
 without reading or writing the pin store, for a host whose home directory should
 stay untouched; the trade is that a valid signature by a *different* key then
 passes.
@@ -704,7 +705,7 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
-| `planula verify TARGET` | Run the 13-check suite on a catalog id, packed dir, or downloaded dir. |
+| `planula verify TARGET` | Run the 14-check suite on a catalog id, packed dir, or downloaded dir. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
 | `planula status [--json]` | Torrents with ids, rates, peers, states. |
