@@ -15,6 +15,16 @@ assets and the PyPI upload are cut from this commit; until they exist,
 
 ### Security
 
+- **An upstream claim is checked, not taken on faith.** A manifest can name the
+  Hugging Face revision its payload came from, but nothing compared that claim
+  with the repository. `upstream-match` now asks Hugging Face for the commit's
+  metadata and compares every signed file: LFS files by SHA-256 and size,
+  non-LFS files by git blob id when the payload is on disk (size-only `warn`
+  otherwise, because a size match is not a hash match). A missing file or a
+  mismatch fails; an unreachable upstream is a `skip` and never a pass. The
+  request uses the fixed `huggingface.co` API endpoint through the existing
+  SSRF-filtered fetch path. `verify`, pack-time reports, and `catalog verify`
+  run it by default; `--no-upstream-check` disables it.
 - **A catalog entry must match the manifest it points at.** `get` resolved the
   requested `org/model` to a manifest and checked the signature, but never
   compared the signed `modelId`, revision or publisher key with what the index

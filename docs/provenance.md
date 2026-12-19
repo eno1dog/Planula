@@ -129,9 +129,20 @@ It is validated on the way in and out: the repo id must look like one, the commi
 must be 40 lowercase hex, and the relative path goes through the same traversal
 check as every other path.
 
-*Assumption:* the repository's history is what it claims, and someone can fetch
-that commit and compare. *Cost:* automatic when the payload came from a cache.
-When there is nothing to bind to — a local directory — the field is absent, not
+`verify` does not take that claim on faith. It asks Hugging Face for the
+commit's file metadata and compares every signed file: LFS entries carry a
+SHA-256 and size, which are checked directly; non-LFS files are git objects, so
+their blob id is checked against the local file when the payload is on disk.
+Without the payload those files can only be compared by size, and the check says
+`warn` rather than pretending a size match was a hash match. An upstream that
+cannot be reached is a `skip`, never a pass; a file missing from the commit, or
+one whose hash or size differs, is a `fail`.
+
+*Assumption:* the repository's history is what it claims, Hugging Face serves
+that commit honestly, and the commit is immutable. *Cost:* automatic when the
+payload came from a cache; one metadata request to `huggingface.co` on the
+fixed API endpoint (through the same SSRF filter as every other fetch). When
+there is nothing to bind to — a local directory — the field is absent, not
 empty, because a provenance claim nobody made is worse than no claim.
 
 ### 4. The container can be read
@@ -203,7 +214,8 @@ phone call per publisher you care about.
 | Mirror serves different bytes | per-file SHA-256 and BEP 52 Merkle roots (existing checks) | bit-exactness | SHA-256 |
 | Catalog pairs your manifest with someone else's torrent | `torrent-match` (btih against the signed magnet) | same swarm as the signed release | libtorrent agrees with the signed hash |
 | Old release passed off as a new one | `manifestDigest` | 256-bit identity of the signed body | SHA-256 |
-| A name that now points somewhere else | `upstream` repoId + commit | which revision of which repo | that history is honest |
+| A name that now points somewhere else | `upstream` repoId + commit, checked by `upstream-match` against Hugging Face | the signed files are the files at that commit | Hugging Face serves that commit honestly |
+| Publisher claims an upstream commit and ships different weights | `upstream-match` | a fact that the files and the commit disagree | you have an upstream to check against |
 | Publisher signs a substituted model | `identity --compare` against an independent copy | a *fact* that the two differ | you have a second copy |
 | "Trust us, we checked" | reproducible pack | you can check it yourself | the other packer acted alone |
 | First contact with a key | safety number, pin record, revocation memory | the key is the one the person has | the second channel is clean |
@@ -212,9 +224,11 @@ phone call per publisher you care about.
 
 - **A substitute with no second copy.** If a publisher signs different weights
   and you have only their copy, structure and vocabulary tell you only that it is
-  the architecture it claims. There is no offline check for this, for the reasons
-  above. Your options are the publisher's history, a copy somebody you trust made,
-  or refusing to rely on the name.
+  the architecture it claims. When the manifest names an upstream revision, the
+  `upstream-match` check anchors the files to that commit; when there is no
+  upstream, or the upstream is the thing lying, there is no offline check for
+  this, for the reasons above. Your options are the publisher's history, a copy
+  somebody you trust made, or refusing to rely on the name.
 - **Lineage.** "This is a fine-tune of X" is not provable from the artefact. Both
   of them are the same architecture, often the same tokenizer, and their
   behaviour differs by less than the noise in a few hundred sampled prompts.

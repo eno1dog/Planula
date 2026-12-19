@@ -91,7 +91,9 @@ planula pack CONTENT --name ORG/NAME --license SPDX [options]
 Generates a publisher key on first use if none exists. Output includes the v1
 and v2 infohashes and a magnet URI. The pack-time check report is printed: a
 failing check exits `1` and the pack is left on disk, because a pack that fails
-its own suite must not be published.
+its own suite must not be published. When the manifest claims an `upstream`
+revision, that claim is checked against Hugging Face's commit metadata too (see
+`verify` below); a mismatch fails the pack.
 
 ## `seed`
 
@@ -187,6 +189,7 @@ or a directory of downloaded bytes with `--manifest`.
 | `--content` | inferred | Content directory for deep checks. |
 | `--json` | off | Machine-readable report. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |
+| `--no-upstream-check` | off | Skip checking a claimed upstream revision against Hugging Face. |
 | `--allow-private-webseeds` | off | Let the probe reach loopback/private webseeds (a LAN mirror). Without it, a manifest pointing at `127.0.0.1` fails the webseed check by design. |
 | `--accept-new-key` | off | Accept a changed publisher key (rotation). `verify` runs the same pin check as `get`, so a substituted key fails here too. |
 
@@ -197,7 +200,8 @@ missing target. A check that cannot run is reported as `skip`, never as a pass.
 
 ```bash
 python -m planula.verify TARGET [--content DIR] [--manifest PATH] [--json]
-                             [--no-webseed-check] [--no-pin] [--accept-new-key]
+                             [--no-webseed-check] [--no-upstream-check]
+                             [--no-pin] [--accept-new-key]
 ```
 
 The same verification with two dependencies — `pynacl` and `rfc8785` — and no
@@ -206,6 +210,11 @@ Windows arm64) or where a full install does not belong. `torrent-match` cannot
 run without libtorrent; it is reported as skipped with a note under the table,
 not counted as a pass. `--no-pin` leaves the pin store alone and checks the
 signature only, which also means a valid signature by a different key passes.
+When the manifest names an upstream revision, `upstream-match` asks Hugging
+Face for that commit's metadata and compares the signed files: LFS files by
+SHA-256 and size, non-LFS files by git blob id when the payload is on disk and
+by size only (reported as `warn`) otherwise. An unreachable upstream is a
+`skip`, never a pass; a mismatch is a `fail`.
 
 ## `endorse`
 
@@ -363,7 +372,8 @@ numbers then prove nothing.
 planula catalog init DIR
 planula catalog add PACKED_DIR --catalog DIR [--replace]
 planula catalog list [CATALOG | --catalog CATALOG] [--json]
-planula catalog verify CATALOG [--no-webseed-check] [--allow-private-webseeds]
+planula catalog verify CATALOG [--no-webseed-check] [--no-upstream-check]
+                           [--allow-private-webseeds]
 planula catalog revoke KEY_ID --catalog DIR [--reason TEXT]
 ```
 

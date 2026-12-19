@@ -497,6 +497,11 @@ def verify(
     no_webseed_check: bool = typer.Option(
         False, "--no-webseed-check", help="Skip the webseed HTTP Range probe"
     ),
+    no_upstream_check: bool = typer.Option(
+        False,
+        "--no-upstream-check",
+        help="Skip the check of a signed upstream revision against Hugging Face.",
+    ),
     allow_private_webseeds: bool = typer.Option(
         False,
         "--allow-private-webseeds",
@@ -585,6 +590,7 @@ def verify(
         content_dir=content,
         torrent_file=torrent_file,
         check_webseeds=not no_webseed_check,
+        check_upstream=not no_upstream_check,
         allow_private_webseeds=allow_private_webseeds,
         # verification of content that will be trusted runs the TOFU pin check:
         # a valid signature by an unknown-but-different key is the attack this
@@ -785,6 +791,11 @@ def catalog_verify(
     no_webseed_check: bool = typer.Option(
         False, "--no-webseed-check", help="Skip the webseed HTTP Range probe"
     ),
+    no_upstream_check: bool = typer.Option(
+        False,
+        "--no-upstream-check",
+        help="Skip the check of a signed upstream revision against Hugging Face.",
+    ),
     allow_private_webseeds: bool = typer.Option(
         False,
         "--allow-private-webseeds",
@@ -799,6 +810,7 @@ def catalog_verify(
     report = cat.verify(
         catalog_source,
         check_webseeds=not no_webseed_check,
+        check_upstream=not no_upstream_check,
         allow_private_webseeds=allow_private_webseeds,
     )
     failures = 0

@@ -57,7 +57,9 @@ them cheap, none of them a proof:
    Hugging Face cache snapshot, the manifest records `repoId`, `commit` and the
    path inside it; `--upstream org/name@<commit>` does the same by hand. A branch
    moves and a commit does not. This is the field that answers "which revision of
-   which repository", and no digest can answer it.
+   which repository", and no digest can answer it. `verify` checks the claim
+   against Hugging Face's commit metadata (`upstream-match`): LFS files by
+   SHA-256 and size, non-LFS files by git blob id when the payload is present.
 4. **The container can be read.** `planula identity` digests each model file's
    **structure** (every tensor's name, shape and type, plus the declared
    architecture) and its **tokenizer** (vocabulary and merge table), and
@@ -191,6 +193,7 @@ Every stage where bytes exist can run the same checks. `pack` writes the report;
 | `payload-digest` | The bytes on disk are not the bytes the signed file list describes — including a file inside the signed tree that the manifest never names. `skip` when there is no content directory; `get` records a pass only for bytes it hashed itself. |
 | `chat-template` | Advisory: a chat template is present. |
 | `torrent-match` | A catalog torrent that does not match the signed manifest: btih/btmh and the file list are compared, and "no hash in the magnet" is a failure. |
+| `upstream-match` | A signed `upstream` claim that disagrees with Hugging Face's metadata for that commit. Unreachable or absent upstream is `skip`; non-LFS files without the payload are `warn`, not a hash pass. |
 | `webseed-floor` | A webseed that is dead, ignores Range, or serves the wrong root. |
 
 A check that cannot run is `skip`, never a silent pass. `verify` exits `1` on

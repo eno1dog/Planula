@@ -681,6 +681,187 @@ def _check_payload_digest(manifest: dict, content_dir: Path | None, *, verified:
     return c
 
 
+# --- upstream revision binding --------------------------------------------------
+
+HF_API_ROOT = "https://huggingface.co/api/models"
+MAX_UPSTREAM_BYTES = 8 << 20
+
+
+def _upstream_repo_paths(manifest: dict) -> tuple[dict[str, dict], str]:
+    """Map signed manifest paths to repository-relative paths.
+
+    Manifest paths are torrent-relative: a directory pack prefixes every path
+    with the torrent's top-level name, while a single-file pack has no wrapper.
+    ``upstream.path`` is the path *inside the Hugging Face repository* that the
+    packed content came from (empty for a repository root, the file itself for a
+    single-file pack). Returns ((repo_path -> file entry), error).
+    """
+    upstream = manifest.get("upstream") or {}
+    base = str(upstream.get("path") or "").strip("/")
+    files = manifest.get("files") or []
+    single = len(files) == 1 and "/" not in str(files[0].get("path", ""))
+    mapping: dict[str, dict] = {}
+    for f in files:
+        path = str(f.get("path", ""))
+        if single:
+            repo_path = base or path
+        else:
+            parts = path.split("/")
+            if len(parts) < 2:
+                return {}, f"directory pack path has no top-level directory: {path!r}"
+            rel = "/".join(parts[1:])
+            repo_path = f"{base}/{rel}" if base else rel
+        if repo_path in mapping:
+            return {}, f"two manifest files map to the same upstream path {repo_path!r}"
+        mapping[repo_path] = f
+    return mapping, ""
+
+
+def _git_blob_sha1(path: Path, size: int) -> str:
+    """Git blob object id for a non-LFS file; Hugging Face reports it as blobId."""
+    import hashlib
+
+    h = hashlib.sha1()
+    h.update(f"blob {size}\0".encode())
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_upstream_matches(
+    manifest: dict,
+    content_dir: Path | None = None,
+    *,
+    timeout: float = 15.0,
+) -> tuple[str, str]:
+    """Check a signed manifest's ``upstream`` claim against Hugging Face.
+
+    The manifest records ``upstream: {repoId, commit, path}`` and signs it, but
+    a signature only proves the publisher *said* where the bytes came from. This
+    asks Hugging Face for that commit's file metadata and compares every signed
+    file: LFS files carry a SHA-256 and size, which are checked directly; non-LFS
+    files are in git, so their blob id is checked against the local file when a
+    content directory is available. Without the payload, non-LFS files can only
+    be compared by size, and that partial result is reported as WARN.
+    """
+    upstream = manifest.get("upstream")
+    if not upstream:
+        return SKIP, "no upstream revision claimed"
+    if not isinstance(upstream, dict):
+        return FAIL, "manifest upstream is not an object"
+    repo = upstream.get("repoId")
+    commit = upstream.get("commit")
+    if (
+        not isinstance(repo, str)
+        or not mf.MODEL_ID_RE.match(repo)
+        or not isinstance(commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", commit)
+    ):
+        return FAIL, "manifest upstream revision is malformed"
+
+    mapping, problem = _upstream_repo_paths(manifest)
+    if problem:
+        return FAIL, problem
+
+    from urllib.parse import quote
+
+    from . import netguard
+
+    url = f"{HF_API_ROOT}/{quote(repo, safe='/')}/revision/{commit}?blobs=true"
+    try:
+        resp = netguard.fetch(url, timeout=timeout, max_bytes=MAX_UPSTREAM_BYTES)
+    except netguard.FetchError as e:
+        if e.status is not None:
+            return SKIP, (
+                f"upstream {repo}@{commit[:12]} could not be read: HTTP {e.status} — "
+                "claim unverified"
+            )
+        return SKIP, f"could not reach huggingface.co to check {repo}@{commit[:12]}: {e}"
+    except Exception as e:  # noqa: BLE001 — inability to check is a skip, not a crash
+        return SKIP, f"upstream check could not run: {e}"
+
+    try:
+        data = json.loads(resp.body)
+    except (ValueError, UnicodeDecodeError):
+        return SKIP, "upstream returned a response that is not JSON"
+    if not isinstance(data, dict):
+        return SKIP, "upstream returned an unrecognized response"
+    got_sha = data.get("sha")
+    if isinstance(got_sha, str) and got_sha and got_sha != commit:
+        return FAIL, (f"upstream says revision {commit[:12]} is {got_sha[:12]} — wrong commit")
+    siblings = data.get("siblings")
+    if not isinstance(siblings, list):
+        return SKIP, "upstream response has no file list"
+    upstream_files: dict[str, dict] = {}
+    for sibling in siblings:
+        if not isinstance(sibling, dict):
+            continue
+        name = sibling.get("rfilename")
+        if isinstance(name, str) and name:
+            upstream_files[name] = sibling
+
+    problems: list[str] = []
+    unhashed: list[str] = []
+    for repo_path, f in mapping.items():
+        sibling = upstream_files.get(repo_path)
+        if sibling is None:
+            problems.append(f"not in upstream: {repo_path}")
+            continue
+        lfs = sibling.get("lfs")
+        up_size = None
+        if (
+            isinstance(lfs, dict)
+            and isinstance(lfs.get("size"), int)
+            and not isinstance(lfs.get("size"), bool)
+        ):
+            up_size = lfs["size"]
+        elif isinstance(sibling.get("size"), int) and not isinstance(sibling.get("size"), bool):
+            up_size = sibling["size"]
+        if up_size is not None and up_size != f["size"]:
+            problems.append(f"size differs: {repo_path} (upstream {up_size}, manifest {f['size']})")
+            continue
+        if isinstance(lfs, dict) and isinstance(lfs.get("sha256"), str):
+            if lfs["sha256"].lower() != f["sha256"]:
+                problems.append(f"sha256 differs: {repo_path}")
+            continue
+        blob_id = sibling.get("blobId")
+        if (
+            not isinstance(blob_id, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", blob_id)
+            or content_dir is None
+        ):
+            unhashed.append(repo_path)
+            continue
+        try:
+            target = fsutil.safe_join(content_dir, f["path"])
+            got = _git_blob_sha1(target, f["size"])
+        except Exception as e:  # noqa: BLE001 — unreadable local file is a failure here
+            problems.append(f"could not hash {f['path']} for its upstream blob id: {e}")
+            continue
+        if got != blob_id:
+            problems.append(
+                f"git blob id differs: {repo_path} (upstream {blob_id[:12]}, local {got[:12]})"
+            )
+
+    if problems:
+        shown = "; ".join(problems[:5])
+        if len(problems) > 5:
+            shown += f" (+{len(problems) - 5} more)"
+        return FAIL, shown
+    if unhashed:
+        listed = ", ".join(unhashed[:3])
+        if len(unhashed) > 3:
+            listed += f" (+{len(unhashed) - 3} more)"
+        return WARN, (
+            f"matched huggingface.co/{repo}@{commit[:12]} for "
+            f"{len(mapping) - len(unhashed)} file(s); {len(unhashed)} non-LFS file(s) "
+            f"matched by size only ({listed}) — pass the content directory to verify "
+            "their git blob ids"
+        )
+    return PASS, f"{len(mapping)} file(s) match huggingface.co/{repo}@{commit[:12]}"
+
+
 # --- the suite ------------------------------------------------------------------
 
 
@@ -690,6 +871,7 @@ def run_checks(
     content_dir: Path | None = None,
     torrent_file: str | Path | None = None,
     check_webseeds: bool = True,
+    check_upstream: bool = True,
     tofu: bool = False,
     accept_new_key: bool = False,
     allow_private_webseeds: bool = False,
@@ -707,6 +889,8 @@ def run_checks(
                     several GB
     torrent_file    btih/btmh + file-list cross-check against the signed manifest
     check_webseeds  live range/size probes of the availability floor
+    check_upstream  compare the signed upstream revision with Hugging Face's
+                    commit metadata (skipped when no upstream is claimed)
 
     ``tofu`` runs the pin check on the publisher key, so a substituted key is a
     FAIL and not just a valid signature by somebody else. Callers that are only
@@ -767,7 +951,19 @@ def run_checks(
         except Exception as e:  # noqa: BLE001 — a mismatch or a bad file, never a crash
             c.status, c.detail = FAIL, str(e)
 
-    # 8. webseed floor
+    # 8. upstream revision binding
+    c = report.add(Check("upstream-match", "Signed files match the claimed upstream revision"))
+    if not check_upstream:
+        c.status, c.detail = SKIP, "upstream check disabled"
+    elif not manifest.get("upstream"):
+        c.status, c.detail = SKIP, "no upstream revision claimed"
+    else:
+        try:
+            c.status, c.detail = check_upstream_matches(manifest, content_dir)
+        except Exception as e:  # noqa: BLE001 — a check that cannot run is a skip
+            c.status, c.detail = SKIP, f"upstream check could not run: {e}"
+
+    # 9. webseed floor
     c = report.add(Check("webseed-floor", "Webseeds serve the payload with Range support"))
     ws = manifest.get("webseeds") or []
     if not check_webseeds:

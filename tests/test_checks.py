@@ -10,6 +10,7 @@ handled.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import struct
 
@@ -19,7 +20,7 @@ from planula import catalog as cat
 from planula import checks as ck
 from planula import endorse as en
 from planula import manifest as mf
-from planula import publish
+from planula import netguard, publish
 
 
 def _gguf_bytes(n_bytes: int = 4096, magic: bytes = b"GGUF", version: int = 2) -> bytes:
@@ -453,3 +454,178 @@ def test_torrent_with_an_unlisted_webseed_fails(packed):
     status, detail = ck.check_torrent_matches(bad, packed.manifest)
     assert status == ck.FAIL and "webseed" in detail
     assert ck.check_torrent_matches(packed.torrent_path, packed.manifest)[0] == ck.PASS
+
+
+# --- upstream revision binding ------------------------------------------------------
+
+
+def _blob_sha1(data: bytes) -> str:
+    return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+
+
+def _fake_hf(monkeypatch, siblings: list[dict], *, sha: str | None = None, calls=None):
+    commit = "a" * 40
+
+    def fake_fetch(url, **kw):
+        if calls is not None:
+            calls.append((url, kw))
+        body = json.dumps({"sha": sha or commit, "siblings": siblings}).encode()
+        return netguard.Response(status=200, body=body, headers={}, url=url)
+
+    monkeypatch.setattr(netguard, "fetch", fake_fetch)
+
+
+def _upstream_manifest(files: list[dict], *, path: str = "") -> dict:
+    return {
+        "upstream": {"repoId": "acme/model", "commit": "a" * 40, "path": path},
+        "files": files,
+    }
+
+
+def test_no_upstream_is_a_skip():
+    status, detail = ck.check_upstream_matches({"files": []})
+    assert status == ck.SKIP and "no upstream" in detail
+
+
+def test_upstream_lfs_hash_matches(monkeypatch):
+    files = [
+        {
+            "path": "pack/model.gguf",
+            "size": 3,
+            "sha256": "b" * 64,
+        }
+    ]
+    _fake_hf(
+        monkeypatch,
+        [
+            {
+                "rfilename": "model.gguf",
+                "size": 3,
+                "lfs": {"sha256": "b" * 64, "size": 3},
+            }
+        ],
+    )
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files))
+    assert status == ck.PASS, detail
+    assert "1 file(s) match" in detail
+
+
+def test_upstream_lfs_hash_mismatch_fails(monkeypatch):
+    files = [{"path": "pack/model.gguf", "size": 3, "sha256": "b" * 64}]
+    _fake_hf(
+        monkeypatch,
+        [
+            {
+                "rfilename": "model.gguf",
+                "size": 3,
+                "lfs": {"sha256": "c" * 64, "size": 3},
+            }
+        ],
+    )
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files))
+    assert status == ck.FAIL and "sha256 differs" in detail
+
+
+def test_upstream_missing_file_fails(monkeypatch):
+    files = [{"path": "pack/model.gguf", "size": 3, "sha256": "b" * 64}]
+    _fake_hf(monkeypatch, [])
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files))
+    assert status == ck.FAIL and "not in upstream" in detail
+
+
+def test_upstream_path_mapping_and_non_lfs_blob(monkeypatch, tmp_path):
+    content = b'{"arch":"llama"}'
+    root = tmp_path / "payload"
+    (root / "pack").mkdir(parents=True)
+    (root / "pack" / "config.json").write_bytes(content)
+    files = [
+        {
+            "path": "pack/config.json",
+            "size": len(content),
+            "sha256": "c" * 64,
+        }
+    ]
+    _fake_hf(
+        monkeypatch,
+        [
+            {
+                "rfilename": "sub/config.json",
+                "size": len(content),
+                "blobId": _blob_sha1(content),
+            }
+        ],
+    )
+    status, detail = ck.check_upstream_matches(
+        _upstream_manifest(files, path="sub"), content_dir=root
+    )
+    assert status == ck.PASS, detail
+
+
+def test_upstream_non_lfs_without_content_warns_not_passes(monkeypatch):
+    content = b'{"arch":"llama"}'
+    files = [{"path": "pack/config.json", "size": len(content), "sha256": "c" * 64}]
+    _fake_hf(
+        monkeypatch,
+        [
+            {
+                "rfilename": "config.json",
+                "size": len(content),
+                "blobId": _blob_sha1(content),
+            }
+        ],
+    )
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files))
+    assert status == ck.WARN, detail
+    assert "size only" in detail
+
+
+def test_upstream_single_file_uses_upstream_path(monkeypatch):
+    content = b"GGUF"
+    files = [{"path": "model.gguf", "size": len(content), "sha256": "d" * 64}]
+    _fake_hf(
+        monkeypatch,
+        [
+            {
+                "rfilename": "sub/model.gguf",
+                "size": len(content),
+                "lfs": {"sha256": "d" * 64, "size": len(content)},
+            }
+        ],
+    )
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files, path="sub/model.gguf"))
+    assert status == ck.PASS, detail
+
+
+def test_upstream_network_failure_is_a_skip_and_url_is_fixed(monkeypatch):
+    calls = []
+
+    def fail(url, **kw):
+        calls.append(url)
+        raise netguard.FetchError("connect timed out")
+
+    monkeypatch.setattr(netguard, "fetch", fail)
+    files = [{"path": "pack/model.gguf", "size": 3, "sha256": "b" * 64}]
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files))
+    assert status == ck.SKIP and "could not reach" in detail
+    assert calls == [
+        "https://huggingface.co/api/models/acme/model/revision/" + "a" * 40 + "?blobs=true"
+    ]
+
+
+def test_upstream_http_error_is_a_skip(monkeypatch):
+    def not_found(url, **kw):
+        raise netguard.FetchError("HTTP 404", status=404, url=url)
+
+    monkeypatch.setattr(netguard, "fetch", not_found)
+    files = [{"path": "pack/model.gguf", "size": 3, "sha256": "b" * 64}]
+    status, detail = ck.check_upstream_matches(_upstream_manifest(files))
+    assert status == ck.SKIP and "HTTP 404" in detail
+
+
+def test_upstream_check_appears_in_report(packed):
+    report = ck.run_checks(packed.manifest, check_webseeds=False)
+    c = _by_id(report, "upstream-match")
+    assert c.status == ck.SKIP and "no upstream" in c.detail
+    report = ck.run_checks(packed.manifest, check_webseeds=False, check_upstream=False)
+    c = _by_id(report, "upstream-match")
+    assert c.status == ck.SKIP and "disabled" in c.detail

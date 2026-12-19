@@ -603,6 +603,7 @@ def verify(
     catalog_source: str,
     *,
     check_webseeds: bool = True,
+    check_upstream: bool = True,
     allow_private_webseeds: bool = False,
 ) -> list[dict]:
     """Verify every catalog entry with the full checks suite (signature,
@@ -646,6 +647,7 @@ def verify(
                 m,
                 torrent_file=torrent_file,
                 check_webseeds=check_webseeds,
+                check_upstream=check_upstream,
                 tofu=False,
                 allow_private_webseeds=allow_private_webseeds,
             )

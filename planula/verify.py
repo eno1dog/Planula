@@ -48,6 +48,11 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         help="Skip the HTTP Range probe of the webseeds",
     )
     p.add_argument(
+        "--no-upstream-check",
+        action="store_true",
+        help="Skip the check of a signed upstream revision against Hugging Face",
+    )
+    p.add_argument(
         "--allow-private-webseeds",
         action="store_true",
         help="Let the probe reach loopback/private addresses (a LAN mirror)",
@@ -157,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         content_dir=content,
         torrent_file=torrent_file,
         check_webseeds=not args.no_webseed_check,
+        check_upstream=not args.no_upstream_check,
         allow_private_webseeds=args.allow_private_webseeds,
         tofu=not args.no_pin,
         accept_new_key=args.accept_new_key,

@@ -57,6 +57,23 @@ def test_a_tampered_payload_exits_one(pack, capsys):
     assert "FAIL" in text
 
 
+def test_upstream_check_is_reported_and_can_be_skipped(pack, capsys):
+    out, content = pack
+    code = vf.main(
+        [
+            str(out),
+            "--content",
+            str(content.parent),
+            "--no-webseed-check",
+            "--no-upstream-check",
+            "--no-pin",
+        ]
+    )
+    text = capsys.readouterr().out
+    assert code == 0, text
+    assert "upstream check disabled" in text
+
+
 def test_without_libtorrent_it_says_the_torrent_check_did_not_run(pack, capsys, monkeypatch):
     out, content = pack
     (out / "payload.torrent").write_bytes(b"d4:infod4:name7:payloadee")
