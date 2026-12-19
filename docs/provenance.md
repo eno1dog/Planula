@@ -133,6 +133,10 @@ It is validated on the way in and out: the repo id must look like one, the commi
 must be 40 lowercase hex, and the relative path goes through the same traversal
 check as every other path.
 
+`get --runner hf` lands files under that same repo-relative path in the cache
+snapshot (including the matching `upstream.path`), so `hf://org/model@rev`
+verification maps the snapshot back to the signed file list.
+
 `verify` does not take that claim on faith. It asks Hugging Face for the
 commit's file metadata and compares every signed file: LFS entries carry a
 SHA-256 and size, which are checked directly; non-LFS files are git objects, so

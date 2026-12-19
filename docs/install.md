@@ -109,7 +109,9 @@ Linux users should use `uv`, `pipx`, or the container; the tap is macOS-only.
 
 Each GitHub Release carries standalone archives for Linux x86_64/arm64, macOS
 arm64/x86_64, and Windows x86_64, plus `SHA256SUMS.txt`. These embed Python, so
-no interpreter is needed.
+no interpreter is needed. Every binary is smoke-tested before upload: its
+version plus local and `hf://` verification against a synthetic signed pack
+(`scripts/verify_smoke.py`).
 
 ### One-line install
 

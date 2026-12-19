@@ -110,6 +110,21 @@ jobs:
           /tmp/clean/bin/planula --version
           /tmp/clean/bin/planula --help >/dev/null
 
+      - name: standalone verify works without libtorrent
+        run: |
+          uv venv /tmp/standalone --python 3.13
+          uv pip install --python /tmp/standalone/bin/python --no-index --no-deps \
+            --find-links dist planula
+          # Only the two dependencies the standalone verifier documents. If it
+          # ever imports libtorrent, this venv fails instead of silently passing
+          # in the development environment.
+          uv pip install --python /tmp/standalone/bin/python pynacl==1.6.2 rfc8785==0.1.4
+          /tmp/standalone/bin/python - <<'PY'
+          import importlib.util
+          assert importlib.util.find_spec("libtorrent") is None, "libtorrent leaked into standalone venv"
+          PY
+          /tmp/standalone/bin/python scripts/verify_smoke.py --module
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist

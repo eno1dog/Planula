@@ -26,6 +26,7 @@ import shutil
 import stat
 from pathlib import Path
 
+from . import content as ct
 from . import fsutil
 
 REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -192,11 +193,21 @@ def install_to_hf_cache(
 
     content_dir is the directory containing the torrent's downloaded layout
     (i.e. save_path). Fails softly to copy when hardlinks are impossible
-    (cross-device).
+    (cross-device). ``torrent_name`` is kept for callers; the snapshot layout
+    comes from the signed manifest so landing matches `hf://` verification.
     """
     if not REPO_ID_RE.match(repo_id) or ".." in repo_id.split("/"):
         raise ValueError(f"refusing unsafe repo id: {repo_id!r}")
     revision = check_revision(manifest.get("revision"))
+
+    # A snapshot is repo-relative. Use the same mapping as `hf://` verification
+    # so a pack that came from an upstream subdirectory lands where the signed
+    # manifest says it came from (and a later verify maps it back to the same
+    # bytes). A collision or malformed layout fails before anything is written.
+    try:
+        path_map = ct.manifest_repo_paths(manifest, repo_id=repo_id)
+    except (ct.ContentError, ValueError) as e:
+        raise ValueError(f"cannot map manifest paths to the HF snapshot: {e}") from e
 
     cache_root = (cache_dir or hf_hub_cache_dir()) / f"models--{repo_id.replace('/', '--')}"
     blobs = cache_root / "blobs"
@@ -220,7 +231,7 @@ def install_to_hf_cache(
             raise ValueError(f"refusing unsafe blob name: {sha!r}")
         blob = blobs / sha
         install_blob(src, blob, sha256=sha, size=f.get("size"))
-        rel = snapshot_relpath(f["path"], torrent_name)
+        rel = path_map[f["path"]]
         # Validate the *directory*, then name the leaf. A finished snapshot
         # holds symlinks to `blobs/<sha>`, which resolve outside the snapshot;
         # resolving the leaf would call the second install of a revision an

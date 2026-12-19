@@ -24,6 +24,23 @@ changes are called out explicitly.
   tampered blobs and extra files. `torrent-match` remains an honest `skip` when
   libtorrent or a `.torrent` is absent, and `planula verify` gained `--no-pin`
   for parity with the standalone entry point.
+- **Verification smoke tests cover the standalone module and release binaries.**
+  CI installs the built wheel into a venv with only `pynacl` and `rfc8785`,
+  asserts `libtorrent` is absent, and runs `scripts/verify_smoke.py` against a
+  synthetic local download and an `hf://` snapshot landed by
+  `install_to_hf_cache`. The release workflow runs the same fixture against
+  every PyInstaller binary, and a unit test blocks `libtorrent` imports while
+  running `python -m planula.verify`.
+
+### Fixed
+
+- **HF cache landing keeps a pack's signed upstream layout.** `get --runner hf`
+  wrote snapshot paths by stripping the torrent wrapper only, ignoring a
+  matching signed `upstream.path`. A pack taken from a repository subdirectory
+  therefore landed at the snapshot root, and `hf://` verification looked under
+  `upstream.path` and reported the files missing. Landing and verification now
+  share one repo-relative mapping (and reject ambiguous collisions before
+  writing anything).
 
 ### Security
 

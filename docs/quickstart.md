@@ -105,6 +105,12 @@ cache layout, so `transformers` loads them with no changes:
 planula get acme__mymodel.planula/my-model.torrent --dest ./downloads
 ```
 
+The snapshot is repo-relative: if the manifest records an `upstream.path` for
+the same repository, the landed files keep that subdirectory so Hugging Face
+loading and `hf://` verification agree on where they live. `get` also writes
+`refs/main`, so the snapshot it just landed can be verified directly with
+`hf://acme/mymodel@main`.
+
 For a GGUF pack, ask for Ollama import instead (zero-copy: the blob is a
 hardlink, not a second copy):
 

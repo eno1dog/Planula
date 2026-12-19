@@ -420,7 +420,7 @@ planula get acme/qwen3-1.7b-gguf --min-endorsements 2
 
 | `--runner` | What happens |
 |---|---|
-| `hf` (default) | Hardlink into `$HF_HUB_CACHE/models--org--name/{blobs,snapshots,refs}`. `transformers`, LM Studio and llama.cpp can point at the snapshot dir. |
+| `hf` (default) | Hardlink into `$HF_HUB_CACHE/models--org--name/{blobs,snapshots,refs}` using the repo-relative layout (including a matching signed `upstream.path`), so `hf://org/model@main` verifies the snapshot. `transformers`, LM Studio and llama.cpp can point at the snapshot dir. |
 | `ollama` | Generate a Modelfile and `ollama create` against the same hardlinked blob. GGUF only. |
 | `hf,ollama` | Both, still zero extra bytes on disk. |
 | `none` | Leave the bytes in `--dest` and seed. |
@@ -596,6 +596,11 @@ table rather than letting fourteen of fifteen checks read as a clean sheet.
 store, for a host whose home directory should stay untouched; the trade is that
 a valid signature by a *different* key passes and rollback memory is not
 consulted.
+
+`scripts/verify_smoke.py` creates a synthetic signed local download and HF cache
+snapshot, then exercises `--module` or a `--bin` executable against both targets
+and a tampered copy. CI runs it in a venv with only `pynacl` and `rfc8785` (no
+libtorrent); the release workflow runs it on every standalone binary.
 
 ## Community endorsements
 
@@ -845,6 +850,7 @@ The full threat model, including what each check does and does not prove, is in
 | Ollama import says "model store not found" | Set `OLLAMA_MODELS` or run Ollama once so it creates its store. |
 | `Publisher key for … does not match` | The key changed under a pinned publisher. Confirm the rotation out of band before `--accept-new-key`. |
 | Webseed probe fails | The host must support HTTP Range (206). Many "download" endpoints do not. |
+| `hf://` verify says no cache entry / snapshot | Check `HF_HUB_CACHE` or `HF_HOME`, the ref/commit, and that the snapshot was landed by `planula get --runner hf`; see [troubleshooting](https://github.com/eno1dog/Planula/blob/main/docs/troubleshooting.md). |
 | Windows: paths too long / firewall prompt | Enable long paths; allow `planula.exe` on private networks. |
 | Web UI refuses `get`/`publish` | The node is token-gated. Paste the token from `$PLANULA_HOME/web.token` into **this node → token** (the UI shows an unlock banner) or send `X-Planula-Token`. |
 
@@ -858,7 +864,7 @@ planula/            the package — manifest, keys, checks, torrent, engine,
 tests/              unit + loopback integration tests (`-m "not network"`)
 docs/               MkDocs Material site (strict build); reference/ = design record
 scripts/            check_release.py (release gate), make_badges.py, build_site.py,
-                    deploy_site.sh, check_actions_pinned.py
+                    deploy_site.sh, check_actions_pinned.py, verify_smoke.py
 packaging/          Homebrew formula, systemd units, Caddyfile, PyInstaller spec
 .github/workflows/  ci, release, codeql, scorecard, docs, container, testpypi
 ```

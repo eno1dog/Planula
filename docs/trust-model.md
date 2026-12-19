@@ -249,10 +249,12 @@ Two consequences worth stating plainly:
   stripped) and to Hugging Face cache snapshots, where the cache's usual leaf
   symlinks are accepted only when they resolve to regular files directly in that
   model entry's own `blobs/` directory; parent symlinks, links outside `blobs/`,
-  dangling links and links to directories fail. The standalone
-  `python -m planula.verify` runs the same layout and digest checks; where
-  libtorrent or a `.torrent` is absent, `torrent-match` is reported as a skip
-  instead of a pass.
+  dangling links and links to directories fail. `get --runner hf` writes that
+  same repo-relative layout, including a matching signed `upstream.path`, so an
+  `hf://` verification maps the landed snapshot back to the signed files. The
+  standalone `python -m planula.verify` runs the same layout and digest checks;
+  where libtorrent or a `.torrent` is absent, `torrent-match` is reported as a
+  skip instead of a pass.
 
 ## Endorsements
 

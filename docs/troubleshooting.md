@@ -65,6 +65,41 @@ Face's metadata for that commit.
   blob id, or size differs. That is either a wrong `upstream` value or a payload
   that is not the revision it claims; do not redistribute it under that claim.
 
+## `hf://` verification cannot find the snapshot
+
+`planula verify hf://org/model@rev` and `python -m planula.verify hf://...`
+read only the local Hugging Face cache. Exit `2` means the target or manifest
+could not be resolved, not that a check failed.
+
+- **`no Hugging Face cache entry for ...`** — the cache root is not the one
+  that holds the model. Set `HF_HUB_CACHE` (wins) or `HF_HOME` (the hub is
+  `$HF_HOME/hub`); the default is `~/.cache/huggingface/hub`. Fetch or land the
+  model there first with `planula get ... --runner hf`.
+- **`hf:// branch ... is not in the cache`** — `refs/<branch>` is missing. Use
+  `main` after a `get --runner hf`, or pass the exact 16-hex slot or 40-hex
+  commit. `refs/` and the ref file must not be symlinks.
+- **`HF cache snapshot not found ...`** — the ref points at a revision slot
+  with no snapshot directory. A 16-hex slot is Planula's own revision id, not a
+  git commit prefix; pass the matching slot or use the branch ref.
+- **`snapshot slot ... does not match manifest revision ...`** — a 16-hex
+  target names one Planula revision but `--manifest` is for another. Use the
+  manifest for that revision, or target the branch or 40-hex commit.
+- **`symlink ...` / `symlink points outside the cache blobs directory`** — an
+  HF snapshot is trusted only for its normal layout: leaf symlinks resolving to
+  regular files directly in that model entry's `blobs/` directory. Symlinked
+  cache entry, refs, or snapshots directories, parent symlinks, dangling links,
+  directory links, and links outside `blobs/` all fail. Let a fresh
+  `planula get --runner hf` land those files instead of restructuring the cache
+  by hand.
+- **`no manifest for hf://...`** — pass `--manifest <manifest.json>` or a local
+  `--catalog` that contains the model. `--manifest` needs no peer or catalog.
+- **`hf://` target parse error** — it must be `hf://org/model@rev` where `rev`
+  is a 16-hex Planula revision, a 40-hex Hugging Face commit, or a safe branch
+  name. Path-like refs (`../main`, `a/b`) are refused.
+- **A landed snapshot is missing under `upstream.path`** — `get --runner hf`
+  now uses the same repo-relative mapping as `hf://` verification, including a
+  matching signed `upstream.path`. Re-run the landing on an older cache entry.
+
 ## `install.sh` fails
 
 - **`checksum mismatch`** — the downloaded archive does not match the digest in

@@ -153,6 +153,7 @@ Deprecated, Removed, Fixed, Security.
 uv run ruff check . && uv run ruff format --check .
 uv run pytest -q
 uv run python scripts/check_release.py
+uv run python scripts/verify_smoke.py --module
 uv build --no-sources --out-dir dist
 uv run twine check --strict dist/*
 ```
@@ -221,8 +222,9 @@ The `Release` workflow then:
 6. publishes with `pypa/gh-action-pypi-publish` (PEP 740 attestations are
    automatic);
 7. creates the GitHub Release with generated notes and the sdist/wheel;
-8. builds the standalone binaries on five runners, smoke-tests each one, and
-   attaches the archives plus `SHA256SUMS.txt` and build provenance.
+8. builds the standalone binaries on five runners, smoke-tests each one
+   (`--version` plus local and `hf://` verification via `scripts/verify_smoke.py`),
+   and attaches the archives plus `SHA256SUMS.txt` and build provenance.
 
 Watch the run, approve the environment when prompted, and do not re-run a failed
 publish job blindly: PyPI is immutable, so a duplicate version must be bumped,

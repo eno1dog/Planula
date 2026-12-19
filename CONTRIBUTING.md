@@ -44,6 +44,7 @@ issue — include `python -V`, OS/arch, and the resolver output.
 | `uv run planula --help` | CLI smoke test |
 | `uv build` | Build sdist + wheel into `dist/` |
 | `uv run python scripts/check_release.py` | Verify version/tag/docs consistency |
+| `uv run python scripts/verify_smoke.py --module` | Smoke-test local and `hf://` verification without relying on libtorrent |
 
 Tests that transfer bytes bind `127.0.0.1` on ephemeral ports. A test that needs
 real trackers or third-party webseeds must be marked `network`; those are never

@@ -738,3 +738,66 @@ def test_cli_verify_accepts_local_and_hf_targets(tmp_path, monkeypatch):
         ],
     )
     assert res.exit_code == 1, res.output
+
+
+def test_standalone_module_never_imports_libtorrent(local_manifest, tmp_path):
+    """python -m planula.verify must not touch libtorrent at import or runtime."""
+    import os
+    import subprocess
+    import sys
+
+    _m, mpath, content = local_manifest
+    blocker = tmp_path / "blocker"
+    blocker.mkdir()
+    (blocker / "sitecustomize.py").write_text(
+        "import sys\n"
+        "class _NoLibtorrent:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'libtorrent' or fullname.startswith('libtorrent.'):\n"
+        "            raise ImportError('libtorrent must not be imported by planula.verify')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _NoLibtorrent())\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(blocker) + os.pathsep + env.get("PYTHONPATH", "")
+    env["PLANULA_HOME"] = str(tmp_path / "home")
+    env["HF_HUB_CACHE"] = str(tmp_path / "hub")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "planula.verify",
+            str(content),
+            "--manifest",
+            str(mpath),
+            "--no-webseed-check",
+            "--no-upstream-check",
+            "--no-pin",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parent.parent,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert _check(report, "payload-digest")["status"] == vf.ck.PASS
+    assert _check(report, "torrent-match")["status"] == vf.ck.SKIP
+
+
+def test_verify_smoke_script_passes():
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [sys.executable, "scripts/verify_smoke.py", "--module"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "verify smoke passed" in proc.stdout

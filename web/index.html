@@ -923,7 +923,10 @@
         a download is installed; path safety, exec-risk and format structure follow on the
         bytes that just landed. Already have the bytes? Point <code>planula verify</code> or
         <code>python -m planula.verify</code> at a local directory or a cached
-        <code>hf://org/model@rev</code> snapshot — no peer or catalog needed.</p>
+        <code>hf://org/model@rev</code> snapshot — no peer or catalog needed. What
+        <code>get --runner hf</code> lands is laid out repo-relative (including a matching
+        signed <code>upstream.path</code>), so that same snapshot verifies by slot or
+        <code>main</code> ref.</p>
         <pre class="term"><span class="p">$</span> planula get acme/my-model \
     --catalog https://your-host/catalog/
 <span class="c"># ✓ signed · ✓ verified · seeding</span></pre>

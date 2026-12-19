@@ -246,6 +246,7 @@ jobs:
           set -eu
           if [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/bin/planula.exe; else BIN=dist/bin/planula; fi
           "$BIN" --version
+          uv run python scripts/verify_smoke.py --bin "$BIN"
       - name: package
         shell: bash
         run: |

@@ -25,6 +25,7 @@ an issue first; the standard library is usually enough.
 uv run ruff format .
 uv run ruff check .
 uv run pytest
+uv run python scripts/verify_smoke.py --module
 ```
 
 Some tests transfer bytes over loopback. Tests marked `network` reach public

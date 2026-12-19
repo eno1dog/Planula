@@ -165,6 +165,11 @@ installed. The webseed floor is not probed here — `planula verify` does that
 without holding a finished download hostage. With a daemon running, the
 transfer is delegated and continues after the command exits.
 
+`--runner hf` lays the snapshot out repo-relative through the same mapping as
+`hf://` verification: the single torrent wrapper is stripped, and a matching
+signed `upstream.path` is kept as the subdirectory inside the snapshot. `refs/main`
+points at the landing slot so `hf://org/model@main` checks those bytes.
+
 ## `init`
 
 ```bash
@@ -239,6 +244,14 @@ Face for that commit's metadata and compares the signed files: LFS files by
 SHA-256 and size, non-LFS files by git blob id when the payload is on disk and
 by size only (reported as `warn`) otherwise. An unreachable upstream is a
 `skip`, never a pass; a mismatch is a `fail`.
+
+`scripts/verify_smoke.py` builds a synthetic signed download and HF cache
+snapshot and runs `--module` (or a `--bin` executable) against local and
+`hf://` targets plus a tampered copy. CI and the release workflow use it to
+exercise the standalone module and every release binary.
+
+For common `hf://` cache, ref, and manifest errors, see
+[Troubleshooting](troubleshooting.md#hf-verification-cannot-find-the-snapshot).
 
 ## `endorse`
 
