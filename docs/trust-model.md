@@ -213,11 +213,17 @@ Two consequences worth stating plainly:
 
 ## Endorsements
 
-An endorsement is a separate Ed25519 signature over
-`{modelId, revision, checksDigest}` by someone other than the publisher. It
-says: at this revision, with this check result, I vouch for it.
+An endorsement is a separate Ed25519 signature (schema version 2) over
+`{modelId, revision, manifestDigest, checksDigest, identityDigest}` by someone
+other than the publisher. It says: for this signed manifest, at this revision,
+with this check result and this payload structure/vocabulary, I vouch for it.
 
-- It cannot be replayed onto another revision or a different check outcome.
+- It cannot be replayed onto another revision, another manifest with the same
+  64-bit revision (the 256-bit `manifestDigest` differs), another check
+  outcome, or a payload whose identity card differs. When the payload is on
+  disk, `get` and `verify` recompute the card and refuse a mismatch. Old
+  schema-version-1 endorsements are refused with an explicit error rather than
+  counted under the weaker binding.
 - Publisher self-endorsements do not count, and "self" is decided by the key ID
   computed from the public key — never by the optional `publisher.keyId` field,
   which a publisher can simply omit.

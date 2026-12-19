@@ -338,7 +338,8 @@ changes. Payload paths are validated before hashing (no control characters,
 injective — without it a path containing a newline could forge a different
 file list with the same revision. The license, webseeds, magnet and publisher
 are covered by the manifest signature, not by the revision; an endorsement
-binds the revision, so it vouches for the bytes, not for where they came from.
+binds both the revision and the 256-bit `manifestDigest`, so it vouches for
+the signed release, not for where its bytes came from.
 The v1 infohash keeps Transmission/aria2 clients in the swarm; the v2 infohash
 gives per-file Merkle verification.
 
@@ -569,8 +570,8 @@ passes.
 
 Verification answers "are these the bytes the publisher meant". It does not
 answer "does this model actually work". Endorsements are the second layer: a
-signature binding `{modelId, revision, checksDigest}` from someone who
-downloaded and checked the model themselves.
+signature binding `{modelId, revision, manifestDigest, checksDigest,
+identityDigest}` from someone who downloaded and checked the model themselves.
 
 ```bash
 planula endorse acme/qwen3-1.7b-gguf \
@@ -583,8 +584,12 @@ planula endorse acme/qwen3-1.7b-gguf \
 
 Properties that matter:
 
-- Endorsements are bound to a **revision** and a **checks digest**, so they
-  cannot be replayed onto a different release or a different check outcome.
+- Endorsements are bound to a **revision**, the 256-bit **manifest digest**,
+  a **checks digest**, and the payload's **identity digest** (structure and
+  tokenizer card), so they cannot be replayed onto a different release with
+  the same 64-bit revision or onto a different check outcome. When the payload
+  is present locally, `get` and `verify` recompute the identity card and check
+  the binding.
 - Publisher self-endorsements do not count.
 - Revoked endorsers stop counting; one vouch per key per model.
 - Contributing to a shared catalog is a git PR, which means moderation is

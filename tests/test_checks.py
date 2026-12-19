@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import shutil
 import struct
 
 import nacl.signing
@@ -19,12 +20,20 @@ import pytest
 from planula import catalog as cat
 from planula import checks as ck
 from planula import endorse as en
+from planula import identity as ident
 from planula import manifest as mf
 from planula import netguard, publish
 
 
-def _gguf_bytes(n_bytes: int = 4096, magic: bytes = b"GGUF", version: int = 2) -> bytes:
-    head = magic + struct.pack("<I", version) + struct.pack("<QQ", 3, 2)
+def _gguf_bytes(
+    n_bytes: int = 4096, magic: bytes = b"GGUF", version: int = 3, arch: str = "llama"
+) -> bytes:
+    key = b"general.architecture"
+    val = arch.encode()
+    head = magic + struct.pack("<I", version) + struct.pack("<QQ", 0, 1)
+    head += (
+        struct.pack("<Q", len(key)) + key + struct.pack("<I", 8) + struct.pack("<Q", len(val)) + val
+    )
     return head + b"\x00" * (n_bytes - len(head))
 
 
@@ -301,15 +310,17 @@ def catalog_dir(tmp_path, packed):
 def test_endorsement_roundtrip(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
     report = _content_report(packed)
-    e = en.build_endorsement(packed.manifest, report, verifier, org="reef-guild")
-    res = en.verify_endorsement(e, packed.manifest)
+    e = en.build_endorsement(
+        packed.manifest, report, verifier, org="reef-guild", content_dir=packed.out_dir.parent
+    )
+    res = en.verify_endorsement(e, packed.manifest, content_dir=packed.out_dir.parent)
     assert res["verified"] and res["org"] == "reef-guild"
 
 
 def test_endorsement_tamper_detected(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
     report = _content_report(packed)
-    e = en.build_endorsement(packed.manifest, report, verifier)
+    e = en.build_endorsement(packed.manifest, report, verifier, content_dir=packed.out_dir.parent)
     e["note"] = "actually I never checked this"  # tamper post-signing
     with pytest.raises(en.EndorsementError):
         en.verify_endorsement(e, packed.manifest)
@@ -318,7 +329,7 @@ def test_endorsement_tamper_detected(catalog_dir, packed):
 def test_endorsement_wrong_revision_rejected(catalog_dir, packed):
     verifier = nacl.signing.SigningKey.generate()
     report = _content_report(packed)
-    e = en.build_endorsement(packed.manifest, report, verifier)
+    e = en.build_endorsement(packed.manifest, report, verifier, content_dir=packed.out_dir.parent)
     other = dict(packed.manifest)
     other["revision"] = "deadbeefdeadbeef"
     with pytest.raises(en.EndorsementError):
@@ -402,6 +413,79 @@ def test_failing_report_cannot_be_endorsed(packed):
     report = _content_report(packed)
     report.checks[0].status = ck.FAIL  # simulate a failing check
     with pytest.raises(en.EndorsementError):
+        en.build_endorsement(packed.manifest, report, verifier, content_dir=packed.out_dir.parent)
+
+
+def test_endorsement_binds_manifest_digest_and_identity_card(packed):
+    verifier = nacl.signing.SigningKey.generate()
+    report = _content_report(packed)
+    e = en.build_endorsement(packed.manifest, report, verifier, content_dir=packed.out_dir.parent)
+    assert e["schemaVersion"] == 2
+    assert e["manifestDigest"] == packed.manifest["manifestDigest"]
+    cards = ident.cards_for_manifest(packed.manifest, packed.out_dir.parent)
+    assert e["identityDigest"] == ident.cards_digest(cards)
+    assert en.verify_endorsement(e, packed.manifest, content_dir=packed.out_dir.parent)["verified"]
+
+
+def test_endorsement_not_replayed_onto_different_manifest_with_same_revision(packed):
+    verifier = nacl.signing.SigningKey.generate()
+    report = _content_report(packed)
+    e = en.build_endorsement(packed.manifest, report, verifier, content_dir=packed.out_dir.parent)
+    other = dict(packed.manifest)
+    other["description"] = "a different release with the same revision"
+    other["manifestDigest"] = mf.manifest_digest(other)
+    assert other["revision"] == packed.manifest["revision"]
+    with pytest.raises(en.EndorsementError, match="manifest .* not"):
+        en.verify_endorsement(e, other)
+
+
+def test_endorsement_identity_mismatch_rejected(packed, good_content, tmp_path):
+    verifier = nacl.signing.SigningKey.generate()
+    report = _content_report(packed)
+    e = en.build_endorsement(packed.manifest, report, verifier, content_dir=packed.out_dir.parent)
+    alt = tmp_path / "alt"
+    shutil.copytree(good_content, alt / "goodmodel")
+    (alt / "goodmodel" / "model.gguf").write_bytes(_gguf_bytes(arch="qwen2"))
+    with pytest.raises(en.EndorsementError, match="identity digest"):
+        en.verify_endorsement(e, packed.manifest, content_dir=alt)
+
+
+def test_legacy_schema_one_endorsement_rejected(packed):
+    verifier = nacl.signing.SigningKey.generate()
+    report = _content_report(packed)
+    current = en.build_endorsement(
+        packed.manifest, report, verifier, content_dir=packed.out_dir.parent
+    )
+    legacy = {
+        "schemaVersion": 1,
+        "modelId": current["modelId"],
+        "revision": current["revision"],
+        "checksDigest": current["checksDigest"],
+        "verdict": "verified",
+        "org": "community",
+        "note": "",
+        "keyId": current["keyId"],
+        "pubkey": current["pubkey"],
+        "signedAt": current["signedAt"],
+    }
+    legacy["signature"] = base64.b64encode(verifier.sign(en._canonical(legacy)).signature).decode()
+    with pytest.raises(en.EndorsementError, match="schemaVersion 1"):
+        en.verify_endorsement(legacy, packed.manifest)
+
+
+def test_endorsement_requires_manifest_digest(packed):
+    verifier = nacl.signing.SigningKey.generate()
+    report = _content_report(packed)
+    manifest = dict(packed.manifest)
+    del manifest["manifestDigest"]
+    with pytest.raises(en.EndorsementError, match="manifestDigest"):
+        en.build_endorsement(manifest, report, verifier, content_dir=packed.out_dir.parent)
+
+
+def test_endorsement_requires_payload_for_identity_card(packed):
+    verifier = nacl.signing.SigningKey.generate()
+    report = _content_report(packed)
+    with pytest.raises(en.EndorsementError, match="content directory"):
         en.build_endorsement(packed.manifest, report, verifier)
 
 

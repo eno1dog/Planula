@@ -105,15 +105,19 @@ environment variable.
 
 `revision` is `sha256(SHA256SUMS)[0:16]` — 64 bits, because it is also the
 Hugging Face cache directory name. That is right for a slot and wrong for an
-identity, and `revision` is what endorsements are scoped to. A publisher can
-grind two different releases that share a 64-bit revision for about 2^32 hashes,
-which is affordable on a laptop, and then one endorsement covers both.
+identity. A publisher can grind two different releases that share a 64-bit
+revision for about 2^32 hashes, which is affordable on a laptop. Endorsements
+therefore sign `manifestDigest` as well as `revision`, so one vouch cannot move
+to the other release.
 
 `manifestDigest` is the SHA-256 of the canonical signed body: 256 bits, covering
 every field the signature covers. `sign_manifest` recomputes it, so a caller who
 edits a field and re-signs cannot ship a body that contradicts its own digest,
 and `verify` recomputes it again, so a manifest whose digest does not match its
-body is refused even when the signature over that body is valid.
+body is refused even when the signature over that body is valid. Endorsements
+also bind `identityDigest`, the canonical digest of the structure and
+vocabulary cards read from the signed `.gguf`/`.safetensors` files, so a vouch
+names the payload the endorser actually inspected.
 
 *Assumption:* SHA-256. *Cost:* zero, it is computed anyway.
 
@@ -214,6 +218,7 @@ phone call per publisher you care about.
 | Mirror serves different bytes | per-file SHA-256 and BEP 52 Merkle roots (existing checks) | bit-exactness | SHA-256 |
 | Catalog pairs your manifest with someone else's torrent | `torrent-match` (btih against the signed magnet) | same swarm as the signed release | libtorrent agrees with the signed hash |
 | Old release passed off as a new one | `manifestDigest` | 256-bit identity of the signed body | SHA-256 |
+| Endorsement replayed onto another release with the same 64-bit revision | endorsement's `manifestDigest` + `identityDigest` | vouch names the signed body and the structure/vocabulary read | SHA-256 |
 | A name that now points somewhere else | `upstream` repoId + commit, checked by `upstream-match` against Hugging Face | the signed files are the files at that commit | Hugging Face serves that commit honestly |
 | Publisher claims an upstream commit and ships different weights | `upstream-match` | a fact that the files and the commit disagree | you have an upstream to check against |
 | Publisher signs a substituted model | `identity --compare` against an independent copy | a *fact* that the two differ | you have a second copy |

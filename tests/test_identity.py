@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 
+import pytest
 from planula import identity
 
 
@@ -106,6 +107,55 @@ def test_a_safetensors_pack_reads_its_tokenizer_neighbour(tmp_path):
     card = identity.card_for(d)[0]
     assert card["tokenizerScheme"] == "hf-json-v1"
     assert card["tokenizerFrom"] == "tokenizer.json"
+
+
+def test_cards_digest_binds_structure_and_refuses_errors(tmp_path):
+    a = tmp_path / "a.gguf"
+    b = tmp_path / "b.gguf"
+    a.write_bytes(_gguf("qwen2", ["a", "b"]))
+    b.write_bytes(_gguf("llama", ["a", "b"]))
+    ca = {"file": "m.gguf", **identity.card(a)}
+    cb = {"file": "m.gguf", **identity.card(b)}
+    assert identity.cards_digest([ca]) != identity.cards_digest([cb])
+    # directory order does not change the digest
+    assert identity.cards_digest([ca, cb]) == identity.cards_digest([cb, ca])
+    with pytest.raises(identity.IdentityError):
+        identity.cards_digest([{"file": "m.gguf", "error": "truncated"}])
+
+
+def test_cards_for_manifest_reads_only_signed_model_files(tmp_path):
+    model = tmp_path / "packet"
+    model.mkdir()
+    (model / "model.gguf").write_bytes(_gguf("llama"))
+    _safetensors(model / "model.safetensors", [("w", [2, 2])])
+    _tokenizer(model / "tokenizer.json", {"a": 0, "b": 1}, ["a b"])
+    # an unrelated model in the same download root must not join the card
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "other.gguf").write_bytes(_gguf("qwen2"))
+    manifest = {
+        "files": [
+            {"path": "packet/model.gguf"},
+            {"path": "packet/model.safetensors"},
+            {"path": "packet/tokenizer.json"},
+        ]
+    }
+    cards = identity.cards_for_manifest(manifest, tmp_path)
+    assert sorted(c["file"] for c in cards) == [
+        "packet/model.gguf",
+        "packet/model.safetensors",
+    ]
+    assert all(c["tokenizerDigest"] for c in cards)
+
+
+def test_cards_for_manifest_ignores_unsigned_tokenizer(tmp_path):
+    model = tmp_path / "packet"
+    model.mkdir()
+    _safetensors(model / "model.safetensors", [("w", [2, 2])])
+    _tokenizer(model / "tokenizer.json", {"a": 0, "b": 1}, ["a b"])
+    manifest = {"files": [{"path": "packet/model.safetensors"}]}
+    cards = identity.cards_for_manifest(manifest, tmp_path)
+    assert cards[0]["tokenizerDigest"] is None
 
 
 def test_a_swapped_vocabulary_in_safetensors_is_visible(tmp_path):

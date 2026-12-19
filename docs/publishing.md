@@ -85,8 +85,9 @@ characters, backslashes and drive letters are refused at verification time),
 because a line-oriented digest can otherwise be forged with a filename that
 contains a newline. The revision covers **bytes**: license, webseeds, magnet and
 publisher are signed but are not part of it, so changing where a release is
-hosted does not change its revision — and an endorsement of a revision is a
-statement about the payload, not about the mirror.
+hosted does not change its revision — and an endorsement binds the revision
+and the 256-bit `manifestDigest`, so it is a statement about the payload, not
+about the mirror.
 
 ## 3. Seed or host it
 
@@ -187,10 +188,12 @@ planula endorse acme/mymodel --catalog ./catalog \
   --org reef-guild --note "ran it on an M3 Max, outputs sane"
 ```
 
-Endorsements bind the model id, revision, and check digest with the endorser's
-key, so they cannot be replayed onto another release or a different check
-outcome. You need a publisher key to endorse (`planula keygen`); `endorse` will
-not create one, because a gate that mints the keys it counts is not a gate.
+Endorsements bind the model id, revision, `manifestDigest`, check digest, and
+the payload's identity digest (structure and vocabulary) with the endorser's
+key, so they cannot be replayed onto another release — even one ground to the
+same 64-bit revision — or a different check outcome. You need a publisher key
+to endorse (`planula keygen`); `endorse` will not create one, because a gate
+that mints the keys it counts is not a gate.
 
 They are advisory: a download is verified by the manifest, not by popularity.
 `--min-endorsements N` counts distinct keys per model, excludes the publisher's

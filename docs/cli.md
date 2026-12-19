@@ -223,17 +223,17 @@ planula endorse ORG/MODEL --catalog DIR [--content DIR] [--org NAME] [--note TEX
                [--no-webseed-check]
 ```
 
-Runs the checks, signs `{modelId, revision, checksDigest}` with your key, and
-writes the endorsement into the catalog. You need a publisher key already
-(`planula keygen`); `endorse` will not mint one, because a gate that creates the
-keys it counts is not a gate. Publisher self-endorsements do not count — "self"
+Runs the checks, signs `{modelId, revision, manifestDigest, checksDigest,
+identityDigest}` with your key, and writes the endorsement into the catalog.
+You need a publisher key already (`planula keygen`); `endorse` will not mint
+one, because a gate that creates the keys it counts is not a gate. Publisher self-endorsements do not count — "self"
 is the key ID computed from the public key, so omitting `publisher.keyId` does
 not hide it. To contribute an endorsement to a shared catalog, open a PR with
 the new file.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--content` | the matching download, if present | Content directory for the deep checks. Required in effect: an endorsement is a claim that the payload hashes to the signed manifest, so a run with no bytes on disk is refused rather than signed. |
+| `--content` | the matching download, if present | Content directory for the deep checks and the identity card. Required in effect: an endorsement is a claim that the payload hashes to the signed manifest and has the structure the endorser read, so a run with no bytes on disk is refused rather than signed. |
 | `--org` | `community` | Name recorded on the endorsement. |
 | `--note` | empty | Free text, e.g. `ran on M3 Max, outputs sane`. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |

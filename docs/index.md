@@ -64,7 +64,7 @@ between the swarm and your disk.
 | **A catalog you can mirror** | Plain JSON and `.torrent` files, served by `planula web` or any static host. CC0 metadata, so mirroring needs no permission and a mirror is as authoritative as the original. |
 | **A verification suite** | Signature, license, exec-risk files, path traversal, GGUF and safetensors headers, file sizes, payload digest, torrent btih, upstream commit match against Hugging Face, webseed range probes. |
 | **Identity, not just a hash** | `planula identity` reads the container — tensor names, shapes, quantisation, vocabulary — and compares two copies. A `different` verdict is a fact; `same` is not proof of the same weights. Reproducible packs, a 256-bit manifest digest, and a signed upstream commit checked against Hugging Face back it up. [Why this is hard](provenance.md). |
-| **Community endorsements** | Ed25519 signatures binding `{modelId, revision, checksDigest}`: a second key saying it ran the checks on these exact bytes. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
+| **Community endorsements** | Ed25519 signatures binding `{modelId, revision, manifestDigest, checksDigest, identityDigest}`: a second key saying it ran the checks on these exact bytes and read this structure and vocabulary. What a given key is worth is your call; `--min-endorsements` turns it into a gate. |
 
 ## How the pieces fit
 

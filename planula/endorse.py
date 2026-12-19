@@ -13,8 +13,10 @@ Design:
   (the catalog is a git repo: contributing endorsements = opening a PR —
   community moderation for free),
 - each endorsement is ed25519-signed canonical JSON binding
-  {modelId, revision, checksDigest} — it cannot be replayed onto a
-  different revision or a different check outcome,
+  {modelId, revision, manifestDigest, checksDigest, identityDigest} — it cannot
+  be replayed onto a different revision, a different manifest with the same
+  64-bit revision, or a different check outcome, and it binds the structure and
+  vocabulary card the endorser read out of the payload,
 - catalog revocation applies: a revoked endorser's vouches stop counting,
 - `planula endorse org/model --content <download-dir>` runs the deep
   checks on the local verified copy before signing — you vouch for what
@@ -34,6 +36,7 @@ from nacl.signing import SigningKey, VerifyKey
 from . import catalog as cat
 from . import checks as ck
 from . import fsutil
+from . import identity as ident
 from . import manifest as mf
 from .keys import key_id, key_id_of
 
@@ -79,8 +82,10 @@ def build_endorsement(
     *,
     org: str = "community",
     note: str = "",
+    content_dir: Path | None = None,
 ) -> dict:
-    """Sign a verdict binding (modelId, revision, checksDigest) to a key."""
+    """Sign a verdict binding (modelId, revision, manifestDigest, checksDigest,
+    identityDigest) to a key."""
     try:
         mf.check_shape(manifest)
     except mf.ManifestError as e:
@@ -97,12 +102,34 @@ def build_endorsement(
             "hash to the signed manifest, and no digest check ran (run `planula get` "
             "first, or pass --content)"
         )
+    digest = manifest.get("manifestDigest")
+    try:
+        expected_digest = mf.manifest_digest(manifest)
+    except Exception as e:  # noqa: BLE001 — a malformed body is not endorsable
+        raise EndorsementError(f"manifest digest cannot be computed: {e}") from e
+    if not isinstance(digest, str) or digest != expected_digest:
+        raise EndorsementError(
+            "refusing to endorse a manifest whose manifestDigest is missing or does "
+            "not match its signed body"
+        )
+    if content_dir is None:
+        raise EndorsementError(
+            "refusing to endorse without the payload: the identity card is read "
+            "from the content directory (pass --content DIR)"
+        )
+    try:
+        cards = ident.cards_for_manifest(manifest, content_dir)
+        identity_digest = ident.cards_digest(cards)
+    except ident.IdentityError as e:
+        raise EndorsementError(f"could not read the payload's identity card: {e}") from e
     pub = base64.b64encode(bytes(signing_key.verify_key)).decode()
     body = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "modelId": manifest["modelId"],
         "revision": manifest["revision"],
+        "manifestDigest": digest,
         "checksDigest": ck.checks_digest(report),
+        "identityDigest": identity_digest,
         "verdict": "verified",
         "org": org,
         "note": note,
@@ -119,17 +146,37 @@ def verify_endorsement(
     manifest: dict | None = None,
     *,
     revoked: list[dict] | None = None,
+    content_dir: Path | None = None,
 ) -> dict:
     """Validate one endorsement. Returns {'verified': True, 'keyId', 'org'}.
     Raises EndorsementError on any failure (bad signature, wrong model,
-    revoked endorser...)."""
+    wrong manifest digest, wrong identity card, revoked endorser...)."""
     if not isinstance(endorsement, dict):
         raise EndorsementError("endorsement is not a JSON object")
     if manifest is not None and not isinstance(manifest, dict):
         raise EndorsementError("manifest is not a JSON object")
-    for k in ("modelId", "revision", "checksDigest", "pubkey", "signature"):
+    if content_dir is not None and manifest is None:
+        raise EndorsementError("content_dir needs the manifest to match its signed file list")
+    version = endorsement.get("schemaVersion")
+    if type(version) is not int or version != 2:
+        raise EndorsementError(
+            f"unsupported endorsement schemaVersion {version!r} — "
+            "endorsements must bind manifestDigest and identityDigest"
+        )
+    for k in (
+        "modelId",
+        "revision",
+        "manifestDigest",
+        "checksDigest",
+        "identityDigest",
+        "pubkey",
+        "signature",
+    ):
         if not isinstance(endorsement.get(k), str) or not endorsement[k]:
             raise EndorsementError(f"endorsement missing {k!r}")
+    for k in ("manifestDigest", "identityDigest"):
+        if not mf.SHA256_RE.match(endorsement[k]):
+            raise EndorsementError(f"endorsement {k} is not a lowercase hex sha256")
     try:
         vk = VerifyKey(base64.b64decode(endorsement["pubkey"]))
         vk.verify(_canonical(endorsement), base64.b64decode(endorsement["signature"]))
@@ -138,15 +185,41 @@ def verify_endorsement(
     expected = key_id(endorsement["pubkey"])
     if endorsement.get("keyId") and endorsement["keyId"] != expected:
         raise EndorsementError(f"keyId mismatch: says {endorsement['keyId']}, hashes to {expected}")
-    if manifest is not None and (
-        endorsement["modelId"] != manifest.get("modelId")
-        or endorsement["revision"] != manifest.get("revision")
-    ):
-        raise EndorsementError(
-            f"endorsement is for {endorsement['modelId']}@"
-            f"{endorsement['revision'][:8]}, not {manifest.get('modelId')}@"
-            f"{str(manifest.get('revision'))[:8]}"
-        )
+    if manifest is not None:
+        if endorsement["modelId"] != manifest.get("modelId") or endorsement[
+            "revision"
+        ] != manifest.get("revision"):
+            raise EndorsementError(
+                f"endorsement is for {endorsement['modelId']}@"
+                f"{endorsement['revision'][:8]}, not {manifest.get('modelId')}@"
+                f"{str(manifest.get('revision'))[:8]}"
+            )
+        try:
+            expected_digest = mf.manifest_digest(manifest)
+        except Exception as e:  # noqa: BLE001 — malformed input is a refusal
+            raise EndorsementError(f"manifest digest cannot be computed: {e}") from e
+        manifest_digest = manifest.get("manifestDigest")
+        if not isinstance(manifest_digest, str) or manifest_digest != expected_digest:
+            raise EndorsementError(
+                "manifest has no valid manifestDigest — cannot check the endorsement's "
+                "full-strength binding"
+            )
+        if endorsement["manifestDigest"] != manifest_digest:
+            raise EndorsementError(
+                f"endorsement is for manifest {endorsement['manifestDigest'][:12]}, "
+                f"not {manifest_digest[:12]}"
+            )
+        if content_dir is not None:
+            try:
+                actual_identity = ident.cards_digest(
+                    ident.cards_for_manifest(manifest, content_dir)
+                )
+            except ident.IdentityError as e:
+                raise EndorsementError(f"could not read the payload's identity card: {e}") from e
+            if endorsement["identityDigest"] != actual_identity:
+                raise EndorsementError(
+                    "endorsement identity digest does not match the payload's identity card"
+                )
     if revoked:
         hit = cat.is_revoked(expected, revoked)
         if hit:
@@ -256,6 +329,7 @@ def count_endorsements(
     catalog_source: str,
     *,
     revoked: list[dict] | None = None,
+    content_dir: Path | None = None,
 ) -> EndorsementTally:
     """Valid endorsements for this exact manifest revision: signature,
     revision binding, and non-revoked endorser.
@@ -281,7 +355,7 @@ def count_endorsements(
     problems: list[str] = []
     for e in load_endorsements(catalog_source, manifest.get("modelId")):
         try:
-            res = verify_endorsement(e, manifest, revoked=revoked)
+            res = verify_endorsement(e, manifest, revoked=revoked, content_dir=content_dir)
         except EndorsementError as err:
             problems.append(str(err))
             continue
@@ -376,7 +450,9 @@ def endorse(
             f"`planula get {manifest['modelId']}` first, or pass --content DIR. "
             "An endorsement is a claim that the payload hashes to the signed manifest."
         )
-    endorsement = build_endorsement(manifest, report, signing_key, org=org, note=note)
+    endorsement = build_endorsement(
+        manifest, report, signing_key, org=org, note=note, content_dir=content_dir
+    )
     if not cat._is_url(catalog_source):
         add_endorsement(Path(catalog_source), endorsement)
     return endorsement, report

@@ -636,7 +636,7 @@ def verify(
             )
             from planula import endorse as en
 
-            count, valid, problems = en.count_endorsements(m, cat_source)
+            count, valid, problems = en.count_endorsements(m, cat_source, content_dir=content)
             if count:
                 orgs = ", ".join(sorted({e.get("org", "?") for e in valid}))
                 console.print(f"[green]◈[/green] endorsed by {count} community verifier(s): {orgs}")
@@ -1714,7 +1714,7 @@ def get(
             from planula import endorse as en
 
             try:
-                count, valid, problems = en.count_endorsements(m, cat_source)
+                count, valid, problems = en.count_endorsements(m, cat_source, content_dir=dest)
             except Exception as eo:  # noqa: BLE001 — advisory, never blocks silently
                 count, valid, problems = 0, [], [str(eo)]
             if count:

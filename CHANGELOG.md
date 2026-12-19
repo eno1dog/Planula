@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Pre-1.0, a minor bump may include breaking changes to the manifest schema; such
 changes are called out explicitly.
 
+## [Unreleased]
+
+### Security
+
+- **An endorsement now binds the full manifest and the payload's identity card.**
+  Schema-version-2 endorsements sign `{modelId, revision, manifestDigest,
+  checksDigest, identityDigest}`. Before, an endorsement covered only the
+  64-bit `revision` and the check digest, so two manifests ground to the same
+  revision (about 2^32 work) looked like one release, and the signature said
+  nothing about the structure or vocabulary the endorser read. Old
+  schema-version-1 endorsements are now refused with an explicit error instead
+  of being counted under the weaker binding. `planula get` and `planula verify`
+  recompute the identity digest when the payload is local; the card is built
+  only from signed `.gguf`/`.safetensors` files and a `tokenizer.json` the
+  manifest lists, so an unsigned sibling file cannot change the verdict.
+
 ## [0.1.0] — 2026-12-10
 
 First public release: the whole loop, end to end. The tag, the release

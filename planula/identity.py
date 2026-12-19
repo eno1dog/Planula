@@ -25,6 +25,10 @@ import json
 import struct
 from pathlib import Path
 
+import rfc8785
+
+from . import fsutil
+
 SCALARS = {
     0: 1,
     1: 1,
@@ -298,12 +302,16 @@ def _hf_tokenizer_digest(path: Path) -> str | None:
     return h.hexdigest()
 
 
-def _attach_tokenizer(card_: dict, beside: Path, root: Path | None) -> None:
+def _attach_tokenizer(
+    card_: dict, beside: Path, root: Path | None, *, allowed: set[Path] | None = None
+) -> None:
     """Fill in a tokenizer digest from a `tokenizer.json` next to the weights.
 
     Safetensors ship the vocabulary as a sibling file; without this, every
     safetensors pack compared as "tokenizer: unknown", which is exactly the
-    format where a swapped vocabulary is easiest to get away with.
+    format where a swapped vocabulary is easiest to get away with. When
+    ``allowed`` is given, only those resolved files count (for a manifest, only
+    signed files), so an unsigned neighbour cannot change the card.
     """
     if card_.get("tokenizerDigest"):
         return
@@ -311,6 +319,13 @@ def _attach_tokenizer(card_: dict, beside: Path, root: Path | None) -> None:
         if base is None:
             continue
         candidate = base / "tokenizer.json"
+        if allowed is not None:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if resolved not in allowed:
+                continue
         if not candidate.is_file():
             continue
         digest = _hf_tokenizer_digest(candidate)
@@ -358,6 +373,74 @@ def card_for(path: Path | str) -> list[dict]:
             out.append({"file": p.name, "error": str(e)})
             continue
         _attach_tokenizer(c, p.parent, root if root and root != p.parent else None)
+        out.append(c)
+    return out
+
+
+def cards_digest(cards: list[dict]) -> str:
+    """Canonical SHA-256 over a set of identity cards.
+
+    An endorsement signs this digest so it binds the structure and vocabulary
+    the endorser actually read, not only the file hash list. A card with an
+    error is refused: hashing the readable files of a directory while silently
+    dropping an unreadable one would make the digest describe a different set
+    of files than the payload.
+    """
+    normalized = []
+    for c in cards:
+        if not isinstance(c, dict) or "error" in c:
+            raise IdentityError(
+                f"identity card for {c.get('file', '?') if isinstance(c, dict) else '?'} is incomplete"
+            )
+        normalized.append(dict(c))
+    try:
+        normalized.sort(key=lambda c: (str(c.get("file", "")), rfc8785.dumps(c)))
+        payload = rfc8785.dumps(normalized)
+    except (TypeError, ValueError) as e:
+        raise IdentityError(f"identity card is not canonical JSON: {e}") from e
+    return hashlib.sha256(payload).hexdigest()
+
+
+def cards_for_manifest(manifest: dict, content_dir: Path | str) -> list[dict]:
+    """Identity cards for the signed .gguf/.safetensors files in a manifest.
+
+    Only the files the signed manifest names are read: a download directory
+    can hold other models beside this one, and an endorsement is about this
+    pack's bytes.
+    """
+    root = Path(content_dir)
+    entries = sorted(
+        (f for f in (manifest.get("files") or []) if isinstance(f, dict)),
+        key=lambda f: str(f.get("path", "")),
+    )
+    paths = [str(f.get("path", "")) for f in entries]
+    model_root = root
+    if paths and all("/" in p for p in paths):
+        tops = {p.split("/", 1)[0] for p in paths}
+        if len(tops) == 1:
+            model_root = root / next(iter(tops))
+    # Resolve every signed path first: this both refuses a symlink escape in
+    # any entry and gives the tokenizer attachment the exact set of files the
+    # manifest signed, so an unsigned sibling cannot enter the digest.
+    allowed: set[Path] = set()
+    for rel in paths:
+        try:
+            allowed.add(fsutil.safe_join(root, rel))
+        except (fsutil.PathEscapeError, OSError) as e:
+            raise IdentityError(f"{rel}: {e}") from e
+    out: list[dict] = []
+    for f in entries:
+        rel = str(f.get("path", ""))
+        if Path(rel).suffix.lower() not in (".gguf", ".safetensors"):
+            continue
+        try:
+            target = fsutil.safe_join(root, rel)
+            # The manifest-relative path identifies the file: basenames collide
+            # across shards/subdirectories, and the digest must say which one.
+            c = {"file": rel, **card(target)}
+        except (fsutil.PathEscapeError, IdentityError, OSError) as e:
+            raise IdentityError(f"{rel}: {e}") from e
+        _attach_tokenizer(c, target.parent, model_root, allowed=allowed)
         out.append(c)
     return out
 

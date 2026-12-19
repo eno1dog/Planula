@@ -24,7 +24,12 @@ def content(tmp_path):
     (d / "config.json").write_text("{}")
     import struct
 
-    head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 3, 2)
+    key = b"general.architecture"
+    val = b"llama"
+    head = b"GGUF" + struct.pack("<I", 3) + struct.pack("<QQ", 0, 1)
+    head += (
+        struct.pack("<Q", len(key)) + key + struct.pack("<I", 8) + struct.pack("<Q", len(val)) + val
+    )
     payload = head + b"\x77" * (1_200_000 - len(head))
     (d / "model.gguf").write_bytes(payload)
     return d
@@ -211,8 +216,9 @@ def test_publish_browse_get_verify(ui, content, webseed):
 
     verifier = nacl.signing.SigningKey.generate()
     manifest = _ui.downloads[tid]["manifest"]
-    report = ck.run_checks(manifest, content_dir=_ui.downloads[tid]["dest"], check_webseeds=False)
-    e = en2.build_endorsement(manifest, report, verifier, org="reef-guild")
+    content_dir = _ui.downloads[tid]["dest"]
+    report = ck.run_checks(manifest, content_dir=content_dir, check_webseeds=False)
+    e = en2.build_endorsement(manifest, report, verifier, org="reef-guild", content_dir=content_dir)
     en2.add_endorsement(_ui.catalog_dir, e)
     _ui._catalog_cache = (0.0, [])
     code, detail = _get(base, "/api/catalog/acme%2Fsharemodel")
