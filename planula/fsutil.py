@@ -40,6 +40,11 @@ def _check_rel(rel: str) -> Path:
     return p
 
 
+def check_rel(rel: str) -> Path:
+    """Validate a relative path lexically (no escape, control characters, etc.)."""
+    return _check_rel(rel)
+
+
 def safe_join(root: Path | str, rel: str, *, must_exist: bool = False) -> Path:
     """Join ``rel`` under ``root``, refusing anything that escapes it."""
     root_path = Path(root).resolve()

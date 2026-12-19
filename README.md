@@ -556,6 +556,22 @@ planula verify ./downloads/acme__qwen3-1.7b-gguf \
 planula verify acme/qwen3-1.7b-gguf --json     # for CI
 ```
 
+For a local `--manifest` target, pass either the download root (whose paths are
+spelled `<torrent-name>/…` as in the signed manifest) or the payload directory
+itself; the wrapper directory is mapped safely. `hf://org/model@rev` checks a
+snapshot already in the Hugging Face cache (`$HF_HUB_CACHE`, `$HF_HOME`, or
+`~/.cache/huggingface/hub`). `rev` can be a 16-hex Planula revision slot, a
+40-hex Hugging Face commit, or a branch resolved through `refs/<branch>` (such
+as `main`). The manifest comes from `--manifest` or a local `--catalog`; with
+`--manifest`, no catalog or peer is needed.
+
+An HF snapshot is read through its usual layout: a leaf symlink is allowed only
+when it resolves to a regular file directly inside that model cache entry's
+`blobs/` directory. Parent-directory symlinks, links outside `blobs/`, dangling
+links, symlinks to directories, and extra files inside the signed tree all fail.
+Local payloads still reject symlinks outright, and every signed hash must match
+regardless of layout.
+
 Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation.
 
 ### Verifying without the CLI
@@ -567,15 +583,19 @@ Linux armv7 have none. Those machines can still check a release:
 ```bash
 pip install pynacl rfc8785
 python -m planula.verify ./acme__mymodel.planula
+python -m planula.verify ./downloads/acme__mymodel --manifest ./manifest.json
+python -m planula.verify hf://acme/mymodel@<rev> --manifest ./manifest.json
 ```
 
-Same checks, same report, plain text. The one it cannot run is `torrent-match` —
-the check that stops a catalog pairing a correct manifest with somebody else's
-`.torrent` — and the output says so below the table rather than letting thirteen
-of fifteen checks read as a clean sheet. `--no-pin` checks the signature
-(and expiry) without reading or writing the pin store, for a host whose home
-directory should stay untouched; the trade is that a valid signature by a
-*different* key passes and rollback memory is not consulted.
+Same checks, same report, plain text, and the same local-directory and
+`hf://org/model@rev` targets as `planula verify`. Without libtorrent, the one it
+cannot run is `torrent-match` — the check that stops a catalog pairing a correct
+manifest with somebody else's `.torrent` — and the output says so below the
+table rather than letting fourteen of fifteen checks read as a clean sheet.
+`--no-pin` checks the signature (and expiry) without reading or writing the pin
+store, for a host whose home directory should stay untouched; the trade is that
+a valid signature by a *different* key passes and rollback memory is not
+consulted.
 
 ## Community endorsements
 
@@ -721,7 +741,7 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
-| `planula verify TARGET` | Run the 15-check suite on a catalog id, packed dir, or downloaded dir. |
+| `planula verify TARGET` | Run the 15-check suite on a catalog id, packed/downloaded dir, or cached `hf://org/model@rev` snapshot. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
 | `planula status [--json]` | Torrents with ids, rates, peers, states. |
@@ -739,6 +759,7 @@ Flags that decide behaviour:
 |---|---|---|
 | `--runner hf\|ollama\|hf,ollama\|none` | `get` | Landing zone(s); default `hf` |
 | `--accept-new-key` | `get`, `verify` | Accept a changed publisher key (rotation); first contact pins automatically |
+| `--no-pin` | `verify` | Do not read or write the pin store (signature and expiry only; no rollback memory) |
 | `--min-endorsements N` | `get` | Refuse below N valid community endorsements |
 | `--require-manifest` | `get` | Exit 1 instead of downloading unverified |
 | `--allow-pickle` | `get` | Permit exec-risk files (refused by default) |
@@ -760,7 +781,7 @@ Flags that decide behaviour:
 | `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get`, `daemon` and `web`; `--dest`/`--downloads` win, and a `--dest` outside the daemon's root is refused |
 | `PLANULA_TOKEN` | generated | Require `X-Planula-Token` on web writes. Unset: read from (or created in) `$PLANULA_HOME/web.token` (0600); `--no-token` opts out |
 | `PLANULA_ALLOWED_HOSTS` | bind address | Extra `Host` values the node answers, for a proxy in front |
-| `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Where the HF landing zone writes |
+| `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | HF cache root: the landing zone writes here, and `hf://` verification reads cached snapshots here |
 | `OLLAMA_MODELS` | probed | Ollama's model store (`/usr/share/ollama/.ollama/models`, then `~/.ollama/models`) |
 
 | Path under `$PLANULA_HOME` | Contents |

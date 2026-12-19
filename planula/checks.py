@@ -28,6 +28,7 @@ import rfc8785
 
 from . import fsutil
 from . import manifest as mf
+from .content import ContentLayout
 
 PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
 
@@ -195,7 +196,7 @@ def check_json_file(path: Path) -> tuple[str, str]:
 # --- manifest-level checks (no bytes needed) ----------------------------------
 
 
-def _check_payload_paths(files: list[dict], content_dir: Path | None) -> Check:
+def _check_payload_paths(files: list[dict], content: ContentLayout | None) -> Check:
     c = Check("payload-paths", "Payload paths are safe and self-contained")
     if len(files) > MAX_FILES:
         c.status, c.detail = FAIL, f"{len(files)} files exceeds {MAX_FILES}"
@@ -219,18 +220,16 @@ def _check_payload_paths(files: list[dict], content_dir: Path | None) -> Check:
             c.status = FAIL
             c.detail = f"payload file collides with the signed sums file: {p!r}"
             return c
-    if content_dir is not None:
+    if content is not None:
         # the pack source itself must not smuggle symlinks (they'd break the
-        # hash-what-you-ship model: hash the link or the target?)
+        # hash-what-you-ship model: hash the link or the target?). An HF cache
+        # snapshot allows only leaf symlinks to its own blobs directory.
         for f in files:
-            target = Path(content_dir) / f["path"]
-            try:
-                if target.is_symlink():
-                    c.status = FAIL
-                    c.detail = f"symlink in payload: {f['path']}"
-                    return c
-            except OSError:
-                pass
+            problem = content.symlink_problem(str(f.get("path", "")))
+            if problem:
+                c.status = FAIL
+                c.detail = f"symlink in payload: {problem}"
+                return c
     c.status, c.detail = PASS, f"{len(files)} paths clean"
     return c
 
@@ -266,7 +265,7 @@ def _check_exec_risk(manifest: dict, *, allow_pickle: bool = False) -> Check:
     return c
 
 
-def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Check]:
+def _check_deep_formats(files: list[dict], content: ContentLayout | None) -> list[Check]:
     """Header-level format validation for every model file. Skipped (not
     silently passed) when the content isn't on disk here.
 
@@ -303,15 +302,15 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
     c = Check("gguf-format", "GGUF files are structurally valid")
     if not ggufs:
         c.status, c.detail = SKIP, "no GGUF files"
-    elif content_dir is None:
+    elif content is None:
         c.status, c.detail = SKIP, f"{len(ggufs)} GGUF file(s) — content not on disk"
     else:
         notes = []
         status = PASS
         for f in ggufs:
             try:
-                target = fsutil.safe_join(content_dir, f["path"])
-            except fsutil.PathEscapeError as e:
+                target = content.path_for(str(f["path"]))
+            except (ValueError, fsutil.PathEscapeError) as e:
                 notes.append(f"{f['path']}: unsafe path ({e})")
                 status = FAIL
                 continue
@@ -325,15 +324,15 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
     c = Check("safetensors-format", "safetensors headers are valid and bounded")
     if not sts:
         c.status, c.detail = SKIP, "no safetensors files"
-    elif content_dir is None:
+    elif content is None:
         c.status, c.detail = SKIP, f"{len(sts)} safetensors file(s) — content not on disk"
     else:
         notes = []
         status = PASS
         for f in sts:
             try:
-                target = fsutil.safe_join(content_dir, f["path"])
-            except fsutil.PathEscapeError as e:
+                target = content.path_for(str(f["path"]))
+            except (ValueError, fsutil.PathEscapeError) as e:
                 notes.append(f"{f['path']}: unsafe path ({e})")
                 status = FAIL
                 continue
@@ -347,14 +346,14 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
     c = Check("json-format", "JSON files parse")
     if not jsons:
         c.status, c.detail = SKIP, "no JSON files"
-    elif content_dir is None:
+    elif content is None:
         c.status, c.detail = SKIP, f"{len(jsons)} JSON file(s) — content not on disk"
     else:
         notes, status = [], PASS
         for f in jsons:
             try:
-                target = fsutil.safe_join(content_dir, f["path"])
-            except fsutil.PathEscapeError as e:
+                target = content.path_for(str(f["path"]))
+            except (ValueError, fsutil.PathEscapeError) as e:
                 notes.append(f"{f['path']}: unsafe path ({e})")
                 status = FAIL
                 continue
@@ -367,16 +366,16 @@ def _check_deep_formats(files: list[dict], content_dir: Path | None) -> list[Che
     return checks
 
 
-def _check_sizes(files: list[dict], content_dir: Path | None) -> Check:
+def _check_sizes(files: list[dict], content: ContentLayout | None) -> Check:
     c = Check("file-sizes", "Manifest sizes match reality")
-    if content_dir is None:
+    if content is None:
         c.status, c.detail = SKIP, "content not on disk"
         return c
     bad = []
     for f in files:
         try:
-            p = fsutil.safe_join(content_dir, f["path"])
-        except fsutil.PathEscapeError:
+            p = content.path_for(str(f["path"]))
+        except (ValueError, fsutil.PathEscapeError):
             bad.append(f"{f['path']} (unsafe path)")
             continue
         try:
@@ -391,18 +390,18 @@ def _check_sizes(files: list[dict], content_dir: Path | None) -> Check:
     return c
 
 
-def _check_chat_template(files: list[dict], content_dir: Path | None) -> Check:
+def _check_chat_template(files: list[dict], content: ContentLayout | None) -> Check:
     """Advisory: does this pack have what a chat UI needs? Warn, never fail."""
     c = Check("chat-template", "A chat template is present (advisory)")
     names = {Path(f["path"]).name for f in files}
-    if content_dir is None:
+    if content is None:
         c.status, c.detail = SKIP, "content not on disk"
         return c
     rel = next((f["path"] for f in files if Path(f["path"]).name == "tokenizer_config.json"), None)
     if rel is not None:
         try:
-            tok_cfg = fsutil.safe_join(content_dir, rel)
-        except fsutil.PathEscapeError as e:
+            tok_cfg = content.path_for(str(rel))
+        except (ValueError, fsutil.PathEscapeError) as e:
             c.status, c.detail = FAIL, f"unsafe tokenizer_config.json path ({e})"
             return c
         try:
@@ -650,7 +649,9 @@ def check_torrent_matches(torrent_file: str | Path, manifest: dict) -> tuple[str
     return PASS, "; ".join(notes)
 
 
-def _check_payload_digest(manifest: dict, content_dir: Path | None, *, verified: bool) -> Check:
+def _check_payload_digest(
+    manifest: dict, content: ContentLayout | None, *, verified: bool
+) -> Check:
     """Re-hash the payload against the signed manifest.
 
     A signature proves who wrote the list of hashes; only this proves the bytes
@@ -659,14 +660,14 @@ def _check_payload_digest(manifest: dict, content_dir: Path | None, *, verified:
     """
     c = Check("payload-digest", "Payload files hash to the signed manifest")
     files = manifest.get("files", [])
-    if content_dir is None:
+    if content is None:
         c.status, c.detail = SKIP, "no content directory"
         return c
     if verified:
         c.status, c.detail = PASS, f"{len(files)} file(s) verified by the caller"
         return c
     try:
-        problems = mf.verify_directory(Path(content_dir), manifest)
+        problems = content.verify_files(manifest)
     except (OSError, KeyError, ValueError, mf.ManifestError) as e:
         c.status, c.detail = FAIL, f"could not read the payload: {e}"
         return c
@@ -731,7 +732,7 @@ def _git_blob_sha1(path: Path, size: int) -> str:
 
 def check_upstream_matches(
     manifest: dict,
-    content_dir: Path | None = None,
+    content_dir: Path | ContentLayout | None = None,
     *,
     timeout: float = 15.0,
 ) -> tuple[str, str]:
@@ -763,6 +764,13 @@ def check_upstream_matches(
     mapping, problem = _upstream_repo_paths(manifest)
     if problem:
         return FAIL, problem
+    content = None
+    if content_dir is not None:
+        content = (
+            content_dir
+            if isinstance(content_dir, ContentLayout)
+            else ContentLayout.local(content_dir)
+        )
 
     from urllib.parse import quote
 
@@ -829,12 +837,12 @@ def check_upstream_matches(
         if (
             not isinstance(blob_id, str)
             or not re.fullmatch(r"[0-9a-f]{40}", blob_id)
-            or content_dir is None
+            or content is None
         ):
             unhashed.append(repo_path)
             continue
         try:
-            target = fsutil.safe_join(content_dir, f["path"])
+            target = content.path_for(str(f["path"]))
             got = _git_blob_sha1(target, f["size"])
         except Exception as e:  # noqa: BLE001 — unreadable local file is a failure here
             problems.append(f"could not hash {f['path']} for its upstream blob id: {e}")
@@ -869,6 +877,7 @@ def run_checks(
     manifest: dict,
     *,
     content_dir: Path | None = None,
+    content_layout: ContentLayout | None = None,
     torrent_file: str | Path | None = None,
     check_webseeds: bool = True,
     check_upstream: bool = True,
@@ -883,6 +892,9 @@ def run_checks(
 
     content_dir     deep per-file checks (formats, sizes, symlinks) and every
                     signed hash, because a format check is not a digest
+    content_layout  the same, with an explicit path mapping and symlink policy
+                    (a local payload directory or an HF cache snapshot);
+                    overrides ``content_dir`` when provided
     content_verified  the caller already hashed the payload (``get`` and the
                     web node do this on the bytes they just accepted), so the
                     digest check is recorded as a pass instead of re-reading
@@ -901,6 +913,9 @@ def run_checks(
     ``tofu``.
     """
     files = manifest.get("files", [])
+    content = content_layout
+    if content is None and content_dir is not None:
+        content = ContentLayout.local(Path(content_dir))
     report = Report(
         model_id=manifest.get("modelId", "?"),
         revision=manifest.get("revision", "?"),
@@ -960,14 +975,14 @@ def run_checks(
 
     # 3-6. payload + deep formats
     report.add(_check_exec_risk(manifest, allow_pickle=allow_pickle))
-    report.add(_check_payload_paths(files, content_dir))
-    report.checks.extend(_check_deep_formats(files, content_dir))
-    report.add(_check_sizes(files, content_dir))
-    report.add(_check_chat_template(files, content_dir))
+    report.add(_check_payload_paths(files, content))
+    report.checks.extend(_check_deep_formats(files, content))
+    report.add(_check_sizes(files, content))
+    report.add(_check_chat_template(files, content))
     # Every signed hash, plus nothing unlisted inside the tree. This is the
     # check an endorsement asserts, and it used to live only in `get`, so
     # `verify --content` could report a clean sheet without reading a byte.
-    report.add(_check_payload_digest(manifest, content_dir, verified=content_verified))
+    report.add(_check_payload_digest(manifest, content, verified=content_verified))
 
     # 7. torrent consistency
     c = report.add(Check("torrent-match", "Torrent matches the signed manifest (btih)"))
@@ -987,7 +1002,7 @@ def run_checks(
         c.status, c.detail = SKIP, "no upstream revision claimed"
     else:
         try:
-            c.status, c.detail = check_upstream_matches(manifest, content_dir)
+            c.status, c.detail = check_upstream_matches(manifest, content)
         except Exception as e:  # noqa: BLE001 — a check that cannot run is a skip
             c.status, c.detail = SKIP, f"upstream check could not run: {e}"
 

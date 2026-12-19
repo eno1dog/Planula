@@ -921,7 +921,9 @@
         <h3>Fetch and verify</h3>
         <p>Anyone can now fetch by id. The signature and every file hash are checked before
         a download is installed; path safety, exec-risk and format structure follow on the
-        bytes that just landed.</p>
+        bytes that just landed. Already have the bytes? Point <code>planula verify</code> or
+        <code>python -m planula.verify</code> at a local directory or a cached
+        <code>hf://org/model@rev</code> snapshot — no peer or catalog needed.</p>
         <pre class="term"><span class="p">$</span> planula get acme/my-model \
     --catalog https://your-host/catalog/
 <span class="c"># ✓ signed · ✓ verified · seeding</span></pre>
@@ -933,8 +935,10 @@
     <p class="zone reveal"><span>2,400 m · midnight zone</span><span class="dash"></span><span class="m">no light reaches here</span></p>
     <div class="split">
       <div class="reveal">
-        <h2 id="checks-title">Fourteen checks.<br>A skip is never a pass.</h2>
+        <h2 id="checks-title">Fifteen checks.<br>A skip is never a pass.</h2>
         <p class="sub">
+          <code>freshness</code> refuses expired manifests and replayed lower
+          versions against the pin store's per-model high-water mark.
           <code>chat-template</code> is advisory and normally only warns.
           <code>webseed-floor</code> is probed by <code>verify</code> and
           <code>catalog verify</code>, not by <code>get</code>, so a finished download
@@ -961,6 +965,7 @@
       <div class="reveal" style="--d:.08s">
         <ul class="checklist">
           <li><code>signature</code></li>
+          <li><code>freshness</code></li>
           <li><code>license</code></li>
           <li><code>exec-risk</code></li>
           <li><code>payload-paths</code></li>

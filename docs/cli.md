@@ -19,7 +19,7 @@ planula [--version] <command> [options]
 | `pack` | Hash a model directory or single file, build a hybrid v1+v2 torrent, and write a signed manifest plus `SHA256SUMS` and `verification.json`. |
 | `seed` | Seed an already-downloaded payload from a `.torrent` file. Ctrl-C to stop. |
 | `get` | Download from a `.torrent`, a magnet URI, or an `org/model` catalog id; verify; land; keep seeding. |
-| `verify` | Run the full check suite against a catalog id, a packed directory, or a downloaded directory. |
+| `verify` | Run the full check suite against a catalog id, a packed directory, a downloaded directory, or a cached `hf://org/model@rev` snapshot. |
 | `endorse` | Sign a verdict for a verified model and store it in a catalog's `endorsements/`. |
 | `daemon` | Run a persistent transfer session with a loopback JSON control API. |
 | `status` | Print the daemon's torrents and rates. |
@@ -183,18 +183,34 @@ planula verify TARGET [options]
 ```
 
 `TARGET` is an `org/model` catalog id, a packed directory (torrent + manifest),
-or a directory of downloaded bytes with `--manifest`.
+a directory of downloaded bytes with `--manifest`, or `hf://org/model@rev` for a
+snapshot already in the Hugging Face cache (`$HF_HUB_CACHE`, `$HF_HOME/hub`, or
+`~/.cache/huggingface/hub`). For `hf://`, `rev` is a 16-hex Planula revision
+slot, a 40-hex Hugging Face commit, or a branch name resolved through
+`refs/<branch>` (for example `main`). Its manifest comes from `--manifest` or
+from `--catalog`; no peer or swarm is needed.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. |
-| `--manifest` | inferred | Manifest for a content directory. |
-| `--content` | inferred | Content directory for deep checks. |
+| `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. Also used to look up the manifest for an `hf://` target when `--manifest` is not given. |
+| `--manifest` | inferred | Manifest for a content directory or `hf://` target. |
+| `--content` | inferred | Content directory for deep checks. Not used with `hf://` (its snapshot is the content). |
 | `--json` | off | Machine-readable report. |
 | `--no-webseed-check` | off | Skip the HTTP Range probe. |
 | `--no-upstream-check` | off | Skip checking a claimed upstream revision against Hugging Face. |
 | `--allow-private-webseeds` | off | Let the probe reach loopback/private webseeds (a LAN mirror). Without it, a manifest pointing at `127.0.0.1` fails the webseed check by design. |
 | `--accept-new-key` | off | Accept a changed publisher key (rotation). `verify` runs the same pin check as `get`, so a substituted key fails here too. |
+| `--no-pin` | off | Do not read or write the pin store: check the signature and expiry only. A valid signature by a different key passes and rollback memory is not consulted; for audit hosts. |
+
+For a local target with `--manifest`, the directory may be either the download
+root containing `<torrent-name>/…` (the manifest's paths) or the payload
+directory itself, where the single wrapper directory is stripped safely. Local
+payloads reject symlinks outright. An `hf://` snapshot is checked against its
+repo-relative paths (using a matching signed `upstream.path` when present), and
+a leaf symlink is accepted only when it resolves to a regular file directly in
+that cache entry's own `blobs/` directory; parent symlinks, links outside
+`blobs/`, links to directories, dangling links and extra files in the signed
+tree fail. In both cases the signed SHA-256 digests still have to match.
 
 Exit codes: `0` pass or warnings only, `1` any failure, `2` bad invocation or
 missing target. A check that cannot run is reported as `skip`, never as a pass.
@@ -203,17 +219,21 @@ missing target. A check that cannot run is reported as `skip`, never as a pass.
 
 ```bash
 python -m planula.verify TARGET [--content DIR] [--manifest PATH] [--json]
-                             [--no-webseed-check] [--no-upstream-check]
-                             [--no-pin] [--accept-new-key]
+                             [--catalog DIR|URL] [--no-webseed-check]
+                             [--no-upstream-check] [--no-pin]
+                             [--accept-new-key]
 ```
 
 The same verification with two dependencies — `pynacl` and `rfc8785` — and no
 libtorrent, for hosts where the BitTorrent engine has no wheel (CPython 3.14,
-Windows arm64) or where a full install does not belong. `torrent-match` cannot
-run without libtorrent; it is reported as skipped with a note under the table,
-not counted as a pass. `--no-pin` leaves the pin store alone and checks the
-signature and expiry only, which also means a valid signature by a different key
-passes and the per-model rollback high-water mark is not consulted.
+Windows arm64) or where a full install does not belong. It accepts the same
+targets: a pack directory, a local download root or payload directory with
+`--manifest`, and `hf://org/model@rev` with `--manifest` or `--catalog`.
+`torrent-match` cannot run without libtorrent; it is reported as skipped with a
+note under the table, not counted as a pass. `--no-pin` leaves the pin store
+alone and checks the signature and expiry only, which also means a valid
+signature by a different key passes and the per-model rollback high-water mark
+is not consulted.
 When the manifest names an upstream revision, `upstream-match` asks Hugging
 Face for that commit's metadata and compares the signed files: LFS files by
 SHA-256 and size, non-LFS files by git blob id when the payload is on disk and
@@ -440,7 +460,7 @@ Prints the parsed metadata as JSON.
 | `PLANULA_DOWNLOADS` | `$PLANULA_HOME/downloads` | Default download root for `get`, `daemon` and `web`; `--dest`/`--downloads` win. A `--dest` outside the daemon's root is refused. |
 | `PLANULA_TOKEN` | generated | Token required on web writes when set (same as `--token`). Unset: read from (or created in) `$PLANULA_HOME/web.token`. |
 | `PLANULA_ALLOWED_HOSTS` | `localhost`, `127.0.0.1`, `::1`, the machine hostname, the bind address | Extra `Host` values the web/daemon will answer, comma-separated. Set it when you put a proxy in front. |
-| `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf`; `HF_HUB_CACHE` wins when both are set. |
+| `HF_HOME` / `HF_HUB_CACHE` | `~/.cache/huggingface` | Hugging Face cache root for `--runner hf` and `hf://` verification snapshots; `HF_HUB_CACHE` wins when both are set. |
 
 ## Ports
 

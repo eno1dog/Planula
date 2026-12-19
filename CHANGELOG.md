@@ -9,6 +9,22 @@ changes are called out explicitly.
 
 ## [Unreleased]
 
+### Added
+
+- **Standalone verification reaches local directories and Hugging Face cache
+  snapshots.** `planula verify` and `python -m planula.verify` accept a local
+  download root or the payload directory itself with `--manifest`, and
+  `hf://org/model@rev` (a 16-hex Planula slot, 40-hex HF commit, or branch resolved
+  through `refs/<branch>`) with a manifest from `--manifest` or a local
+  `--catalog`. A shared content-layout layer maps signed torrent-relative paths
+  to bytes without weakening confinement: local payloads still reject symlinks
+  outright, while an HF snapshot accepts only leaf symlinks to regular files
+  directly in that cache entry's own `blobs/` directory and rejects parent
+  symlinks, links outside `blobs/`, dangling links, links to directories,
+  tampered blobs and extra files. `torrent-match` remains an honest `skip` when
+  libtorrent or a `.torrent` is absent, and `planula verify` gained `--no-pin`
+  for parity with the standalone entry point.
+
 ### Security
 
 - **An endorsement now binds the full manifest and the payload's identity card.**

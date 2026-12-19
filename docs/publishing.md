@@ -227,9 +227,11 @@ reports how many distinct orgs those keys claim — `org` is self-asserted text.
 - [ ] `--version` is higher than the previous release and `--expires` gives the
       window you intend to publish the next one within.
 - [ ] `planula verify ./downloads/<model> --manifest ...` passes on a machine
-      that did not pack it. If the manifest claims an `upstream` revision,
+      that did not pack it (and `python -m planula.verify` passes there too on a
+      host without libtorrent). If the manifest claims an `upstream` revision,
       `upstream-match` passes there too (pass the content directory so non-LFS
-      files are checked by git blob id, not just size).
+      files are checked by git blob id, not just size); a matching HF cache
+      snapshot can be checked as `hf://<repo>@<rev> --manifest ...`.
 - [ ] At least one webseed answers Range requests, or a seeder is online.
 - [ ] Catalog entry added, `catalog verify` passes, catalog is reachable.
 - [ ] The key is backed up and its fingerprint is published somewhere.

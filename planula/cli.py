@@ -481,14 +481,19 @@ def web(
 
 @app.command(rich_help_panel="Inspect")
 def verify(
-    target: str = typer.Argument(..., help="org/model from a catalog, or a packed/downloaded dir"),
+    target: str = typer.Argument(
+        ...,
+        help="org/model from a catalog, a packed/downloaded dir, or hf://org/model@rev",
+    ),
     catalog_opt: str = typer.Option(
         None,
         "--catalog",
         help="Catalog dir or index.json URL (default: $PLANULA_CATALOG or ~/.planula/catalog)",
     ),
     manifest_path: Path = typer.Option(
-        None, "--manifest", help="manifest.json (when target is a content dir)"
+        None,
+        "--manifest",
+        help="manifest.json for a content dir or hf:// target (when not in a catalog)",
     ),
     content_dir: Path = typer.Option(
         None, "--content", help="Content dir for deep checks (default: infer)"
@@ -513,89 +518,95 @@ def verify(
         help="Accept a publisher key that differs from the pinned one (rotation). "
         "First contact is always pinned automatically.",
     ),
+    no_pin: bool = typer.Option(
+        False,
+        "--no-pin",
+        help="Do not read or write the pin store (signature + expiry only). "
+        "A valid signature by a different key then passes; for audit hosts.",
+    ),
 ) -> None:
     """Run every check on a model: signature, license, paths, formats, webseeds.
 
-    Deep checks run wherever the bytes are, in a pack directory or a download.
+    Deep checks run wherever the bytes are: a pack directory, a download, a
+    local directory with --manifest, or a cached Hugging Face snapshot named by
+    hf://org/model@rev. No peer or catalog is required for the local forms.
     """
     import os
 
     from planula import checks as ck
+    from planula import content as ct
+    from planula import verify as vf
 
-    m = None
-    torrent_file = None
-    inferred_content = None
-
+    cat_source = (
+        catalog_opt or os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
+    )
     tpath = Path(target).expanduser()
-    if tpath.exists() and tpath.is_dir():
-        # packed dir (torrent + manifest) or a download dir
-        if (tpath / "manifest.json").is_file():
-            m = mf.load_manifest(tpath / "manifest.json")
-            torrents = sorted(tpath.glob("*.torrent"))
-            torrent_file = str(torrents[0]) if torrents else None
-            # the packed dir sits next to the payload it was built from; deep
-            # checks only make sense if that payload is still there
-            tops = {Path(f["path"]).parts[0] for f in m["files"] if len(Path(f["path"]).parts) > 1}
-            if len(tops) == 1 and (tpath.parent / next(iter(tops))).is_dir():
-                inferred_content = tpath.parent
-            elif (
-                not tops
-                and m["files"]
-                and all((tpath.parent / f["path"]).is_file() for f in m["files"])
-            ):
-                # a flat single-file pack: the payload sits beside the pack
-                inferred_content = tpath.parent
-        elif manifest_path:
-            m = mf.load_manifest(manifest_path)
-            inferred_content = tpath
+    resolved: vf.ResolvedTarget | None = None
+    endorsement_content: Path | None = None
+
+    try:
+        if target.startswith("hf://"):
+            resolved = vf.resolve_hf_target(
+                target, manifest_path=manifest_path, catalog_source=cat_source
+            )
+        elif tpath.exists():
+            resolved = vf.resolve_local_target(
+                tpath, manifest_path=manifest_path, content_dir=content_dir
+            )
+        elif "/" in target and not target.startswith((".", "/")):
+            try:
+                m, entry, revoked = cat.resolve_manifest(cat_source, target)
+                cat.check_not_revoked(m, revoked)
+                catalog_torrent = cat.resolve_torrent_file(cat_source, entry)
+                guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
+                layout = None
+                if content_dir is not None:
+                    cdir = Path(content_dir).expanduser()
+                    if not cdir.is_dir():
+                        err.print(f"[red]--content {content_dir} is not a directory[/red]")
+                        raise typer.Exit(2)
+                    layout = ct.local_layout_for_manifest(cdir, m)
+                    endorsement_content = cdir
+                elif guess.is_dir():
+                    # files land as <dest>/<torrent-name>/..., so the content
+                    # root is the download dir itself
+                    layout = ct.local_layout_for_manifest(guess, m)
+                    endorsement_content = guess
+                resolved = vf.ResolvedTarget(
+                    manifest=m,
+                    content=layout,
+                    torrent_file=catalog_torrent,
+                    catalog_model_id=target,
+                )
+            except cat.CatalogError as e:
+                err.print(f"[red]{e}[/red]")
+                raise typer.Exit(2) from e
+            except ct.ContentError as e:
+                err.print(f"[red]{e}[/red]")
+                raise typer.Exit(2) from e
+            except netguard.FetchError as e:
+                err.print(f"[red]catalog did not answer: {e.url or cat_source}[/red]")
+                raise typer.Exit(2) from e
         else:
-            err.print(f"[red]{tpath} has no manifest.json — pass --manifest[/red]")
+            err.print(f"[red]no such target: {target}[/red]")
             raise typer.Exit(2)
-    elif "/" in target and not target.startswith((".", "/")):
-        cat_source = (
-            catalog_opt or os.environ.get("PLANULA_CATALOG") or str(keys.DEFAULT_DIR / "catalog")
-        )
-        try:
-            m, entry, revoked = cat.resolve_manifest(cat_source, target)
-            cat.check_not_revoked(m, revoked)
-            torrent_file = cat.resolve_torrent_file(cat_source, entry)
-            # deep checks if this model was downloaded here
-            guess = DEFAULT_DOWNLOADS / target.replace("/", "__")
-            if guess.is_dir():
-                # files land as <dest>/<torrent-name>/..., so the content root
-                # is the download dir itself (not dest/<name>, which double-nests)
-                inferred_content = guess
-        except cat.CatalogError as e:
-            err.print(f"[red]{e}[/red]")
-            raise typer.Exit(2) from e
-    else:
-        err.print(f"[red]no such target: {target}[/red]")
-        raise typer.Exit(2)
+    except vf.VerifyError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
 
-    if manifest_path and m is None:
-        m = mf.load_manifest(manifest_path)
-
-    content = content_dir or inferred_content
-    if content is not None and not Path(content).is_dir():
-        if content_dir is not None:
-            # A typo used to turn every content check into SKIP and still exit
-            # 0 — the exact "skip became a pass" failure one level below the
-            # checks. An explicitly named directory that is not one is an error.
-            err.print(f"[red]--content {content_dir} is not a directory[/red]")
-            raise typer.Exit(2)
-        content = None
-
+    assert resolved is not None
+    m = resolved.manifest
     report = ck.run_checks(
         m,
-        content_dir=content,
-        torrent_file=torrent_file,
+        content_layout=resolved.content,
+        torrent_file=resolved.torrent_file,
         check_webseeds=not no_webseed_check,
         check_upstream=not no_upstream_check,
         allow_private_webseeds=allow_private_webseeds,
         # verification of content that will be trusted runs the TOFU pin check:
         # a valid signature by an unknown-but-different key is the attack this
         # catches. --accept-new-key is the user's explicit rotation approval.
-        tofu=True,
+        tofu=not no_pin,
         accept_new_key=accept_new_key,
     )
 
@@ -603,6 +614,8 @@ def verify(
         # same reason as `doctor --json`: rich would soft-wrap long details
         print(json.dumps(report.as_dict(), indent=2))
     else:
+        if resolved.snapshot is not None:
+            console.print(f"[dim]snapshot {resolved.snapshot}[/dim]", soft_wrap=True)
         t = Table(
             title=f"verification — {m['modelId']} rev {m['revision'][:8]}", title_style="bold"
         )
@@ -626,17 +639,14 @@ def verify(
             f"[dim]{s.get('skip', 0)} skipped[/dim]"
         )
 
-    # endorsements (when resolvable via a catalog)
-    if "/" in target:
+    # endorsements (when resolved via a catalog)
+    if resolved.catalog_model_id:
         try:
-            cat_source = (
-                catalog_opt
-                or os.environ.get("PLANULA_CATALOG")
-                or str(keys.DEFAULT_DIR / "catalog")
-            )
             from planula import endorse as en
 
-            count, valid, problems = en.count_endorsements(m, cat_source, content_dir=content)
+            count, valid, problems = en.count_endorsements(
+                m, cat_source, content_dir=endorsement_content
+            )
             if count:
                 orgs = ", ".join(sorted({e.get("org", "?") for e in valid}))
                 console.print(f"[green]◈[/green] endorsed by {count} community verifier(s): {orgs}")

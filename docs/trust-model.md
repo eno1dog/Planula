@@ -244,7 +244,15 @@ Two consequences worth stating plainly:
 - **`verified` is a claim about the directory.** Extra files inside the signed
   top-level tree, symlinked payload files, and paths that resolve outside the
   download root are mismatches. A directory that verifies is the manifest's
-  file list and nothing else.
+  file list and nothing else. One shared content-layout layer applies this to
+  local downloads (including a payload directory whose torrent wrapper is
+  stripped) and to Hugging Face cache snapshots, where the cache's usual leaf
+  symlinks are accepted only when they resolve to regular files directly in that
+  model entry's own `blobs/` directory; parent symlinks, links outside `blobs/`,
+  dangling links and links to directories fail. The standalone
+  `python -m planula.verify` runs the same layout and digest checks; where
+  libtorrent or a `.torrent` is absent, `torrent-match` is reported as a skip
+  instead of a pass.
 
 ## Endorsements
 

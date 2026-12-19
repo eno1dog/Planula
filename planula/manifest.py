@@ -641,56 +641,9 @@ def verify_directory(dir_path: Path, manifest: dict, *, allow_extra: bool = Fals
     - files inside the signed top-level tree that are absent from the
       manifest are mismatches, so "verified" is a claim about the directory.
     """
-    dir_path = Path(dir_path)
-    mismatches: list[str] = []
-    listed: set[Path] = set()
-    for f in manifest["files"]:
-        rel = f["path"]
-        try:
-            p = fsutil.safe_join(dir_path, rel)
-        except (ValueError, fsutil.PathEscapeError) as e:
-            mismatches.append(f"{rel}: unsafe path ({e})")
-            continue
-        # safe_join returns the *resolved* path, so p.is_symlink() is always
-        # False. Test the name as written, before resolution follows it.
-        if (Path(dir_path) / rel).is_symlink():
-            mismatches.append(f"{rel}: is a symlink")
-            continue
-        if not p.is_file():
-            mismatches.append(f"{rel}: missing")
-            continue
-        listed.add(p.resolve())
-        if p.stat().st_size != f["size"]:
-            mismatches.append(f"{rel}: size mismatch")
-            continue
-        if sha256_file(p) != f["sha256"]:
-            mismatches.append(f"{rel}: sha256 mismatch")
+    from .content import ContentLayout
 
-    if not allow_extra:
-        # Only the tree(s) the manifest names: a download dir can hold other
-        # models, and those are not this manifest's business. Anything inside
-        # a named tree that the manifest does not list is a mismatch, so
-        # "verified" is a claim about the directory and not just the hashes.
-        tops = {Path(f["path"]).parts[0] for f in manifest["files"] if Path(f["path"]).parts}
-        for top in sorted(tops):
-            try:
-                root = fsutil.safe_join(dir_path, top)
-            except (ValueError, fsutil.PathEscapeError):
-                continue
-            if not root.exists():
-                continue
-            if root.is_symlink():
-                mismatches.append(f"{top}: is a symlink")
-                continue
-            walk = [root] if root.is_file() else sorted(root.rglob("*"))
-            for p in walk:
-                if p.is_symlink():
-                    mismatches.append(f"{p.relative_to(dir_path)}: is a symlink")
-                elif p.is_dir():
-                    continue
-                elif p.resolve() not in listed:
-                    mismatches.append(f"{p.relative_to(dir_path)}: not in manifest")
-    return mismatches
+    return ContentLayout.local(Path(dir_path)).verify_files(manifest, allow_extra=allow_extra)
 
 
 def _no_dup_keys(pairs):

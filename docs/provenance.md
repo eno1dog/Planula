@@ -262,4 +262,7 @@ planula keys fingerprint --all
 # the whole suite, with or without the BitTorrent engine
 planula verify ./my-model.planula
 python -m planula.verify ./my-model.planula
+# or check bytes already on disk / in the HF cache against a published manifest
+python -m planula.verify ./downloads/acme__my-model --manifest ./manifest.json
+python -m planula.verify hf://acme/my-model@<rev> --manifest ./manifest.json
 ```

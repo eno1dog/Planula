@@ -129,13 +129,31 @@ webseed and no peers cannot be downloaded. A published model should have one.
 
 The content root is `./downloads`, not `./downloads/my-model`: files land as
 `<dest>/<torrent-name>/…`, and the manifest's paths are relative to `<dest>`.
+Passing `./downloads/my-model` directly also works — the single wrapper
+directory is mapped safely — as do flat single-file packs.
 
-This runs the full suite: signature, license, payload paths, exec-risk files,
-format headers, file sizes, torrent binding, the upstream revision claim (when
-the manifest names one), and the webseed floor. `upstream-match` asks Hugging
-Face for that commit's metadata; offline it is reported as `skip`, and
-`--no-upstream-check` disables it explicitly. Checks that cannot run are
-reported as `skip`, never as a silent pass.
+To check bytes already in the Hugging Face cache, name the cached snapshot:
+
+```bash
+python -m planula.verify hf://acme/mymodel@<rev> \
+  --manifest acme__mymodel.planula/manifest.json --no-webseed-check
+```
+
+`rev` may be a 16-hex Planula revision slot, a 40-hex Hugging Face commit, or a
+branch name resolved through `refs/<branch>` (`main` by default in the cache).
+The cache is found through `$HF_HUB_CACHE`, `$HF_HOME/hub`, or
+`~/.cache/huggingface/hub`. With `--manifest` no peer or catalog is needed; a
+local `--catalog` can supply the manifest by matching model id instead. The
+snapshot's leaf symlinks may point only at regular files directly in that model
+entry's `blobs/` directory; any other symlink fails, and every signed digest
+still has to match.
+
+This runs the full suite: signature, signed freshness/rollback, license, payload
+paths, exec-risk files, format headers, file sizes, torrent binding, the
+upstream revision claim (when the manifest names one), and the webseed floor.
+`upstream-match` asks Hugging Face for that commit's metadata; offline it is
+reported as `skip`, and `--no-upstream-check` disables it explicitly. Checks
+that cannot run are reported as `skip`, never as a silent pass.
 
 ## 7. Keep it alive
 
