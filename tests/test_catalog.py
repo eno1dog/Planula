@@ -12,11 +12,33 @@ from planula import manifest as mf
 
 
 def _gguf_bytes(n: int = 200_000) -> bytes:
-    """Minimal structurally-valid GGUF (magic, version, counts)."""
+    """Structurally valid GGUF with one I8 tensor filling exactly n bytes."""
     import struct
 
-    head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 3, 2)
-    return head + b"\x11" * (n - len(head))
+    key = b"general.architecture"
+    val = b"llama"
+    name = b"tensor"
+    base = b"GGUF" + struct.pack("<I", 3) + struct.pack("<QQ", 1, 1)
+    base += (
+        struct.pack("<Q", len(key)) + key + struct.pack("<I", 8) + struct.pack("<Q", len(val)) + val
+    )
+    record_len = len(struct.pack("<Q", len(name)) + name + struct.pack("<I", 1) + b"\0" * 8)
+    record_len += 4 + 8  # type + offset
+
+    data_start = (len(base) + record_len + 31) // 32 * 32
+    data_len = n - data_start
+    if data_len < 0 or data_len % 32:
+        raise AssertionError("catalog GGUF fixture is not alignment-sized")
+    meta = base + (
+        struct.pack("<Q", len(name))
+        + name
+        + struct.pack("<I", 1)
+        + struct.pack("<Q", data_len)
+        + struct.pack("<i", 24)  # I8
+        + struct.pack("<Q", 0)
+    )
+    meta += b"\x00" * ((-len(meta)) % 32)
+    return meta + b"\x11" * data_len
 
 
 @pytest.fixture()

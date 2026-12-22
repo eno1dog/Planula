@@ -37,9 +37,9 @@ from planula import manifest as mf
 
 
 def _gguf_payload() -> bytes:
-    """Smallest payload the GGUF header check accepts."""
+    """Smallest canonical zero-tensor GGUF the structural check accepts."""
     head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 0, 0)
-    return head + b"\x00" * 64
+    return head + b"\x00" * 8
 
 
 def build_fixture(root: Path) -> tuple[Path, Path, dict, Path]:

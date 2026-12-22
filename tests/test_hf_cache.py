@@ -17,7 +17,8 @@ def test_install_to_hf_cache(tmp_path):
     content = tmp_path / "mymodel"
     content.mkdir()
     (content / "config.json").write_text("{}")
-    (content / "model.gguf").write_bytes(b"\x01" * 4096)
+    gguf_payload = _gguf_payload()
+    (content / "model.gguf").write_bytes(gguf_payload)
 
     files = mf.build_file_entries(content, torrent_name="mymodel")
     m = {
@@ -40,7 +41,7 @@ def test_install_to_hf_cache(tmp_path):
     cfg = snapshot / "config.json"
     assert cfg.is_symlink() and cfg.read_text() == "{}"
     gguf = snapshot / "model.gguf"
-    assert gguf.read_bytes() == b"\x01" * 4096
+    assert gguf.read_bytes() == gguf_payload
     # refs/main points at the revision
     assert (root / "refs" / "main").read_text() == m["revision"]
     # blob link is relative (relocatable cache)
@@ -68,7 +69,7 @@ def test_modelfile(tmp_path):
 
 def _gguf_payload() -> bytes:
     head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 0, 0)
-    return head + b"\x00" * 64
+    return head + b"\x00" * 8
 
 
 def _signed_manifest(content_dir, repo_id: str, torrent_name: str, *, upstream=None):

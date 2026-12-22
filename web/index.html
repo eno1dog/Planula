@@ -938,11 +938,17 @@
     <p class="zone reveal"><span>2,400 m · midnight zone</span><span class="dash"></span><span class="m">no light reaches here</span></p>
     <div class="split">
       <div class="reveal">
-        <h2 id="checks-title">Fifteen checks.<br>A skip is never a pass.</h2>
+        <h2 id="checks-title">Sixteen checks.<br>A skip is never a pass.</h2>
         <p class="sub">
           <code>freshness</code> refuses expired manifests and replayed lower
           versions against the pin store's per-model high-water mark.
-          <code>chat-template</code> is advisory and normally only warns.
+          <code>gguf-format</code> streams the container against llama.cpp's
+          layout rules and rejects trailing payloads, gaps, and hidden padding.
+          <code>chat-template</code> fails on malicious template directives and
+          only warns when a template is missing.
+          <code>runtime-hooks</code> refuses non-empty <code>auto_map</code> or
+          truthy <code>trust_remote_code</code>, because a signature covers
+          files, not code a loader fetches later.
           <code>webseed-floor</code> is probed by <code>verify</code> and
           <code>catalog verify</code>, not by <code>get</code>, so a finished download
           does not wait on the network. <code>upstream-match</code> asks Hugging Face
@@ -979,6 +985,7 @@
           <li><code>file-sizes</code></li>
           <li><code>payload-digest</code></li>
           <li><code>chat-template</code></li>
+          <li><code>runtime-hooks</code></li>
           <li><code>torrent-match</code></li>
           <li><code>upstream-match</code></li>
           <li><code>webseed-floor</code></li>

@@ -11,6 +11,30 @@ changes are called out explicitly.
 
 ### Added
 
+- **Stricter GGUF structural validation closes trailing-payload and polyglot
+  gaps.** `gguf-format` now streams the container with llama.cpp's layout rules
+  instead of reading only the 24-byte header: v2/v3 only; bounded metadata
+  strings and arrays; unique keys and tensor names; valid ggml quantization
+  types and block-size divisibility; sequential aligned tensor offsets;
+  zero-valued metadata and tensor padding; and an exact file end after the
+  tensor region. Appended executables, archives, scripts, inter-tensor gaps
+  with hidden bytes, and malformed tensor records now fail while tensor
+  payloads are never read wholly into memory.
+- **Chat-template inspection catches malicious directives, including in GGUF
+  metadata.** `chat-template` now fails — not merely advises — on clear
+  malicious template content: Jinja SSTI/Python gadgets, shell and PowerShell
+  droppers, agent-hijack directives, encoded command payloads, hidden
+  Unicode/control characters, and external image beacons. It inspects
+  `tokenizer_config.json`, standalone `chat_template` `.jinja`/`.json` files,
+  and GGUF keys `tokenizer.chat_template`, named variants, and
+  `tokenizer.chat_templates`. Missing templates still warn; unavailable content
+  is still `skip`; unreadable or oversized sources are reported honestly.
+- **New `runtime-hooks` check refuses `auto_map` and `trust_remote_code`.**
+  A JSON config carrying a non-empty `auto_map` or truthy
+  `trust_remote_code` fails with `runtime-hooks`, because those hooks make a
+  loader fetch and execute repository code outside the signed weight files.
+  Empty/false values pass; unavailable content is `skip`; unreadable or
+  oversized configs are `warn`. The suite is now 16 checks.
 - **Standalone verification reaches local directories and Hugging Face cache
   snapshots.** `planula verify` and `python -m planula.verify` accept a local
   download root or the payload directory itself with `--manifest`, and

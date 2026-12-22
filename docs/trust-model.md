@@ -221,12 +221,13 @@ Every stage where bytes exist can run the same checks. `pack` writes the report;
 | `exec-risk` | Pickle-family files (`.bin`, `.pt`, `.pkl`, …) that execute code on load. `get` recomputes this from the file's real extension rather than trusting the manifest's own flag, and refuses unless `--allow-pickle`. |
 | `payload-paths` | `..`, absolute paths, NUL bytes, drive letters, symlinks that escape the download root, and similar path smuggling. `get` enforces this *before* landing bytes, not only in the report. |
 | `format-labels` | The manifest's `format` label disagrees with the file's extension (or is missing). Labels never choose which deep checks run — the extension does. |
-| `gguf-format` | Wrong magic, implausible version, absurd tensor counts, truncation. |
+| `gguf-format` | Wrong magic, unsupported version (only v2/v3), malformed or duplicate metadata, invalid tensor names/dimensions/types, wrong quant block sizes, gaps or overlaps in tensor offsets, non-zero alignment padding, truncation, and trailing bytes or polyglot payloads. Validated by streaming the metadata and tensor records against llama.cpp's layout rules; tensor payloads are never read into memory. |
 | `safetensors-format` | Out-of-bounds or overlapping tensor regions, hostile header sizes. |
 | `json-format` | Config or tokenizer JSON that does not parse. |
 | `file-sizes` | Manifest/reality drift. |
 | `payload-digest` | The bytes on disk are not the bytes the signed file list describes — including a file inside the signed tree that the manifest never names. `skip` when there is no content directory; `get` records a pass only for bytes it hashed itself. |
-| `chat-template` | Advisory: a chat template is present. |
+| `chat-template` | Static, fail-closed inspection of `tokenizer_config.json`, standalone `chat_template` `.jinja`/`.json` files, and GGUF metadata (`tokenizer.chat_template`, named variants, `tokenizer.chat_templates`). Fails on SSTI/Python gadgets, shell or PowerShell droppers, agent-hijack directives, encoded command payloads, hidden Unicode, and external image beacons; warns (not fails) when a template is absent. |
+| `runtime-hooks` | Non-empty `auto_map` or truthy `trust_remote_code` in a JSON config — hooks that make a loader fetch and execute code from the repository, outside the signed weights. Unavailable content is `skip`; unreadable or oversized configs are `warn`, never a silent pass. |
 | `torrent-match` | A catalog torrent that does not match the signed manifest: btih/btmh and the file list are compared, and "no hash in the magnet" is a failure. |
 | `upstream-match` | A signed `upstream` claim that disagrees with Hugging Face's metadata for that commit. Unreachable or absent upstream is `skip`; non-LFS files without the payload are `warn`, not a hash pass. |
 | `webseed-floor` | A webseed that is dead, ignores Range, or serves the wrong root. |
@@ -234,6 +235,27 @@ Every stage where bytes exist can run the same checks. `pack` writes the report;
 A check that cannot run is `skip`, never a silent pass. `verify` exits `1` on
 any failure. This is the rule that keeps the suite honest when a payload is not
 present, a host is down, or a format is unfamiliar.
+
+Three content checks deserve their exact limits stated:
+
+- **GGUF validation follows the loader, not the model.** The parser enforces
+  v2/v3 headers, bounded metadata strings/arrays, unique keys and tensor names,
+  the current ggml quantization table, block-size divisibility, sequential
+  aligned tensor offsets, zero padding, and an exact file end. It does not load
+  or evaluate weights and cannot tell whether a structurally valid model is
+  backdoored; the signed hashes prove the bytes are the publisher's bytes.
+- **Chat-template scanning is a static heuristic, not a sandbox.** The rules
+  target concrete attack shapes observed in malicious model packs (Jinja
+  introspection chains, PowerShell/curl/wget droppers, agent-hijack wording,
+  encoded command blobs, bidi/tag/invisible characters, and template-driven
+  image beacons). Ordinary ChatML, Llama, Mistral, and tool-call templates pass,
+  but a determined attacker can obfuscate text past any regex, and the template
+  still runs in whatever chat stack consumes it.
+- **Runtime hooks are refused, not inspected.** `auto_map` and
+  `trust_remote_code` point a loader at Python fetched with the repository,
+  which the manifest's signed file list does not turn into trusted code simply
+  by carrying a valid signature. A pack that needs custom modeling code must
+  ship it under a separate review path rather than pass `verify`.
 
 Two consequences worth stating plainly:
 

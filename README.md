@@ -76,7 +76,7 @@ Planula is that safe way to get the bytes, as one CLI:
 | Transfer | Hybrid BitTorrent v1+v2 swarms, plus HTTP webseeds as a floor at zero peers |
 | Identity | Ed25519 publisher keys, TOFU pinning, catalog revocations |
 | Metadata | RFC 8785 (JCS) canonical JSON manifests, signed, with per-file SHA-256 |
-| Safety | 15 checks: signature, signed version/expiry (freshness and rollback), license allowlist, path traversal, pickle exec-risk, format labels, GGUF/safetensors/JSON structure, file sizes, payload digest, chat template, btih, upstream commit match, webseed range |
+| Safety | 16 checks: signature, signed version/expiry (freshness and rollback), license allowlist, path traversal, pickle exec-risk, format labels, streaming GGUF/safetensors/JSON structure, file sizes, payload digest, chat-template scanning, runtime code hooks, btih, upstream commit match, webseed range |
 | Judgement | Community endorsements — signatures over *"I ran this and the checks passed"* |
 | Landing | Hugging Face cache layout (zero-copy hardlinks), Ollama import, plain paths for everything else |
 
@@ -508,7 +508,7 @@ catalog host, and downloader.
 
 A valid signature proves *who published*, not *what they published*. A
 compromised or lazy publisher can sign a pickle, a traversal path, or a
-mislabelled file. So every model runs a 15-check suite at every stage where
+mislabelled file. So every model runs a 16-check suite at every stage where
 bytes exist.
 
 That still leaves the question a hash cannot answer: whether the weights are the
@@ -525,15 +525,24 @@ what this project does about it, each with its assumption named.
 | `exec-risk` | Pickle-family files — `.bin/.pt/.pkl` execute code on load |
 | `payload-paths` | `../`, absolute paths, NUL bytes, symlinks escaping the root |
 | `format-labels` | A manifest label that disagrees with the file's real extension |
-| `gguf-format` | Bad magic, unsupported version, pathological tensor/key counts |
+| `gguf-format` | Bad magic, unsupported version, malformed metadata or tensor records, wrong block sizes or offsets, non-zero alignment padding, truncation, and trailing bytes or polyglot payloads |
 | `safetensors-format` | Hostile headers: absurd lengths, out-of-bounds or overlapping regions |
 | `json-format` | Unparseable `config.json` and friends |
 | `file-sizes` | Manifest/reality drift |
 | `payload-digest` | The bytes on disk are not the bytes in the signed file list — including a file inside the signed tree that the manifest does not name. `skip` when there is no content directory; `get` records a pass only for bytes it hashed itself. |
+| `chat-template` | Malicious Jinja/SSTI gadgets, shell or PowerShell droppers, agent-hijack directives, encoded payloads, hidden Unicode, or external image beacons in `tokenizer_config.json`, standalone `chat_template` templates, or GGUF metadata; warns (not fails) when a template is absent |
+| `runtime-hooks` | Non-empty `auto_map` or truthy `trust_remote_code` in a JSON config — hooks that make a loader fetch and execute repository code outside the signed model weights |
 | `torrent-match` | A swapped `.torrent` (btih vs. signed manifest) |
 | `upstream-match` | A signed upstream claim that disagrees with Hugging Face's commit metadata: LFS files by SHA-256, non-LFS by git blob id with the payload (size-only `warn` without it); unreachable upstream is `skip` |
 | `webseed-floor` | Dead zero-peer swarms, wrong-root mirrors (size cross-check via Range) |
-| `chat-template` | Advisory: a GGUF with no chat template is awkward to run |
+
+A signature covers the files in the manifest, not code a model loader fetches
+later. That is why `runtime-hooks` fails a pack whose config asks for
+`trust_remote_code` or repository-defined `auto_map` classes, and why
+`chat-template` scans the template text that a chat UI will render as an
+instruction. GGUF validation streams metadata and tensor records without
+reading tensor payloads, so multi-GB weights stay cheap to check while an
+appended script or archive is caught by the exact-end rule.
 
 When a check cannot run it reports **skip**, never a silent pass. The report is
 a portable artifact: `verification.json` ships inside every pack, and
@@ -591,7 +600,7 @@ Same checks, same report, plain text, and the same local-directory and
 `hf://org/model@rev` targets as `planula verify`. Without libtorrent, the one it
 cannot run is `torrent-match` — the check that stops a catalog pairing a correct
 manifest with somebody else's `.torrent` — and the output says so below the
-table rather than letting fourteen of fifteen checks read as a clean sheet.
+table rather than letting fifteen of sixteen checks read as a clean sheet.
 `--no-pin` checks the signature (and expiry) without reading or writing the pin
 store, for a host whose home directory should stay untouched; the trade is that
 a valid signature by a *different* key passes and rollback memory is not
@@ -746,7 +755,7 @@ something is wrong. Full detail in [docs/cli.md](https://github.com/eno1dog/Plan
 | `planula pack CONTENT --name ORG/NAME --license SPDX` | Hash, build a hybrid torrent, sign the manifest, write `verification.json`. |
 | `planula seed TORRENT [--save-path DIR]` | Seed an existing payload. |
 | `planula get SOURCE` | Download from `org/model`, `.torrent`, or magnet; verify; land; keep seeding. |
-| `planula verify TARGET` | Run the 15-check suite on a catalog id, packed/downloaded dir, or cached `hf://org/model@rev` snapshot. |
+| `planula verify TARGET` | Run the 16-check suite on a catalog id, packed/downloaded dir, or cached `hf://org/model@rev` snapshot. |
 | `planula endorse ORG/MODEL --catalog DIR` | Sign a verdict and store it in the catalog. |
 | `planula daemon` | Persistent transfer session with a loopback JSON API on :7337. |
 | `planula status [--json]` | Torrents with ids, rates, peers, states. |

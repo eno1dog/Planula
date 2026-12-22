@@ -26,7 +26,7 @@ Without libtorrent it cannot compare the `.torrent` to the manifest, which is
 the check that stops a catalog handing you the right manifest and somebody
 else's swarm. That check is skipped and *said* to be skipped — the summary line
 changes and so does the exit path — because a verifier that silently runs
-fourteen of fifteen checks is the failure mode the whole suite is written
+fifteen of sixteen checks is the failure mode the whole suite is written
 against.
 """
 

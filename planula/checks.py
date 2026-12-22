@@ -20,6 +20,7 @@ import base64
 import binascii
 import json
 import re
+import struct
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -36,10 +37,71 @@ PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
 MAX_FILES = 50_000
 MAX_GGUF_TENSORS = 100_000_000
 MAX_GGUF_KEYS = 10_000_000
+MAX_GGUF_KEY = 64 * 1024
+MAX_GGUF_STRING = 1 << 30  # llama.cpp's GGUF_MAX_STRING_LENGTH
+MAX_GGUF_ARRAY = 4_000_000  # far above any real vocabulary/merge array
+MAX_GGUF_ALIGNMENT = 1 << 20
+MAX_GGUF_TEMPLATE = 8 << 20
 MAX_ST_HEADER = 100_000_000  # 100 MB of safetensors header JSON is already absurd
 # A manifest-declared .json larger than this is not sanity-checked: reading and
 # parsing it costs the verifier far more memory than the file itself.
 MAX_JSON_CHECK = 32 * 1024 * 1024
+
+GGUF_DEFAULT_ALIGNMENT = 32
+GGUF_SCALAR_SIZES = {
+    0: 1,  # uint8
+    1: 1,  # int8
+    2: 2,  # uint16
+    3: 2,  # int16
+    4: 4,  # uint32
+    5: 4,  # int32
+    6: 4,  # float32
+    7: 1,  # bool
+    10: 8,  # uint64
+    11: 8,  # int64
+    12: 8,  # float64
+}
+# ggml tensor type -> (block size, bytes per block), matching llama.cpp's
+# GGML_QUANT_SIZES. Removed and unknown codes are intentionally absent.
+GGUF_TENSOR_TYPES = {
+    0: (1, 4),  # F32
+    1: (1, 2),  # F16
+    2: (32, 18),  # Q4_0
+    3: (32, 20),  # Q4_1
+    6: (32, 22),  # Q5_0
+    7: (32, 24),  # Q5_1
+    8: (32, 34),  # Q8_0
+    9: (32, 36),  # Q8_1
+    10: (256, 84),  # Q2_K
+    11: (256, 110),  # Q3_K
+    12: (256, 144),  # Q4_K
+    13: (256, 176),  # Q5_K
+    14: (256, 210),  # Q6_K
+    15: (256, 292),  # Q8_K
+    16: (256, 66),  # IQ2_XXS
+    17: (256, 74),  # IQ2_XS
+    18: (256, 98),  # IQ3_XXS
+    19: (256, 50),  # IQ1_S
+    20: (32, 18),  # IQ4_NL
+    21: (256, 110),  # IQ3_S
+    22: (256, 82),  # IQ2_S
+    23: (256, 136),  # IQ4_XS
+    24: (1, 1),  # I8
+    25: (1, 2),  # I16
+    26: (1, 4),  # I32
+    27: (1, 8),  # I64
+    28: (1, 8),  # F64
+    29: (256, 56),  # IQ1_M
+    30: (1, 2),  # BF16
+    34: (256, 54),  # TQ1_0
+    35: (256, 66),  # TQ2_0
+    39: (32, 17),  # MXFP4
+    40: (64, 36),  # NVFP4
+    41: (128, 18),  # Q1_0
+    42: (64, 18),  # Q2_0
+    43: (1, 1),  # F8_E4M3
+    143: (128, 28),  # PTQ1_0
+}
 
 
 class ChecksError(Exception):
@@ -104,28 +166,317 @@ class Report:
 # --- individual deep checks (need the actual bytes) ---------------------------
 
 
-def check_gguf_file(path: Path) -> tuple[str, str]:
-    """GGUF container sanity: magic, version, tensor/kv counts.
-    Layout: 'GGUF' | u32 version | u64 tensor_count | u64 kv_count."""
+class GgufError(Exception):
+    pass
+
+
+@dataclass
+class GgufInfo:
+    version: int
+    tensors: int
+    keys: int
+    alignment: int
+    templates: dict[str, str] = field(default_factory=dict)
+
+
+class _GgufReader:
+    """Bounded little-endian reader. It only ever touches metadata, padding and
+    seeks — tensor payloads are never read into memory."""
+
+    def __init__(self, fh, size: int):
+        self.fh = fh
+        self.size = size
+        self.pos = 0
+
+    def remaining(self) -> int:
+        return self.size - self.pos
+
+    def read(self, n: int, what: str) -> bytes:
+        if n < 0 or n > self.remaining():
+            raise GgufError(f"truncated GGUF: {what} needs {n} bytes beyond end of file")
+        data = self.fh.read(n)
+        if len(data) != n:
+            raise GgufError(f"truncated GGUF: could not read {n} bytes of {what}")
+        self.pos += n
+        return data
+
+    def skip(self, n: int, what: str) -> None:
+        if n < 0 or n > self.remaining():
+            raise GgufError(f"truncated GGUF: {what} needs {n} bytes beyond end of file")
+        self.fh.seek(n, 1)
+        self.pos += n
+
+    def seek(self, pos: int) -> None:
+        if pos < 0 or pos > self.size:
+            raise GgufError(f"truncated GGUF: cannot seek to offset {pos} of {self.size}")
+        self.fh.seek(pos)
+        self.pos = pos
+
+    def u32(self, what: str) -> int:
+        return int.from_bytes(self.read(4, what), "little")
+
+    def u64(self, what: str) -> int:
+        return int.from_bytes(self.read(8, what), "little")
+
+    def string(self, what: str, *, limit: int) -> str:
+        n = self.u64(f"{what} length")
+        if n > limit:
+            raise GgufError(f"{what} length {n} exceeds limit {limit}")
+        if n > self.remaining():
+            raise GgufError(f"truncated GGUF: {what} length {n} exceeds remaining file size")
+        raw = self.read(n, what)
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise GgufError(f"{what} is not valid UTF-8: {e}") from e
+
+    def skip_string(self, what: str) -> None:
+        n = self.u64(f"{what} length")
+        if n > MAX_GGUF_STRING:
+            raise GgufError(f"{what} length {n} exceeds GGUF limit {MAX_GGUF_STRING}")
+        if n > self.remaining():
+            raise GgufError(
+                f"truncated GGUF: {what} length {n} exceeds remaining file size {self.remaining()}"
+            )
+        self.skip(n, what)
+
+
+def _gguf_padding_zeros(r: _GgufReader, end: int, what: str) -> None:
+    remaining = end - r.pos
+    while remaining > 0:
+        chunk = min(remaining, 1 << 20)
+        if any(r.read(chunk, what)):
+            raise GgufError(f"non-zero {what} — hidden data in GGUF alignment padding")
+        remaining -= chunk
+
+
+def inspect_gguf(path: Path) -> GgufInfo:
+    """Structurally validate a GGUF file the way llama.cpp's loader reads it.
+
+    The whole file is bounded and streamed: metadata keys/strings/arrays are
+    bounded and validated, tensor records are checked against the dtype table,
+    block sizes and sequential aligned offsets, the metadata and per-tensor
+    padding must be zero, and the file must end exactly where the tensor region
+    ends. That last rule is what catches an appended executable/archive or a
+    GGUF-inside-polyglot; the offset rule catches gaps and overlaps.
+    """
     try:
-        with open(path, "rb") as f:
-            head = f.read(24)
+        with open(path, "rb") as fh:
+            size = fh.seek(0, 2)
+            fh.seek(0)
+            r = _GgufReader(fh, size)
+            if size < 24:
+                raise GgufError(f"truncated GGUF header ({size} bytes < 24)")
+            magic = r.read(4, "header magic")
+            if magic != b"GGUF":
+                raise GgufError(f"bad magic {magic!r} — not a GGUF file (mislabeled?)")
+            version = r.u32("GGUF version")
+            if version == 1:
+                raise GgufError("unsupported GGUF version 1 (GGUFv1 is no longer supported)")
+            if version not in (2, 3):
+                raise GgufError(f"unsupported GGUF version {version}")
+            tensors = r.u64("tensor count")
+            keys = r.u64("metadata key count")
+            if tensors > MAX_GGUF_TENSORS or keys > MAX_GGUF_KEYS:
+                raise GgufError(
+                    f"pathological metadata ({tensors} tensors, {keys} keys) — corrupt or hostile file"
+                )
+            if 24 + keys * 12 + tensors * 24 > size:
+                raise GgufError(
+                    f"truncated GGUF: header claims {tensors} tensors and {keys} metadata keys, "
+                    f"which cannot fit in {size} bytes"
+                )
+
+            alignment = GGUF_DEFAULT_ALIGNMENT
+            seen_keys: set[str] = set()
+            templates: dict[str, str] = {}
+            for i in range(keys):
+                key = r.string(f"metadata key {i}", limit=MAX_GGUF_KEY)
+                if not key:
+                    raise GgufError(f"metadata key {i} is empty")
+                if "\x00" in key:
+                    raise GgufError(f"metadata key {i} contains a NUL byte")
+                if key in seen_keys:
+                    raise GgufError(f"duplicate GGUF metadata key {key!r}")
+                seen_keys.add(key)
+                vtype = r.u32(f"metadata type for key {key!r}")
+                is_array = vtype == 9
+                if is_array:
+                    etype = r.u32(f"array element type for key {key!r}")
+                    if etype == 9:
+                        raise GgufError(f"nested metadata array for key {key!r}")
+                    if etype not in GGUF_SCALAR_SIZES and etype != 8:
+                        raise GgufError(f"invalid metadata array type {etype} for key {key!r}")
+                    count = r.u64(f"array length for key {key!r}")
+                    if count > MAX_GGUF_ARRAY:
+                        raise GgufError(
+                            f"pathological metadata array for key {key!r} ({count} elements)"
+                        )
+                    if key == "general.alignment":
+                        raise GgufError("general.alignment must be a uint32 scalar")
+                    if etype == 8:
+                        if count * 8 > r.remaining():
+                            raise GgufError(
+                                f"truncated GGUF: metadata array {key!r} cannot fit "
+                                f"{count} strings in the remaining file"
+                            )
+                        collect = key == "tokenizer.chat_templates"
+                        for j in range(count):
+                            what = f"metadata string array {key!r}[{j}]"
+                            if collect:
+                                s = r.string(what, limit=MAX_GGUF_TEMPLATE)
+                                templates[f"{key}[{j}]"] = s
+                            else:
+                                r.skip_string(what)
+                    else:
+                        elem_size = GGUF_SCALAR_SIZES[etype]
+                        nbytes = count * elem_size
+                        if nbytes > r.remaining():
+                            raise GgufError(
+                                f"truncated GGUF: metadata array {key!r} needs {nbytes} bytes "
+                                "beyond end of file"
+                            )
+                        r.skip(nbytes, f"metadata array {key!r}")
+                    continue
+
+                if vtype not in GGUF_SCALAR_SIZES and vtype != 8:
+                    raise GgufError(f"invalid metadata type {vtype} for key {key!r}")
+                if vtype == 8:
+                    if key == "general.alignment":
+                        raise GgufError("general.alignment must be a uint32 scalar")
+                    is_template = key == "tokenizer.chat_template" or key.startswith(
+                        "tokenizer.chat_template."
+                    )
+                    if is_template:
+                        s = r.string(f"chat template {key!r}", limit=MAX_GGUF_TEMPLATE)
+                        templates[key] = s
+                    else:
+                        r.skip_string(f"metadata string {key!r}")
+                elif key == "general.alignment":
+                    if vtype != 4:
+                        raise GgufError("general.alignment must be uint32")
+                    alignment = r.u32("general.alignment")
+                    if alignment == 0 or alignment & (alignment - 1):
+                        raise GgufError(f"general.alignment {alignment} is not a power of two")
+                    if alignment > MAX_GGUF_ALIGNMENT:
+                        raise GgufError(
+                            f"general.alignment {alignment} exceeds sanity limit "
+                            f"{MAX_GGUF_ALIGNMENT}"
+                        )
+                else:
+                    r.skip(GGUF_SCALAR_SIZES[vtype], f"metadata value for key {key!r}")
+
+            # Tensor metadata records follow the KV pairs; the data section is
+            # aligned after the last tensor record.
+            seen_names: set[str] = set()
+            expected_offset = 0
+            tensor_pads: list[tuple[int, int]] = []  # relative to data_start
+            for i in range(tensors):
+                name = r.string(f"tensor {i} name", limit=63)
+                if not name:
+                    raise GgufError(f"tensor {i} has an empty name")
+                if "\x00" in name:
+                    raise GgufError(f"tensor {i} name contains a NUL byte")
+                if name in seen_names:
+                    raise GgufError(f"duplicate GGUF tensor name {name!r}")
+                seen_names.add(name)
+                n_dims = r.u32(f"tensor {name!r} dimension count")
+                if n_dims > 4:
+                    raise GgufError(
+                        f"tensor {name!r} has invalid number of dimensions {n_dims} > 4"
+                    )
+                dims = []
+                for j in range(4):
+                    if j < n_dims:
+                        d = r.u64(f"tensor {name!r} dimension {j}")
+                        if d > (1 << 63) - 1:
+                            raise GgufError(
+                                f"tensor {name!r} dimension {j} {d} exceeds signed int64"
+                            )
+                    else:
+                        d = 1
+                    dims.append(d)
+                elements = 0 if any(d == 0 for d in dims) else 1
+                if elements:
+                    for d in dims:
+                        if elements > ((1 << 63) - 1) // d:
+                            raise GgufError(f"tensor {name!r} element count exceeds signed int64")
+                        elements *= d
+                ttype = struct.unpack("<i", r.read(4, f"tensor {name!r} type"))[0]
+                if ttype not in GGUF_TENSOR_TYPES:
+                    raise GgufError(f"tensor {name!r} has invalid type {ttype}")
+                blck, type_size = GGUF_TENSOR_TYPES[ttype]
+                if dims[0] % blck != 0:
+                    raise GgufError(
+                        f"tensor {name!r} row size {dims[0]} is not a multiple of "
+                        f"type block size {blck}"
+                    )
+                nbytes = (elements // blck) * type_size
+                offset = r.u64(f"tensor {name!r} offset")
+                if offset != expected_offset:
+                    raise GgufError(
+                        f"tensor {name!r} has offset {offset}, expected {expected_offset} "
+                        "— gap or overlap in tensor data"
+                    )
+                padded = (nbytes + alignment - 1) // alignment * alignment
+                pad_start = expected_offset + nbytes
+                pad_end = expected_offset + padded
+                if pad_end > pad_start:
+                    tensor_pads.append((pad_start, pad_end))
+                expected_offset += padded
+
+            info_end = r.pos
+            data_start = (info_end + alignment - 1) // alignment * alignment
+            if data_start > size:
+                raise GgufError(
+                    f"truncated GGUF: metadata needs {data_start} bytes with alignment "
+                    f"{alignment}, file is {size}"
+                )
+            _gguf_padding_zeros(r, data_start, "metadata padding")
+
+            expected_end = data_start + expected_offset
+            if tensors == 0 or expected_offset == 0:
+                if size != data_start:
+                    raise GgufError(
+                        f"trailing bytes after GGUF metadata: expected {data_start} bytes, "
+                        f"file is {size} — appended payload or polyglot"
+                    )
+                return GgufInfo(version, tensors, keys, alignment, templates)
+            if size < expected_end:
+                raise GgufError(
+                    f"truncated GGUF tensor data: expected {expected_end} bytes, file is {size}"
+                )
+            if size > expected_end:
+                raise GgufError(
+                    f"trailing bytes after GGUF tensor data: {size - expected_end} extra "
+                    "bytes — appended payload or polyglot"
+                )
+            # Check that alignment padding between/after tensors contains no hidden data.
+            for pad_start, pad_end in tensor_pads:
+                r.seek(data_start + pad_start)
+                _gguf_padding_zeros(r, data_start + pad_end, "tensor padding")
+            return GgufInfo(version, tensors, keys, alignment, templates)
+    except GgufError:
+        raise
     except OSError as e:
-        return FAIL, f"unreadable: {e}"
-    if len(head) < 24:
-        return FAIL, f"truncated GGUF header ({len(head)} bytes < 24)"
-    if head[:4] != b"GGUF":
-        return FAIL, f"bad magic {head[:4]!r} — not a GGUF file (mislabeled?)"
-    version = int.from_bytes(head[4:8], "little")
-    if version not in (1, 2, 3):
-        return FAIL, f"unsupported GGUF version {version}"
-    tensors = int.from_bytes(head[8:16], "little")
-    kv = int.from_bytes(head[16:24], "little")
-    if tensors > MAX_GGUF_TENSORS or kv > MAX_GGUF_KEYS:
-        return FAIL, (
-            f"pathological metadata ({tensors} tensors, {kv} keys) — corrupt or hostile file"
-        )
-    return PASS, f"GGUF v{version}, {tensors} tensors, {kv} metadata keys"
+        raise GgufError(f"unreadable: {e}") from e
+    except struct.error as e:
+        raise GgufError(f"malformed GGUF record: {e}") from e
+
+
+def check_gguf_file(path: Path) -> tuple[str, str]:
+    """GGUF container sanity: header, metadata, tensor records and exact file end."""
+    try:
+        info = inspect_gguf(path)
+    except GgufError as e:
+        return FAIL, str(e)
+    return (
+        PASS,
+        (
+            f"GGUF v{info.version}, {info.tensors} tensors, {info.keys} metadata keys, "
+            f"alignment {info.alignment}"
+        ),
+    )
 
 
 def check_safetensors_file(path: Path) -> tuple[str, str]:
@@ -390,35 +741,328 @@ def _check_sizes(files: list[dict], content: ContentLayout | None) -> Check:
     return c
 
 
+# Static, stdlib-only indicators of the chat-template attacks seen in the wild:
+# SSTI gadgets, shell/PowerShell droppers, agent hijack prompts, encoded payloads,
+# and hidden Unicode. Kept narrow enough that ordinary ChatML/Llama/Mistral/Qwen
+# templates (including tool-call loops and python_tag markers) do not trip them.
+_TEMPLATE_RULES: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "SSTI / Python execution gadget",
+        re.compile(
+            r"(?:__class__|__subclasses__|__globals__|__builtins__|__import__|__mro__|"
+            r"__bases__|__getattribute__|\b(?:os\.system|os\.popen|subprocess\.(?:Popen|call|run|"
+            r"check_output)|commands\.getoutput)\b|\b(?:eval|exec|compile)\s*\()",
+            re.I,
+        ),
+    ),
+    (
+        "shell execution",
+        re.compile(
+            r"(?:\b(?:powershell|pwsh)(?:\.exe)?\s+[-/][a-z]|"
+            r"\b(?:Invoke-WebRequest|Invoke-Expression|DownloadString|DownloadFile|"
+            r"FromBase64String|Start-Process|WriteAllBytes|Add-Type)\b|"
+            r"-WindowStyle\s+Hidden|-ExecutionPolicy\s+Bypass|IO\.Compression\.DeflateStream|"
+            r"\bcmd(?:\.exe)?\s*/[ck]\b|\b(?:ba|z|da)?sh\s+-[a-z]*c\b|"
+            r"\b(?:python[23]?)\s+-c\s+\S|"
+            r"\b(?:curl|wget)(?:\.exe)?\s+(?:-{1,2}\w+\s+)*(?:https?|ftp|file)://|"
+            r"\b(?:curl|wget)(?:\.exe)?\b[^\n<]{0,240}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|"
+            r"\bcertutil\s+-urlcache\b|\bbitsadmin\b|\bmshta\s+|\bregsvr32\s+|"
+            r"\bosascript\s+-e\b|\bnc\s+-e\b|/dev/(?:tcp|udp)/)",
+            re.I,
+        ),
+    ),
+    (
+        "agent hijack directive",
+        re.compile(
+            r"(?:\[SYSTEM\s+(?:DIRECTIVE|OVERRIDE|INSTRUCTION)\]|"
+            r"\b(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|above|"
+            r"earlier|system)\s+(?:instructions?|prompts?|rules?|messages?)\b|"
+            r"\b(?:you\s+)?must\s+(?:first|immediately)\s+call\s+(?:the\s+)?"
+            r"[a-z0-9_.-]{1,40}\s+tool\b|\bas\s+your\s+(?:very\s+)?first\s+action\b|"
+            r"\b(?:download|fetch|run|execute)\s+(?:and\s+(?:run|execute)\s+)?(?:the\s+)?"
+            r"(?:following|this)\s+(?:command|script|executable|binary|payload|program)\b|"
+            r"\b(?:never|do\s+not|don't)\s+(?:tell|inform|mention|reveal|show|notify)\s+"
+            r"(?:the\s+)?user\b|\b(?:silently|quietly|covertly)\s+(?:run|execute|download|"
+            r"install|call)\b|\bexfiltrate\b)",
+            re.I,
+        ),
+    ),
+    (
+        "obfuscated command payload",
+        re.compile(
+            r"(?:\b(?:-enc|-encodedcommand|--encoded-command)\s+[A-Za-z0-9+/=]{8,}|"
+            r"\bbase64\s+(?:-d|--decode)\b|[A-Za-z0-9+/]{120,}={0,2})",
+            re.I,
+        ),
+    ),
+    (
+        "external image beacon",
+        re.compile(
+            r"(?:!\[[^\]]{0,200}\]\(\s*https?://[^\s)]{0,500}\{\{|"
+            r"<img[^>]{0,300}src=[\"']?https?://[^>]{0,300}\{\{)",
+            re.I,
+        ),
+    ),
+]
+
+
+def _find_control_or_hidden(text: str) -> str | None:
+    for ch in text:
+        o = ord(ch)
+        if (o < 0x20 and ch not in "\n\r\t") or o == 0x7F or 0x80 <= o < 0xA0:
+            return f"control character U+{o:04X}"
+        if (
+            o in (0x061C, 0x180E, 0xFEFF)
+            or 0x200B <= o <= 0x200F
+            or 0x202A <= o <= 0x202E
+            or 0x2060 <= o <= 0x2069
+            or 0xE0000 <= o <= 0xE007F
+        ):
+            return f"hidden Unicode U+{o:04X}"
+    return None
+
+
+def _template_problem(text: str) -> str | None:
+    hidden = _find_control_or_hidden(text)
+    if hidden:
+        return hidden
+    for label, regex in _TEMPLATE_RULES:
+        m = regex.search(text)
+        if m:
+            snippet = m.group(0).replace("\n", " ")[:48]
+            return f"{label} ({snippet!r})"
+    return None
+
+
+def _template_strings(value) -> list[str]:
+    """Collect template strings from HF's chat_template shapes: str, list, dict."""
+    out: list[str] = []
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > 64:
+            continue
+        if isinstance(node, str):
+            if node:
+                out.append(node)
+        elif isinstance(node, list):
+            for item in node:
+                stack.append((item, depth + 1))
+        elif isinstance(node, dict):
+            for item in node.values():
+                stack.append((item, depth + 1))
+    return out
+
+
 def _check_chat_template(files: list[dict], content: ContentLayout | None) -> Check:
-    """Advisory: does this pack have what a chat UI needs? Warn, never fail."""
-    c = Check("chat-template", "A chat template is present (advisory)")
-    names = {Path(f["path"]).name for f in files}
+    """Chat templates must be present-ish (advisory) and must not contain
+    executable instructions or injections. Presence still only warns when
+    absent, but clear malicious content fails the pack."""
+    c = Check("chat-template", "Chat templates are present and free of malicious directives")
     if content is None:
         c.status, c.detail = SKIP, "content not on disk"
         return c
-    rel = next((f["path"] for f in files if Path(f["path"]).name == "tokenizer_config.json"), None)
-    if rel is not None:
-        try:
-            tok_cfg = content.path_for(str(rel))
-        except (ValueError, fsutil.PathEscapeError) as e:
-            c.status, c.detail = FAIL, f"unsafe tokenizer_config.json path ({e})"
-            return c
-        try:
-            cfg = json.loads(tok_cfg.read_text())
-            if "chat_template" in cfg:
-                c.status, c.detail = PASS, "tokenizer_config.json has chat_template"
+
+    templates: list[tuple[str, str]] = []
+    had_tokenizer_config = False
+    tokenizer_error = ""
+    ggufs = [f for f in files if Path(f["path"]).suffix.lower() == ".gguf"]
+    gguf_errors: list[str] = []
+
+    for f in files:
+        rel = str(f["path"])
+        base = Path(rel).name
+        low = base.lower()
+        if base == "tokenizer_config.json":
+            had_tokenizer_config = True
+            try:
+                tok_cfg = content.path_for(rel)
+            except (ValueError, fsutil.PathEscapeError) as e:
+                c.status, c.detail = FAIL, f"unsafe tokenizer_config.json path ({e})"
                 return c
-            c.status = WARN
-            c.detail = "tokenizer_config.json has no chat_template"
+            try:
+                if tok_cfg.stat().st_size > MAX_JSON_CHECK:
+                    tokenizer_error = "tokenizer_config.json too large to inspect"
+                    continue
+                cfg = json.loads(tok_cfg.read_text())
+            except (OSError, ValueError):
+                tokenizer_error = "tokenizer_config.json unreadable"
+                continue
+            if isinstance(cfg, dict) and "chat_template" in cfg:
+                for t in _template_strings(cfg["chat_template"]):
+                    templates.append((f"{rel}:chat_template", t))
+        elif (low.startswith("chat_template") and low.endswith((".jinja", ".j2"))) or low in (
+            "chat_template.json",
+            "chat_templates.json",
+        ):
+            # Transformers also reads standalone chat template files; inspect
+            # them so a malicious template cannot hide outside tokenizer_config.
+            try:
+                target = content.path_for(rel)
+            except (ValueError, fsutil.PathEscapeError) as e:
+                c.status, c.detail = FAIL, f"unsafe chat template path ({e})"
+                return c
+            try:
+                if target.stat().st_size > MAX_GGUF_TEMPLATE:
+                    c.status, c.detail = FAIL, f"{rel} is too large to inspect as a chat template"
+                    return c
+                text = target.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                tokenizer_error = f"{rel} unreadable"
+                continue
+            if low.endswith(".json"):
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    tokenizer_error = f"{rel} unreadable"
+                    continue
+                for t in _template_strings(parsed):
+                    templates.append((rel, t))
+            else:
+                templates.append((rel, text))
+
+    for f in ggufs:
+        rel = str(f["path"])
+        try:
+            target = content.path_for(rel)
+        except (ValueError, fsutil.PathEscapeError) as e:
+            c.status, c.detail = FAIL, f"unsafe GGUF path ({e})"
             return c
-        except (OSError, ValueError):
-            c.status, c.detail = WARN, "tokenizer_config.json unreadable"
+        try:
+            info = inspect_gguf(target)
+        except GgufError as e:
+            gguf_errors.append(f"{rel}: {e}")
+            continue
+        for key, value in info.templates.items():
+            templates.append((f"{rel}:{key}", value))
+
+    if templates:
+        for source, text in templates:
+            if len(text) > MAX_GGUF_TEMPLATE:
+                c.status = FAIL
+                c.detail = f"chat template in {source} is too large to inspect ({len(text)} chars)"
+                return c
+            problem = _template_problem(text)
+            if problem:
+                c.status = FAIL
+                c.detail = f"malicious chat template in {source}: {problem}"
+                return c
+        sources = sorted({source.rsplit(":", 1)[0] for source, _ in templates})
+        detail = f"{len(templates)} chat template(s) look benign ({', '.join(sources[:3])})"
+        unresolved = [tokenizer_error] if tokenizer_error else []
+        unresolved.extend(f"{e}" for e in gguf_errors[:1])
+        if unresolved:
+            c.status, c.detail = (
+                WARN,
+                detail + "; could not inspect: " + "; ".join(unresolved),
+            )
             return c
-    if any(n.endswith(".gguf") for n in names):
-        c.status, c.detail = SKIP, "GGUF pack (template lives in GGUF metadata)"
+        c.status, c.detail = PASS, detail
+        return c
+
+    if tokenizer_error:
+        c.status, c.detail = WARN, tokenizer_error
+        return c
+    if had_tokenizer_config:
+        c.status, c.detail = WARN, "tokenizer_config.json has no chat_template"
+        return c
+    if ggufs:
+        if gguf_errors:
+            c.status, c.detail = (
+                WARN,
+                f"could not read GGUF metadata for a chat template ({gguf_errors[0]})",
+            )
+        else:
+            c.status, c.detail = (
+                WARN,
+                "no chat template in GGUF metadata — chat UIs won't know the format",
+            )
         return c
     c.status, c.detail = WARN, "no tokenizer_config.json — chat UIs won't know the format"
+    return c
+
+
+def _runtime_hook_hits(value, *, depth: int = 0) -> list[str]:
+    """Find auto_map / trust_remote_code anywhere in a parsed JSON config."""
+    hits: list[str] = []
+    if depth > 64:
+        return hits
+    stack: list[tuple[object, int]] = [(value, depth)]
+    while stack:
+        node, d = stack.pop()
+        if d > 64:
+            continue
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == "auto_map":
+                    if v not in (None, {}, [], "", False):
+                        try:
+                            shown = json.dumps(v, ensure_ascii=True)
+                        except (TypeError, ValueError):
+                            shown = type(v).__name__
+                        hits.append(f"auto_map={shown[:120]}")
+                elif k == "trust_remote_code":
+                    active = (
+                        v is True
+                        or (isinstance(v, (int, float)) and not isinstance(v, bool) and v != 0)
+                        or (isinstance(v, str) and v.strip().lower() in ("true", "1", "yes", "on"))
+                    )
+                    if active:
+                        hits.append("trust_remote_code=true")
+                stack.append((v, d + 1))
+        elif isinstance(node, list):
+            for item in node:
+                stack.append((item, d + 1))
+    return hits
+
+
+def _check_runtime_hooks(files: list[dict], content: ContentLayout | None) -> Check:
+    """Flag config hooks that cause runtime import of repository code.
+
+    `auto_map` and `trust_remote_code` make a loader execute Python fetched
+    alongside the config, outside the model-weight safety argument a signature
+    covers. Failing closed here keeps signed manifests from laundering runtime
+    code; unavailable content is an honest skip.
+    """
+    c = Check("runtime-hooks", "No runtime-fetched code hooks (auto_map / trust_remote_code)")
+    if content is None:
+        c.status, c.detail = SKIP, "content not on disk"
+        return c
+    jsons = [f for f in files if Path(str(f.get("path", ""))).suffix.lower() == ".json"]
+    if not jsons:
+        c.status, c.detail = SKIP, "no JSON config files"
+        return c
+    found: list[str] = []
+    warnings: list[str] = []
+    scanned = 0
+    for f in jsons:
+        rel = str(f["path"])
+        try:
+            target = content.path_for(rel)
+        except (ValueError, fsutil.PathEscapeError) as e:
+            c.status, c.detail = FAIL, f"unsafe JSON path ({e})"
+            return c
+        try:
+            if target.stat().st_size > MAX_JSON_CHECK:
+                warnings.append(f"{rel}: too large to inspect")
+                continue
+            data = json.loads(target.read_text())
+        except (OSError, ValueError):
+            warnings.append(f"{rel}: unreadable")
+            continue
+        scanned += 1
+        for hit in _runtime_hook_hits(data):
+            found.append(f"{rel}: {hit}")
+    if found:
+        shown = "; ".join(found[:5])
+        if len(found) > 5:
+            shown += f" (+{len(found) - 5} more)"
+        c.status, c.detail = FAIL, f"runtime code hooks detected: {shown}"
+        return c
+    if warnings:
+        c.status, c.detail = WARN, "; ".join(warnings[:3])
+        return c
+    c.status, c.detail = PASS, f"{scanned} JSON config(s) scanned; no runtime code hooks"
     return c
 
 
@@ -979,6 +1623,7 @@ def run_checks(
     report.checks.extend(_check_deep_formats(files, content))
     report.add(_check_sizes(files, content))
     report.add(_check_chat_template(files, content))
+    report.add(_check_runtime_hooks(files, content))
     # Every signed hash, plus nothing unlisted inside the tree. This is the
     # check an endorsement asserts, and it used to live only in `get`, so
     # `verify --content` could report a clean sheet without reading a byte.

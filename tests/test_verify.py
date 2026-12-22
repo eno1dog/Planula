@@ -19,7 +19,7 @@ def pack(tmp_path):
     content.mkdir()
     (content / "config.json").write_text('{"architectures": ["LlamaForCausalLM"]}')
     (content / "model.gguf").write_bytes(
-        b"GGUF" + (2).to_bytes(4, "little") + (0).to_bytes(8, "little") * 2 + b"\x00" * 64
+        b"GGUF" + (2).to_bytes(4, "little") + (0).to_bytes(8, "little") * 2 + b"\x00" * 8
     )
     key = nacl.signing.SigningKey.generate()
     files = mf.build_file_entries(content, torrent_name="payload")
@@ -93,7 +93,7 @@ def _gguf_payload() -> bytes:
     import struct
 
     head = b"GGUF" + struct.pack("<I", 2) + struct.pack("<QQ", 0, 0)
-    return head + b"\x00" * 64
+    return head + b"\x00" * 8
 
 
 def _signed_manifest(

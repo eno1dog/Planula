@@ -26,11 +26,27 @@ def content(tmp_path):
 
     key = b"general.architecture"
     val = b"llama"
-    head = b"GGUF" + struct.pack("<I", 3) + struct.pack("<QQ", 0, 1)
+    name = b"tensor"
+    total = 1_200_000
+    head = b"GGUF" + struct.pack("<I", 3) + struct.pack("<QQ", 1, 1)
     head += (
         struct.pack("<Q", len(key)) + key + struct.pack("<I", 8) + struct.pack("<Q", len(val)) + val
     )
-    payload = head + b"\x77" * (1_200_000 - len(head))
+    record_len = 8 + len(name) + 4 + 8 + 4 + 8
+    data_start = (len(head) + record_len + 31) // 32 * 32
+    data_len = total - data_start
+    assert data_len % 32 == 0
+    head += (
+        struct.pack("<Q", len(name))
+        + name
+        + struct.pack("<I", 1)
+        + struct.pack("<Q", data_len)
+        + struct.pack("<i", 24)  # I8
+        + struct.pack("<Q", 0)
+    )
+    head += b"\x00" * (-len(head) % 32)
+    payload = head + b"\x77" * data_len
+    assert len(payload) == total
     (d / "model.gguf").write_bytes(payload)
     return d
 

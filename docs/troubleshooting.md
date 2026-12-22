@@ -206,6 +206,25 @@ manifest. The bytes are not installed.
   re-`get` is not necessarily a full re-download.
 - If it fails again from multiple sources, the manifest or the payload is wrong.
   Report it; that is a supply-chain issue, not a slow download.
+- If `gguf-format` fails with `trailing bytes`, `non-zero … padding`, or an
+  offset error, the file is not a canonical GGUF: it may be truncated, contain
+  hidden data between tensors, or carry an appended script/archive/polyglot.
+  Re-download from a verified source; do not load it with a GGUF runtime.
+
+## `chat-template` or `runtime-hooks` failed
+
+- **`malicious chat template in ...`** — the template in `tokenizer_config.json`,
+  a standalone `chat_template.jinja`/`.json` file, or GGUF metadata contains a
+  shell/PowerShell dropper, a Jinja SSTI gadget, an agent-hijack directive,
+  hidden Unicode, or an external image beacon. Do not render it in a chat UI.
+- **`runtime code hooks detected: ... auto_map=...` /
+  `trust_remote_code=true`** — a JSON config asks the loader to fetch and run
+  Python from the repository. The signature covers the model files, not that
+  code. Fail by default; `--allow-check-failures` is for debugging only.
+- **`chat-template` warned about a missing template** — advisory: the model may
+  still load, but a chat UI will not know the expected message format.
+- **`runtime-hooks` warned `too large to inspect` / `unreadable`** — the config
+  could not be checked, so the report does not claim it was clean.
 
 ## Web UI returns 401 or refuses to publish
 

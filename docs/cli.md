@@ -207,6 +207,13 @@ from `--catalog`; no peer or swarm is needed.
 | `--accept-new-key` | off | Accept a changed publisher key (rotation). `verify` runs the same pin check as `get`, so a substituted key fails here too. |
 | `--no-pin` | off | Do not read or write the pin store: check the signature and expiry only. A valid signature by a different key passes and rollback memory is not consulted; for audit hosts. |
 
+Deep checks include streaming GGUF structural validation (rejecting malformed
+metadata/tensors, wrong quantization block sizes, gaps, non-zero padding, and
+trailing payloads), chat-template scanning in tokenizer configs, standalone
+`.jinja` templates and GGUF metadata, and runtime code-hook detection for
+`auto_map` / `trust_remote_code`. A missing template warns; malicious template
+content or active runtime hooks fail the pack.
+
 For a local target with `--manifest`, the directory may be either the download
 root containing `<torrent-name>/…` (the manifest's paths) or the payload
 directory itself, where the single wrapper directory is stripped safely. Local
