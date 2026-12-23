@@ -188,10 +188,11 @@ valid, newer release, or contact the publisher.
 
 ## `refusing exec-risk file`
 
-The payload contains a pickle-family file (`.bin`, `.pt`, `.pkl`, …), which can
-execute code when loaded. Planula refuses by default. `--allow-pickle` exists
-for people who understand the payload; it is not a fix for a model you do not
-trust.
+The payload contains an executable-risk file: a pickle-family file (`.bin`,
+`.pt`, `.pkl`, …), shipped source/script (`.py`, `.sh`, `.ps1`, …), or native
+binary/archive (`.so`, `.exe`, `.whl`, …), any of which can execute code when
+loaded or imported. Planula refuses by default. `--allow-pickle` exists for
+people who understand the payload; it is not a fix for a model you do not trust.
 
 Prefer a safetensors or GGUF release. If none exists, treat the download as
 running untrusted code.
@@ -210,13 +211,24 @@ manifest. The bytes are not installed.
   offset error, the file is not a canonical GGUF: it may be truncated, contain
   hidden data between tensors, or carry an appended script/archive/polyglot.
   Re-download from a verified source; do not load it with a GGUF runtime.
+- If `content-magic` fails, a file contains executable/archive/pickle/script
+  magic, or a GGUF/safetensors container renamed to skip its structural check.
+  Rename it to its real extension and fix the source pack; do not extract or
+  run it.
+- If `safetensors-format` fails on shape/dtype/offset math or gaps, the header
+  and data area disagree — likely a hostile or broken header. Re-download from
+  a verified source.
+- If `json-format` fails with `duplicate JSON key` or `nesting`, the config is
+  ambiguous or a recursion bomb; do not trust a loader's reading of it.
 
 ## `chat-template` or `runtime-hooks` failed
 
-- **`malicious chat template in ...`** — the template in `tokenizer_config.json`,
-  a standalone `chat_template.jinja`/`.json` file, or GGUF metadata contains a
-  shell/PowerShell dropper, a Jinja SSTI gadget, an agent-hijack directive,
-  hidden Unicode, or an external image beacon. Do not render it in a chat UI.
+- **`malicious chat template in ...`** — a template in any `*chat_template*`
+  JSON key (or referenced path), standalone template file, or GGUF metadata
+  contains a dunder/SSTI gadget, unknown Jinja call/filter/tag, shell or
+  PowerShell dropper, agent-hijack directive, obfuscated/encoded payload, hidden
+  Unicode, active HTML, or external URL/beacon. Non-string template values or
+  unsafe path references also fail. Do not render it in a chat UI.
 - **`runtime code hooks detected: ... auto_map=...` /
   `trust_remote_code=true`** — a JSON config asks the loader to fetch and run
   Python from the repository. The signature covers the model files, not that
@@ -225,6 +237,9 @@ manifest. The bytes are not installed.
   still load, but a chat UI will not know the expected message format.
 - **`runtime-hooks` warned `too large to inspect` / `unreadable`** — the config
   could not be checked, so the report does not claim it was clean.
+- **`content-magic` failed on an executable/archive/script** — the payload
+  ships a file that should never be in a model pack. Do not chmod, extract or
+  run it.
 
 ## Web UI returns 401 or refuses to publish
 

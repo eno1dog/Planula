@@ -921,7 +921,7 @@ def _request(
 
     opener = urllib.request.build_opener(NoRedirect)
     with opener.open(req, timeout=timeout) as resp:
-        return json.loads(resp.read())
+        return fsutil.loads_json(resp.read())
 
 
 def ping(base_url: str | None = None) -> dict | None:

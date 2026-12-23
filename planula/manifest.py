@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -115,6 +114,44 @@ EXEC_RISK_EXTENSIONS = {
     ".keras",
     ".model",
     ".sav",
+    # Source and native executable formats are code even when they do not use
+    # a pickle container. A model repo has no need to ship these beside weights,
+    # and a loader that imports a sibling module would otherwise execute them
+    # outside the signature's safety argument.
+    ".py",
+    ".pyw",
+    ".pyc",
+    ".pyo",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".ps1",
+    ".psm1",
+    ".bat",
+    ".cmd",
+    ".vbs",
+    ".vbe",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".wsf",
+    ".hta",
+    ".scr",
+    ".com",
+    ".exe",
+    ".msi",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".jar",
+    ".class",
+    ".war",
+    ".whl",
+    ".egg",
+    ".applescript",
+    ".scpt",
+    ".workflow",
+    ".command",
 }
 
 # Protocol-level license gate (reference: docs/reference/02 §4, mt PROTOCOL.md)
@@ -646,15 +683,6 @@ def verify_directory(dir_path: Path, manifest: dict, *, allow_extra: bool = Fals
     return ContentLayout.local(Path(dir_path)).verify_files(manifest, allow_extra=allow_extra)
 
 
-def _no_dup_keys(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ManifestError(f"duplicate JSON key {key!r} in manifest")
-        out[key] = value
-    return out
-
-
 def loads_manifest(text: str) -> dict:
     """Parse manifest JSON, rejecting duplicate keys (RFC 8785 forbids them).
 
@@ -662,7 +690,12 @@ def loads_manifest(text: str) -> dict:
     the same bytes were two different signed documents depending on which path
     read them — a cross-verifier divergence, not a style issue.
     """
-    return json.loads(text, object_pairs_hook=_no_dup_keys)
+    try:
+        return fsutil.loads_json(text)
+    except fsutil.DuplicateJsonKeyError as e:
+        raise ManifestError(f"{e} in manifest") from e
+    except ValueError as e:
+        raise ManifestError(f"manifest is not valid JSON: {e}") from e
 
 
 def load_manifest(path: Path) -> dict:

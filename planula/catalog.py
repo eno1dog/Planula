@@ -14,7 +14,6 @@ Revocation is checked at get/verify time against the catalog's revoked.json.
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -107,7 +106,7 @@ def load_index(catalog_source: str) -> dict:
         path = p if p.name == INDEX_NAME else p / INDEX_NAME
         text = _read(str(path))
     try:
-        index = json.loads(text)
+        index = fsutil.loads_json(text)
     except ValueError as e:
         raise CatalogError(f"catalog index is not valid JSON: {e}") from e
     if not isinstance(index, dict):
@@ -128,7 +127,7 @@ def _parse_revoked(text: str, *, source: str) -> list[dict]:
     a refusal — a half-understood revocation list is not a safe input.
     """
     try:
-        data = json.loads(text)
+        data = fsutil.loads_json(text)
     except ValueError as e:
         raise CatalogError(
             f"revocation list {source} is not valid JSON ({e}) — refusing to continue "
@@ -191,7 +190,7 @@ def _remember_revocations(source_key: str, entries: list[dict]) -> list[dict]:
     """
     path = current_home() / REVOCATION_MEMORY
     try:
-        data = json.loads(path.read_text())
+        data = fsutil.loads_json(path.read_text())
     except (OSError, ValueError):
         data = {}
     if not isinstance(data, dict):
@@ -450,7 +449,7 @@ def _refuse_a_failing_report(raw: bytes, safe_name: str, manifest: dict) -> None
     shipped beside the manifest made the failure a dead letter.
     """
     try:
-        report = json.loads(raw)
+        report = fsutil.loads_json(raw)
     except ValueError:
         return
     if not isinstance(report, dict):
@@ -522,7 +521,7 @@ def add(catalog_dir: Path, packed_dir: Path, *, replace: bool = False) -> dict:
     dest = catalog_dir / entry["manifestPath"]
     if dest.is_file():
         try:
-            old_manifest = json.loads(dest.read_text())
+            old_manifest = fsutil.loads_json(dest.read_text())
         except ValueError:
             old_manifest = None
         old_revision = old_manifest.get("revision") if isinstance(old_manifest, dict) else None

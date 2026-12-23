@@ -27,7 +27,6 @@ import http.client
 import http.server
 import io
 import ipaddress
-import json
 import os
 import socket
 import struct
@@ -36,6 +35,8 @@ import threading
 import time
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
+
+from . import fsutil
 
 MAX_JSON_BYTES = 1 << 20  # 1 MiB is far more than any control request needs
 MAX_INDEX_BYTES = 32 << 20
@@ -174,7 +175,7 @@ def read_json(handler, limit: int = MAX_JSON_BYTES) -> dict:
     raw = handler.rfile.read(n) if n else b""
     if not raw:
         return {}
-    data = json.loads(raw)
+    data = fsutil.loads_json(raw)
     if not isinstance(data, dict):
         raise ValueError("request body must be a JSON object")
     return data

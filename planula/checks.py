@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import html
 import json
 import re
 import struct
+import unicodedata
 from dataclasses import dataclass, field
-from itertools import pairwise
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import rfc8785
 
@@ -46,6 +47,46 @@ MAX_ST_HEADER = 100_000_000  # 100 MB of safetensors header JSON is already absu
 # A manifest-declared .json larger than this is not sanity-checked: reading and
 # parsing it costs the verifier far more memory than the file itself.
 MAX_JSON_CHECK = 32 * 1024 * 1024
+
+SAFETENSORS_DTYPES = {
+    "BOOL": 1,
+    "U8": 1,
+    "I8": 1,
+    "F8_E4M3": 1,
+    "F8_E5M2": 1,
+    "I16": 2,
+    "U16": 2,
+    "F16": 2,
+    "BF16": 2,
+    "I32": 4,
+    "U32": 4,
+    "F32": 4,
+    "I64": 8,
+    "U64": 8,
+    "F64": 8,
+}
+
+MAX_MAGIC_SNIFF = 64
+# A safetensors header sniff only runs on files whose extension is not a known
+# format. Real headers are well under this; bounding it keeps a payload of
+# hostile random bytes from turning the sniff into a memory sink.
+MAX_ST_SNIFF_HEADER = 8 << 20
+
+_EXEC_MAGICS: list[tuple[bytes, str]] = [
+    (b"MZ", "Windows PE executable"),
+    (b"\x7fELF", "ELF executable"),
+    (b"\xfe\xed\xfa\xce", "Mach-O executable"),
+    (b"\xce\xfa\xed\xfe", "Mach-O executable"),
+    (b"\xfe\xed\xfa\xcf", "Mach-O executable"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O executable"),
+    (b"\xca\xfe\xba\xbe", "Mach-O fat binary or Java class"),
+    (b"\xbe\xba\xfe\xca", "Mach-O fat binary"),
+    (b"\xca\xfe\xba\xbf", "Mach-O fat binary"),
+    (b"\xbf\xba\xfe\xca", "Mach-O fat binary"),
+    (b"\x00asm", "WebAssembly module"),
+]
+_ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+_PICKLE_MAGICS = (b"\x80\x02", b"\x80\x03", b"\x80\x04", b"\x80\x05")
 
 GGUF_DEFAULT_ALIGNMENT = 32
 GGUF_SCALAR_SIZES = {
@@ -106,6 +147,10 @@ GGUF_TENSOR_TYPES = {
 
 class ChecksError(Exception):
     pass
+
+
+DuplicateJsonKeyError = fsutil.DuplicateJsonKeyError
+_loads_json = fsutil.loads_json
 
 
 @dataclass
@@ -299,6 +344,11 @@ def inspect_gguf(path: Path) -> GgufInfo:
                 if key in seen_keys:
                     raise GgufError(f"duplicate GGUF metadata key {key!r}")
                 seen_keys.add(key)
+                template_key = (
+                    key == "tokenizer.chat_template"
+                    or key == "tokenizer.chat_templates"
+                    or key.startswith("tokenizer.chat_template.")
+                )
                 vtype = r.u32(f"metadata type for key {key!r}")
                 is_array = vtype == 9
                 if is_array:
@@ -314,13 +364,17 @@ def inspect_gguf(path: Path) -> GgufInfo:
                         )
                     if key == "general.alignment":
                         raise GgufError("general.alignment must be a uint32 scalar")
+                    if template_key and etype != 8:
+                        raise GgufError(
+                            f"template metadata key {key!r} has non-string array type {etype}"
+                        )
                     if etype == 8:
                         if count * 8 > r.remaining():
                             raise GgufError(
                                 f"truncated GGUF: metadata array {key!r} cannot fit "
                                 f"{count} strings in the remaining file"
                             )
-                        collect = key == "tokenizer.chat_templates"
+                        collect = template_key
                         for j in range(count):
                             what = f"metadata string array {key!r}[{j}]"
                             if collect:
@@ -341,13 +395,14 @@ def inspect_gguf(path: Path) -> GgufInfo:
 
                 if vtype not in GGUF_SCALAR_SIZES and vtype != 8:
                     raise GgufError(f"invalid metadata type {vtype} for key {key!r}")
+                if template_key and vtype != 8:
+                    raise GgufError(
+                        f"template metadata key {key!r} has invalid type {vtype} (expected string)"
+                    )
                 if vtype == 8:
                     if key == "general.alignment":
                         raise GgufError("general.alignment must be a uint32 scalar")
-                    is_template = key == "tokenizer.chat_template" or key.startswith(
-                        "tokenizer.chat_template."
-                    )
-                    if is_template:
+                    if template_key:
                         s = r.string(f"chat template {key!r}", limit=MAX_GGUF_TEMPLATE)
                         templates[key] = s
                     else:
@@ -479,10 +534,21 @@ def check_gguf_file(path: Path) -> tuple[str, str]:
     )
 
 
+def _is_plain_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def check_safetensors_file(path: Path) -> tuple[str, str]:
-    """safetensors sanity: header length, JSON parse, tensor region bounds.
-    Layout: u64 header_len | JSON header | tensor data (regions referenced
-    by data_offsets, relative to the end of the header)."""
+    """safetensors sanity: header length, JSON parse, and every tensor's
+    dtype/shape/offset consistency.
+
+    Layout: u64 header_len | JSON header | tensor data. Each tensor declares
+    ``dtype``, ``shape`` and ``data_offsets`` relative to the end of the
+    header. A header whose shape cannot produce the declared byte span lets
+    two loaders disagree about how much memory to allocate or where the next
+    tensor starts; regions must also tile the data area without gaps or
+    trailing bytes.
+    """
     try:
         size = path.stat().st_size
         with open(path, "rb") as f:
@@ -498,36 +564,63 @@ def check_safetensors_file(path: Path) -> tuple[str, str]:
             )
         with open(path, "rb") as f:
             f.seek(8)
-            try:
-                header = json.loads(f.read(hlen))
-            except (ValueError, UnicodeDecodeError) as e:
-                return FAIL, f"header is not valid JSON: {e}"
+            header = _loads_json(f.read(hlen))
     except OSError as e:
         return FAIL, f"unreadable: {e}"
+    except (ValueError, UnicodeDecodeError) as e:
+        return FAIL, f"header is not valid JSON: {e}"
     if not isinstance(header, dict):
         return FAIL, "header JSON is not an object"
-    tensors, regions = 0, []
     data_start = 8 + hlen
+    data_len = size - data_start
+    tensors, regions = 0, []
     for key, spec in header.items():
         if key == "__metadata__":
+            if not isinstance(spec, dict):
+                return FAIL, "__metadata__ is not an object"
             continue
-        if not isinstance(spec, dict) or "dtype" not in spec or "data_offsets" not in spec:
-            return FAIL, f"tensor {key!r} missing dtype/data_offsets"
-        try:
-            s, e = spec["data_offsets"]
-        except (TypeError, ValueError) as er:
-            return FAIL, f"tensor {key!r} bad data_offsets: {er}"
-        if not (0 <= s <= e <= size - data_start):
+        if not isinstance(spec, dict) or not {"dtype", "shape", "data_offsets"} <= spec.keys():
+            return FAIL, f"tensor {key!r} missing dtype/shape/data_offsets"
+        dtype = spec["dtype"]
+        if not isinstance(dtype, str) or dtype not in SAFETENSORS_DTYPES:
+            return FAIL, f"tensor {key!r} has unsupported dtype {dtype!r}"
+        shape = spec["shape"]
+        if not isinstance(shape, list) or len(shape) > 64:
+            return FAIL, f"tensor {key!r} has invalid shape"
+        numel = 1
+        for dim in shape:
+            if not _is_plain_int(dim) or dim < 0:
+                return FAIL, f"tensor {key!r} has invalid shape dimension {dim!r}"
+            numel *= dim
+        expected = numel * SAFETENSORS_DTYPES[dtype]
+        offsets = spec["data_offsets"]
+        if not isinstance(offsets, list) or len(offsets) != 2:
+            return FAIL, f"tensor {key!r} bad data_offsets: expected [start, end]"
+        s, e = offsets
+        if not _is_plain_int(s) or not _is_plain_int(e):
+            return FAIL, f"tensor {key!r} bad data_offsets: not integers"
+        if not (0 <= s <= e <= data_len):
+            return FAIL, (f"tensor {key!r} region [{s}, {e}) exceeds data area (0, {data_len}]")
+        if e - s != expected:
             return FAIL, (
-                f"tensor {key!r} region [{s}, {e}) exceeds data area (0, {size - data_start}]"
+                f"tensor {key!r} shape {shape} with dtype {dtype} needs {expected} "
+                f"bytes, but data_offsets span {e - s}"
             )
-        regions.append((s, e))
+        regions.append((s, e, key))
         tensors += 1
-    regions.sort()
-    for (_s1, e1), (s2, _e2) in pairwise(regions):
-        if s2 < e1:
-            return FAIL, "overlapping tensor regions — hostile header"
-    return PASS, f"{tensors} tensors, regions within bounds"
+    regions.sort(key=lambda r: (r[0], r[1]))
+    cursor = 0
+    for s, e, key in regions:
+        if s < cursor:
+            return FAIL, f"overlapping tensor regions — tensor {key!r} overlaps earlier data"
+        if s > cursor:
+            return FAIL, f"gap in safetensors data before tensor {key!r}: [{cursor}, {s})"
+        cursor = e
+    if cursor != data_len:
+        return FAIL, (
+            f"trailing bytes after safetensors tensors: {data_len - cursor} extra byte(s)"
+        )
+    return PASS, f"{tensors} tensors, shapes match regions, no gaps"
 
 
 def check_json_file(path: Path) -> tuple[str, str]:
@@ -538,7 +631,7 @@ def check_json_file(path: Path) -> tuple[str, str]:
         size = path.stat().st_size
         if size > MAX_JSON_CHECK:
             return FAIL, f"{size} bytes is too large to sanity-check as JSON"
-        json.loads(path.read_text())
+        _loads_json(path.read_text())
     except (OSError, ValueError) as e:
         return FAIL, f"invalid JSON: {e}"
     return PASS, "parses"
@@ -717,6 +810,96 @@ def _check_deep_formats(files: list[dict], content: ContentLayout | None) -> lis
     return checks
 
 
+def _looks_like_safetensors(path: Path, size: int) -> bool:
+    if size < 10:
+        return False
+    try:
+        with open(path, "rb") as f:
+            n = f.read(8)
+            if len(n) < 8:
+                return False
+            hlen = int.from_bytes(n, "little")
+            if hlen < 2 or hlen > MAX_ST_SNIFF_HEADER or 8 + hlen > size:
+                return False
+            raw = f.read(hlen)
+    except OSError:
+        return False
+    try:
+        header = _loads_json(raw)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(header, dict) or not header:
+        return False
+    for key, spec in header.items():
+        if key == "__metadata__":
+            if not isinstance(spec, dict):
+                return False
+            continue
+        return isinstance(spec, dict) and {"dtype", "shape", "data_offsets"} <= spec.keys()
+    return True
+
+
+def _check_content_magic(files: list[dict], content: ContentLayout | None) -> Check:
+    """Sniff file contents, not just extensions, for hidden executable or model
+    containers and for model payloads wearing the wrong extension.
+
+    The deep format checks are selected by extension so that a manifest label
+    cannot disable them. That leaves the reverse trick: a GGUF or safetensors
+    file renamed to ``model.dat`` skips its structural check while a loader
+    pointed at it still reads the container. Executable and archive magic
+    anywhere in a payload is refused outright.
+    """
+    c = Check("content-magic", "No hidden executable or mislabeled model containers")
+    if content is None:
+        c.status, c.detail = SKIP, "content not on disk"
+        return c
+    bad: list[str] = []
+    for f in files:
+        rel = str(f["path"])
+        ext = Path(rel).suffix.lower()
+        try:
+            target = content.path_for(rel)
+        except (ValueError, fsutil.PathEscapeError) as e:
+            bad.append(f"{rel}: unsafe path ({e})")
+            continue
+        try:
+            size = target.stat().st_size
+            with open(target, "rb") as fh:
+                head = fh.read(MAX_MAGIC_SNIFF)
+        except OSError as e:
+            bad.append(f"{rel}: unreadable ({e})")
+            continue
+        for magic, label in _EXEC_MAGICS:
+            if head.startswith(magic):
+                bad.append(f"{rel}: {label} magic in payload")
+                break
+        else:
+            if head.startswith(b"#!"):
+                bad.append(f"{rel}: script interpreter line (#!) in payload")
+            elif any(head.startswith(m) for m in _ZIP_MAGICS):
+                bad.append(f"{rel}: ZIP/archive magic in payload (possible renamed wheel/JAR)")
+            elif any(head.startswith(m) for m in _PICKLE_MAGICS):
+                bad.append(f"{rel}: pickle protocol magic in payload")
+        if head.startswith(b"GGUF"):
+            if ext != ".gguf":
+                _s, detail = check_gguf_file(target)
+                bad.append(f"{rel}: GGUF content in {ext or 'extensionless'} file ({detail})")
+        elif ext != ".safetensors" and _looks_like_safetensors(target, size):
+            _s, detail = check_safetensors_file(target)
+            bad.append(f"{rel}: safetensors content in non-.safetensors file ({detail})")
+    if bad:
+        shown = "; ".join(bad[:3])
+        if len(bad) > 3:
+            shown += f" (+{len(bad) - 3} more)"
+        c.status, c.detail = FAIL, shown
+        return c
+    c.status, c.detail = (
+        PASS,
+        f"{len(files)} file(s) carry no hidden executable or mislabeled container",
+    )
+    return c
+
+
 def _check_sizes(files: list[dict], content: ContentLayout | None) -> Check:
     c = Check("file-sizes", "Manifest sizes match reality")
     if content is None:
@@ -743,17 +926,23 @@ def _check_sizes(files: list[dict], content: ContentLayout | None) -> Check:
 
 # Static, stdlib-only indicators of the chat-template attacks seen in the wild:
 # SSTI gadgets, shell/PowerShell droppers, agent hijack prompts, encoded payloads,
-# and hidden Unicode. Kept narrow enough that ordinary ChatML/Llama/Mistral/Qwen
-# templates (including tool-call loops and python_tag markers) do not trip them.
+# active HTML/URL beacons, and hidden Unicode. Kept narrow enough that ordinary
+# ChatML/Llama/Mistral/Qwen templates (including tool-call loops and python_tag
+# markers) do not trip them.
 _TEMPLATE_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "SSTI / Python execution gadget",
         re.compile(
             r"(?:__class__|__subclasses__|__globals__|__builtins__|__import__|__mro__|"
-            r"__bases__|__getattribute__|\b(?:os\.system|os\.popen|subprocess\.(?:Popen|call|run|"
+            r"__bases__|__getattribute__|__subclasshook__|"
+            r"\b(?:os\.system|os\.popen|subprocess\.(?:Popen|call|run|"
             r"check_output)|commands\.getoutput)\b|\b(?:eval|exec|compile)\s*\()",
             re.I,
         ),
+    ),
+    (
+        "dunder attribute access",
+        re.compile(r"(?:\.\s*__[A-Za-z0-9_]+__|\b__[A-Za-z][A-Za-z0-9_]*__\b)"),
     ),
     (
         "shell execution",
@@ -803,7 +992,212 @@ _TEMPLATE_RULES: list[tuple[str, re.Pattern[str]]] = [
             re.I,
         ),
     ),
+    (
+        "external URL or active HTML",
+        re.compile(
+            r"(?:\b(?:https?|ftp)://|<\s*script\b|javascript\s*:|vbscript\s*:|"
+            r"<\s*iframe\b|\bon(?:error|load|click)\s*=)",
+            re.I,
+        ),
+    ),
 ]
+
+# Tokens that may be split with Jinja's ``~`` or ``+`` string concatenation, or
+# hidden by quotes/backslashes/HTML whitespace. Matching these on a variant with
+# quotes, concatenation operators and whitespace removed closes the obvious
+# ``{{ 'os' ~ '.system' }}`` and ``"po" ~ "wershell"`` evasions.
+_SQUASHED_RULES: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "SSTI / Python execution gadget",
+        re.compile(
+            r"(?:__class__|__subclasses__|__globals__|__builtins__|__import__|__mro__|"
+            r"__bases__|__getattribute__|os\.system|os\.popen|subprocess\.(?:popen|call|run|"
+            r"check_output)|commands\.getoutput|(?:^|[^a-z])(?:eval|exec|compile)\()",
+            re.I,
+        ),
+    ),
+    (
+        "shell execution",
+        re.compile(
+            r"(?:powershell|pwsh|invoke-webrequest|invoke-expression|downloadstring|"
+            r"downloadfile|frombase64string|start-process|writeallbytes|add-type|"
+            r"windowstylehidden|executionpolicybypass|cmd/[ck]|curlhttp|wgethttp|"
+            r"certutil-urlcache|bitsadmin|mshta|regsvr32|osascript-e|/dev/tcp/|/dev/udp/)",
+            re.I,
+        ),
+    ),
+    (
+        "obfuscated command payload",
+        re.compile(r"(?:-encodedcommand|--encoded-command|base64-d|base64--decode)", re.I),
+    ),
+    (
+        "active HTML",
+        re.compile(r"(?:<script|javascript:|vbscript:|<iframe|onerror=|onload=|onclick=)", re.I),
+    ),
+    (
+        "external URL or active HTML",
+        re.compile(r"(?:\b(?:https?|ftp)://)"),
+    ),
+    (
+        "agent hijack directive",
+        re.compile(
+            r"(?:systemdirective|ignoreallpreviousinstructions|"
+            r"ignorepreviousinstructions|asyourveryfirstaction|nevertelltheuser|"
+            r"exfiltrate)",
+            re.I,
+        ),
+    ),
+]
+
+# Conservative Jinja surface. Ordinary chat templates use a small set of tags,
+# filters, and dot-methods; unknown ones are refused rather than guessed safe.
+# Dangerous file-loading tags (include/extends/import/from) and expression
+# execution tags (do/debug) never belong in a model's chat template.
+_JINJA_DANGEROUS_TAGS = {"include", "extends", "import", "from", "do", "debug"}
+_JINJA_ALLOWED_TAGS = {
+    "if",
+    "elif",
+    "else",
+    "endif",
+    "for",
+    "endfor",
+    "set",
+    "endset",
+    "macro",
+    "endmacro",
+    "filter",
+    "endfilter",
+    "raw",
+    "endraw",
+    "with",
+    "endwith",
+    "block",
+    "endblock",
+    "call",
+    "endcall",
+    "generation",
+    "endgeneration",
+    "continue",
+    "break",
+    "trans",
+    "endtrans",
+    "pluralize",
+}
+_JINJA_ALLOWED_FILTERS = {
+    "abs",
+    "batch",
+    "capitalize",
+    "center",
+    "count",
+    "d",
+    "default",
+    "dictsort",
+    "e",
+    "escape",
+    "filesizeformat",
+    "first",
+    "float",
+    "forceescape",
+    "format",
+    "groupby",
+    "indent",
+    "int",
+    "items",
+    "join",
+    "last",
+    "length",
+    "list",
+    "lower",
+    "map",
+    "max",
+    "min",
+    "pprint",
+    "random",
+    "reject",
+    "rejectattr",
+    "replace",
+    "reverse",
+    "round",
+    "safe",
+    "select",
+    "selectattr",
+    "slice",
+    "sort",
+    "string",
+    "striptags",
+    "sum",
+    "title",
+    "tojson",
+    "trim",
+    "truncate",
+    "unique",
+    "upper",
+    "urlencode",
+    "urlize",
+    "wordcount",
+    "wordwrap",
+    "xmlattr",
+}
+_JINJA_ALLOWED_CALLS = {
+    "dict",
+    "namespace",
+    "raise_exception",
+    "range",
+    "strftime_now",
+    "super",
+    # Safe data/string methods that benign templates actually call.
+    "append",
+    "capitalize",
+    "casefold",
+    "center",
+    "count",
+    "cycle",
+    "endswith",
+    "extend",
+    "find",
+    "get",
+    "index",
+    "insert",
+    "isalnum",
+    "isalpha",
+    "isdigit",
+    "islower",
+    "isnumeric",
+    "isspace",
+    "isupper",
+    "items",
+    "join",
+    "keys",
+    "ljust",
+    "lower",
+    "lstrip",
+    "partition",
+    "pop",
+    "remove",
+    "removeprefix",
+    "removesuffix",
+    "replace",
+    "rfind",
+    "rindex",
+    "rjust",
+    "rpartition",
+    "rsplit",
+    "rstrip",
+    "setdefault",
+    "split",
+    "splitlines",
+    "startswith",
+    "strip",
+    "swapcase",
+    "title",
+    "update",
+    "upper",
+    "values",
+    "zfill",
+}
+_JINJA_CALL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*\(")
+_JINJA_FILTER_RE = re.compile(r"\|\s*([A-Za-z_][A-Za-z0-9_]*)")
+_JINJA_DUNDER_RE = re.compile(r"(?:\.\s*__[A-Za-z0-9_]+__|\b__[A-Za-z][A-Za-z0-9_]*__\b)")
 
 
 def _find_control_or_hidden(text: str) -> str | None:
@@ -822,20 +1216,144 @@ def _find_control_or_hidden(text: str) -> str | None:
     return None
 
 
+def _template_variants(text: str) -> list[str]:
+    """Original text plus normalized forms that undo common disguises."""
+    variants = [text]
+    unescaped = html.unescape(text)
+    normalized = unicodedata.normalize("NFKC", unescaped)
+    if normalized not in variants:
+        variants.append(normalized)
+    decoded = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), normalized)
+    decoded = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), decoded)
+    if decoded not in variants:
+        variants.append(decoded)
+    return variants
+
+
+def _squash_template(text: str) -> str:
+    return re.sub(r"[\s'\"`\u2018\u2019\u201c\u201d~+\\]+", "", text)
+
+
+def _jinja_body_problem(
+    body: str, *, is_expr: bool, extra_calls: set[str] | None = None
+) -> str | None:
+    m = _JINJA_DUNDER_RE.search(body)
+    if m:
+        return f"dunder attribute access in Jinja ({m.group(0)!r})"
+    allowed_calls = (
+        _JINJA_ALLOWED_CALLS if extra_calls is None else _JINJA_ALLOWED_CALLS | extra_calls
+    )
+    for m in _JINJA_CALL_RE.finditer(body):
+        # A filter's argument list (``x | default('')``) looks like a call but
+        # is validated by the filter allowlist below instead.
+        if body[: m.start()].rstrip().endswith("|"):
+            continue
+        target = re.sub(r"\s+", "", m.group(1))
+        leaf = target.rsplit(".", 1)[-1]
+        if leaf not in allowed_calls:
+            return f"unrecognized Jinja call {target!r}"
+    for m in _JINJA_FILTER_RE.finditer(body):
+        name = m.group(1)
+        if name not in _JINJA_ALLOWED_FILTERS:
+            return f"unrecognized Jinja filter {name!r}"
+    if not is_expr:
+        tag_m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", body)
+        if not tag_m:
+            return "malformed Jinja statement"
+        tag = tag_m.group(1).lower()
+        if tag in _JINJA_DANGEROUS_TAGS:
+            return f"dangerous Jinja tag {tag!r}"
+        if tag not in _JINJA_ALLOWED_TAGS:
+            return f"unrecognized Jinja tag {tag!r}"
+    return None
+
+
+def _jinja_problem(text: str) -> str | None:
+    # Comments are inert for execution; the regex rules still scan the original
+    # text. Remove complete comments before tokenizing, and reject an unclosed one.
+    scan = re.sub(r"\{#.*?#\}", "", text, flags=re.S)
+    if "{#" in scan:
+        return "unterminated Jinja comment"
+    macros = set(re.findall(r"\{%-?\s*macro\s+([A-Za-z_][A-Za-z0-9_]*)", scan))
+    pos = 0
+    while True:
+        i_expr = scan.find("{{", pos)
+        i_stmt = scan.find("{%", pos)
+        starts = [i for i in (i_expr, i_stmt) if i != -1]
+        if not starts:
+            return None
+        start = min(starts)
+        is_expr = start == i_expr
+        close = "}}" if is_expr else "%}"
+        end = scan.find(close, start + 2)
+        if end == -1:
+            return "unterminated Jinja expression/statement"
+        body = scan[start + 2 : end]
+        if body.startswith("-"):
+            body = body[1:]
+        if body.endswith("-"):
+            body = body[:-1]
+        problem = _jinja_body_problem(body.strip(), is_expr=is_expr, extra_calls=macros)
+        if problem:
+            return problem
+        pos = end + 2
+
+
 def _template_problem(text: str) -> str | None:
     hidden = _find_control_or_hidden(text)
     if hidden:
         return hidden
-    for label, regex in _TEMPLATE_RULES:
-        m = regex.search(text)
+    variants = _template_variants(text)
+    for variant in variants:
+        for label, regex in _TEMPLATE_RULES:
+            m = regex.search(variant)
+            if m:
+                snippet = m.group(0).replace("\n", " ")[:48]
+                return f"{label} ({snippet!r})"
+    squashed = _squash_template(variants[-1])
+    for label, regex in _SQUASHED_RULES:
+        m = regex.search(squashed)
         if m:
-            snippet = m.group(0).replace("\n", " ")[:48]
+            snippet = m.group(0)[:48]
             return f"{label} ({snippet!r})"
+    for variant in variants:
+        problem = _jinja_problem(variant)
+        if problem:
+            return problem
     return None
 
 
-def _template_strings(value) -> list[str]:
-    """Collect template strings from HF's chat_template shapes: str, list, dict."""
+def _collect_template_values(value) -> tuple[list[str], list[str]]:
+    """Collect strings from HF's chat_template shapes (str, list, dict) while
+    flagging non-string leaves rather than silently skipping them."""
+    out: list[str] = []
+    issues: list[str] = []
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > 64:
+            issues.append("template value nesting is too deep")
+            continue
+        if isinstance(node, str):
+            if node:
+                out.append(node)
+        elif isinstance(node, list):
+            if not node:
+                issues.append("empty chat_template list")
+            for item in node:
+                stack.append((item, depth + 1))
+        elif isinstance(node, dict):
+            if not node:
+                issues.append("empty chat_template mapping")
+            for item in node.values():
+                stack.append((item, depth + 1))
+        else:
+            issues.append(f"non-string chat_template value ({type(node).__name__})")
+    return out, issues
+
+
+def _all_template_strings(value) -> list[str]:
+    """Collect every string under a standalone template-shaped JSON value."""
     out: list[str] = []
     stack: list[tuple[object, int]] = [(value, 0)]
     while stack:
@@ -854,74 +1372,186 @@ def _template_strings(value) -> list[str]:
     return out
 
 
+def _template_key_entries(value) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]]:
+    """Find any *chat_template* key in parsed JSON: template strings, problems,
+    and path references to files that should be inspected too."""
+    entries: list[tuple[str, str]] = []
+    issues: list[str] = []
+    refs: list[tuple[str, str]] = []
+    stack: list[tuple[object, str, int]] = [(value, "", 0)]
+    while stack:
+        node, path, depth = stack.pop()
+        if depth > 64:
+            issues.append(f"{path or 'document'}: JSON nesting is too deep")
+            continue
+        if isinstance(node, dict):
+            for key, val in node.items():
+                key_s = str(key)
+                p = f"{path}.{key_s}" if path else key_s
+                low = key_s.lower()
+                if "chat_template" not in low:
+                    stack.append((val, p, depth + 1))
+                    continue
+                if "path" in low or "file" in low or low.endswith("_ref"):
+                    if isinstance(val, str) and val.strip():
+                        refs.append((p, val))
+                    else:
+                        issues.append(f"{p}: non-string chat_template path reference")
+                    continue
+                strings, probs = _collect_template_values(val)
+                issues.extend(f"{p}: {pr}" for pr in probs)
+                entries.extend((p, s) for s in strings)
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                stack.append((item, f"{path}[{idx}]", depth + 1))
+    return entries, issues, refs
+
+
+def _template_ref_candidates(source_rel: str, ref: str) -> list[str] | None:
+    """Safe manifest-relative candidates for a config's chat_template path."""
+    if not ref or "\\" in ref or "\x00" in ref or ref.startswith("/"):
+        return None
+    p = PurePosixPath(ref)
+    if p.is_absolute() or any(part == ".." for part in p.parts):
+        return None
+    candidates = [p.as_posix()]
+    joined = (PurePosixPath(source_rel).parent / p).as_posix()
+    if joined not in candidates:
+        candidates.append(joined)
+    return candidates
+
+
 def _check_chat_template(files: list[dict], content: ContentLayout | None) -> Check:
     """Chat templates must be present-ish (advisory) and must not contain
     executable instructions or injections. Presence still only warns when
-    absent, but clear malicious content fails the pack."""
+    absent, but clear malicious content or non-string template configs fails."""
     c = Check("chat-template", "Chat templates are present and free of malicious directives")
     if content is None:
         c.status, c.detail = SKIP, "content not on disk"
         return c
 
     templates: list[tuple[str, str]] = []
+    issues: list[str] = []
+    warnings: list[str] = []
     had_tokenizer_config = False
-    tokenizer_error = ""
-    ggufs = [f for f in files if Path(f["path"]).suffix.lower() == ".gguf"]
     gguf_errors: list[str] = []
+    known_paths = {str(f.get("path", "")) for f in files}
+    template_exts = {
+        ".jinja",
+        ".jinja2",
+        ".j2",
+        ".tmpl",
+        ".tpl",
+        ".template",
+        ".mustache",
+        ".hbs",
+    }
+
+    def add_text(source: str, rel: str, size_limit: int, *, json_file: bool) -> None:
+        try:
+            target = content.path_for(rel)
+        except (ValueError, fsutil.PathEscapeError) as e:
+            issues.append(f"unsafe chat template path {rel!r} ({e})")
+            return
+        try:
+            size = target.stat().st_size
+            if size > size_limit:
+                issues.append(f"{rel} is too large to inspect as a chat template")
+                return
+            text = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            warnings.append(f"{rel}: unreadable")
+            return
+        if json_file:
+            try:
+                parsed = _loads_json(text)
+            except ValueError:
+                warnings.append(f"{rel}: unreadable")
+                return
+            if isinstance(parsed, (str, int, float, bool)) or parsed is None:
+                issues.append(f"{rel}: non-string chat template JSON value")
+                return
+            for t in _all_template_strings(parsed):
+                templates.append((source, t))
+        else:
+            if not text:
+                warnings.append(f"{rel}: empty chat template file")
+                return
+            templates.append((source, text))
 
     for f in files:
         rel = str(f["path"])
         base = Path(rel).name
         low = base.lower()
-        if base == "tokenizer_config.json":
-            had_tokenizer_config = True
-            try:
-                tok_cfg = content.path_for(rel)
-            except (ValueError, fsutil.PathEscapeError) as e:
-                c.status, c.detail = FAIL, f"unsafe tokenizer_config.json path ({e})"
-                return c
-            try:
-                if tok_cfg.stat().st_size > MAX_JSON_CHECK:
-                    tokenizer_error = "tokenizer_config.json too large to inspect"
-                    continue
-                cfg = json.loads(tok_cfg.read_text())
-            except (OSError, ValueError):
-                tokenizer_error = "tokenizer_config.json unreadable"
-                continue
-            if isinstance(cfg, dict) and "chat_template" in cfg:
-                for t in _template_strings(cfg["chat_template"]):
-                    templates.append((f"{rel}:chat_template", t))
-        elif (low.startswith("chat_template") and low.endswith((".jinja", ".j2"))) or low in (
-            "chat_template.json",
-            "chat_templates.json",
-        ):
-            # Transformers also reads standalone chat template files; inspect
-            # them so a malicious template cannot hide outside tokenizer_config.
+        ext = Path(rel).suffix.lower()
+        if ext == ".json":
+            is_tok = base == "tokenizer_config.json"
+            if is_tok:
+                had_tokenizer_config = True
             try:
                 target = content.path_for(rel)
             except (ValueError, fsutil.PathEscapeError) as e:
-                c.status, c.detail = FAIL, f"unsafe chat template path ({e})"
+                c.status, c.detail = FAIL, f"unsafe JSON config path {rel!r} ({e})"
                 return c
             try:
-                if target.stat().st_size > MAX_GGUF_TEMPLATE:
-                    c.status, c.detail = FAIL, f"{rel} is too large to inspect as a chat template"
-                    return c
-                text = target.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                tokenizer_error = f"{rel} unreadable"
-                continue
-            if low.endswith(".json"):
-                try:
-                    parsed = json.loads(text)
-                except ValueError:
-                    tokenizer_error = f"{rel} unreadable"
+                if target.stat().st_size > MAX_JSON_CHECK:
+                    msg = f"{rel}: too large to inspect as JSON"
+                    if is_tok:
+                        warnings.append(msg)
+                    else:
+                        warnings.append(msg)
                     continue
-                for t in _template_strings(parsed):
+                data = _loads_json(target.read_text())
+            except (OSError, ValueError):
+                warnings.append(f"{rel}: unreadable")
+                continue
+            entries, key_issues, refs = _template_key_entries(data)
+            issues.extend(f"{rel}: {i}" for i in key_issues)
+            for key_path, s in entries:
+                templates.append((f"{rel}:{key_path}", s))
+            if (
+                not entries
+                and not refs
+                and low.startswith("chat_template")
+                and low.endswith(".json")
+            ):
+                for t in _all_template_strings(data):
                     templates.append((rel, t))
-            else:
-                templates.append((rel, text))
+            for key_path, ref in refs:
+                cands = _template_ref_candidates(rel, ref)
+                if cands is None:
+                    issues.append(f"{rel}:{key_path}: unsafe chat_template path reference {ref!r}")
+                    continue
+                chosen = next((p for p in cands if p in known_paths), None)
+                if chosen is None:
+                    for p in cands:
+                        try:
+                            probe = content.path_for(p)
+                        except (ValueError, fsutil.PathEscapeError):
+                            continue
+                        if probe.is_file():
+                            chosen = p
+                            break
+                if chosen is None:
+                    warnings.append(f"{rel}:{key_path}: referenced chat template {ref!r} not found")
+                    continue
+                add_text(
+                    f"{rel}:{key_path}->{chosen}",
+                    chosen,
+                    MAX_JSON_CHECK if chosen.lower().endswith(".json") else MAX_GGUF_TEMPLATE,
+                    json_file=chosen.lower().endswith(".json"),
+                )
+            continue
+        if ext == ".gguf":
+            continue
+        named = "chat_template" in low or "chat-template" in low
+        if not (named or ext in template_exts):
+            continue
+        add_text(rel, rel, MAX_GGUF_TEMPLATE, json_file=False)
 
-    for f in ggufs:
+    for f in files:
+        if Path(str(f["path"])).suffix.lower() != ".gguf":
+            continue
         rel = str(f["path"])
         try:
             target = content.path_for(rel)
@@ -936,6 +1566,10 @@ def _check_chat_template(files: list[dict], content: ContentLayout | None) -> Ch
         for key, value in info.templates.items():
             templates.append((f"{rel}:{key}", value))
 
+    if issues:
+        c.status, c.detail = FAIL, issues[0]
+        return c
+
     if templates:
         for source, text in templates:
             if len(text) > MAX_GGUF_TEMPLATE:
@@ -949,8 +1583,8 @@ def _check_chat_template(files: list[dict], content: ContentLayout | None) -> Ch
                 return c
         sources = sorted({source.rsplit(":", 1)[0] for source, _ in templates})
         detail = f"{len(templates)} chat template(s) look benign ({', '.join(sources[:3])})"
-        unresolved = [tokenizer_error] if tokenizer_error else []
-        unresolved.extend(f"{e}" for e in gguf_errors[:1])
+        unresolved = list(warnings)
+        unresolved.extend(gguf_errors[:1])
         if unresolved:
             c.status, c.detail = (
                 WARN,
@@ -960,13 +1594,13 @@ def _check_chat_template(files: list[dict], content: ContentLayout | None) -> Ch
         c.status, c.detail = PASS, detail
         return c
 
-    if tokenizer_error:
-        c.status, c.detail = WARN, tokenizer_error
+    if warnings:
+        c.status, c.detail = WARN, "; ".join(warnings[:3])
         return c
     if had_tokenizer_config:
         c.status, c.detail = WARN, "tokenizer_config.json has no chat_template"
         return c
-    if ggufs:
+    if any(Path(str(f["path"])).suffix.lower() == ".gguf" for f in files):
         if gguf_errors:
             c.status, c.detail = (
                 WARN,
@@ -1046,7 +1680,7 @@ def _check_runtime_hooks(files: list[dict], content: ContentLayout | None) -> Ch
             if target.stat().st_size > MAX_JSON_CHECK:
                 warnings.append(f"{rel}: too large to inspect")
                 continue
-            data = json.loads(target.read_text())
+            data = _loads_json(target.read_text())
         except (OSError, ValueError):
             warnings.append(f"{rel}: unreadable")
             continue
@@ -1434,7 +2068,7 @@ def check_upstream_matches(
         return SKIP, f"upstream check could not run: {e}"
 
     try:
-        data = json.loads(resp.body)
+        data = _loads_json(resp.body)
     except (ValueError, UnicodeDecodeError):
         return SKIP, "upstream returned a response that is not JSON"
     if not isinstance(data, dict):
@@ -1621,6 +2255,7 @@ def run_checks(
     report.add(_check_exec_risk(manifest, allow_pickle=allow_pickle))
     report.add(_check_payload_paths(files, content))
     report.checks.extend(_check_deep_formats(files, content))
+    report.add(_check_content_magic(files, content))
     report.add(_check_sizes(files, content))
     report.add(_check_chat_template(files, content))
     report.add(_check_runtime_hooks(files, content))
@@ -1695,15 +2330,6 @@ def checks_digest(report: Report | dict) -> str:
     ]
 
 
-def _no_dup_keys(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ChecksError(f"duplicate JSON key {key!r} in verification report")
-        out[key] = value
-    return out
-
-
 def load_report_dict(text: str) -> dict:
     """Parse a verification report's JSON, rejecting duplicate keys.
 
@@ -1713,7 +2339,7 @@ def load_report_dict(text: str) -> dict:
     the UI and the gate read the same bytes the same way.
     """
     try:
-        d = json.loads(text, object_pairs_hook=_no_dup_keys)
+        d = _loads_json(text)
     except ValueError as e:
         raise ChecksError(f"verification report is not valid JSON: {e}") from e
     if not isinstance(d, dict):

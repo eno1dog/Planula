@@ -140,7 +140,7 @@ planula get SOURCE [options]
 | `--no-seed` | off | Exit after download instead of seeding. |
 | `--runner` | `hf` | Landing zone(s): `hf`, `ollama`, `hf,ollama`, `none`. |
 | `--accept-new-key` | off | Accept a **changed** key (rotation). First contact pins automatically; a key that replaces a pinned one is a hard failure without this. |
-| `--allow-pickle` | off | Permit exec-risk files (pickle family). Refused by default; the risk is recomputed from each file's extension, not read from the manifest's own flag. |
+| `--allow-pickle` | off | Permit exec-risk files (pickle family plus shipped source, scripts and native binaries). Refused by default; the risk is recomputed from each file's extension, not read from the manifest's own flag. |
 | `--no-dht` | off | Do not join the DHT. Use only `--peer`, the torrent's trackers and webseeds. Ignored when a daemon runs the transfer. |
 | `--timeout` | `0` (no cap) | Absolute seconds before giving up. Off by default: a 70 GB model over a home line has no natural wall-clock limit. A transfer that receives no new bytes for 10 minutes is stopped with a diagnosis instead. |
 | `--catalog` | `$PLANULA_CATALOG` or `~/.planula/catalog` | Catalog directory or `index.json` URL. |
@@ -209,10 +209,13 @@ from `--catalog`; no peer or swarm is needed.
 
 Deep checks include streaming GGUF structural validation (rejecting malformed
 metadata/tensors, wrong quantization block sizes, gaps, non-zero padding, and
-trailing payloads), chat-template scanning in tokenizer configs, standalone
-`.jinja` templates and GGUF metadata, and runtime code-hook detection for
-`auto_map` / `trust_remote_code`. A missing template warns; malicious template
-content or active runtime hooks fail the pack.
+trailing payloads), content-magic sniffing for hidden executables and renamed
+GGUF/safetensors containers, safetensors dtype/shape/offset validation, strict
+JSON parsing (duplicate keys and deep nesting rejected), chat-template scanning
+in every `*chat_template*` JSON key, standalone template files and GGUF metadata,
+and runtime code-hook detection for `auto_map` / `trust_remote_code`. A missing
+template warns; malicious template content, non-string template values, or
+active runtime hooks fail the pack.
 
 For a local target with `--manifest`, the directory may be either the download
 root containing `<torrent-name>/…` (the manifest's paths) or the payload

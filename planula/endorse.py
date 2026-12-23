@@ -258,7 +258,7 @@ def add_endorsement(catalog_dir: Path, endorsement: dict) -> dict:
     data = {"schemaVersion": 1, "endorsements": []}
     if path.exists():
         try:
-            data = json.loads(path.read_text())
+            data = fsutil.loads_json(path.read_text())
         except (OSError, ValueError) as e:
             raise EndorsementError(
                 f"endorsement store {path} is unreadable or not valid JSON ({e}) — "
@@ -308,7 +308,7 @@ def load_endorsements(catalog_source: str, model_id: str) -> list[dict]:
         except (OSError, ValueError, cat.CatalogError):
             return []  # nothing published at that URL: zero vouches, never a pass
     try:
-        data = json.loads(text)
+        data = fsutil.loads_json(text)
     except ValueError as e:
         raise EndorsementError(
             f"endorsement store {target} is not valid JSON ({e}) — refusing to count "

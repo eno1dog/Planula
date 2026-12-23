@@ -188,7 +188,7 @@ def load_publisher(key_file: Path | None = None) -> dict:
     if not key_file.exists():
         raise FileNotFoundError(f"No publisher key at {key_file}. Run `planula keygen` first.")
     _tighten_key_mode(key_file)
-    return json.loads(key_file.read_text())
+    return fsutil.loads_json(key_file.read_text())
 
 
 def load_signing_key(key_file: Path | None = None) -> nacl.signing.SigningKey:
@@ -222,8 +222,8 @@ def _load_tofu(store: Path) -> dict:
             f"delete {path} deliberately if you accept re-pinning every publisher."
         )
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as e:
+        data = fsutil.loads_json(text)
+    except ValueError as e:
         raise KeyMismatchError(
             f"pin store {path} is corrupt ({e}) — restore it from backup, or delete it "
             "deliberately to re-pin every publisher"

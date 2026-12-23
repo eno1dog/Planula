@@ -780,7 +780,7 @@ def catalog_add(
     report_path = packed / "verification.json"
     if report_path.is_file():
         try:
-            summary = json.loads(report_path.read_text()).get("summary", {})
+            summary = fsutil.loads_json(report_path.read_text()).get("summary", {})
         except ValueError:
             summary = {}
         if summary.get("fail"):
@@ -1579,7 +1579,7 @@ def get(
             # The body is JSON; a raw wrapper is not a sentence.
             body = e.read().decode("utf-8", "replace").strip()
             try:
-                body = json.loads(body).get("error") or body
+                body = fsutil.loads_json(body).get("error") or body
             except (ValueError, AttributeError):
                 pass
             err.print(f"[red]daemon refused the download:[/red] {body}")

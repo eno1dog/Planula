@@ -21,7 +21,6 @@ when the digest is the thing in doubt.
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 from pathlib import Path
 
@@ -223,7 +222,7 @@ def _safetensors_card(path: Path) -> dict:
         (n,) = struct.unpack("<Q", f.read(8))
         if n <= 0 or n > 100_000_000:
             raise IdentityError(f"absurd safetensors header length {n}")
-        header = json.loads(f.read(n))
+        header = fsutil.loads_json(f.read(n))
     lines = []
     params = 0
     dtypes = []
@@ -259,7 +258,7 @@ def _hf_tokenizer_digest(path: Path) -> str | None:
     order and of which of the two shapes a converter wrote.
     """
     try:
-        data = json.loads(path.read_text())
+        data = fsutil.loads_json(path.read_text())
     except (OSError, ValueError):
         return None
     model = data.get("model") if isinstance(data, dict) else None

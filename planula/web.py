@@ -181,7 +181,7 @@ class WebUI:
             return out
         for path in paths:
             try:
-                rec = json.loads(path.read_text())
+                rec = fsutil.loads_json(path.read_text())
             except (OSError, ValueError):
                 continue
             tid = path.stem
@@ -357,7 +357,7 @@ class WebUI:
             m = None
             try:
                 mpath = cat._resolve_path(str(self.catalog_dir), entry.get("manifestPath") or "")
-                m = json.loads(Path(mpath).read_text())
+                m = fsutil.loads_json(Path(mpath).read_text())
                 item["description"] = m.get("description")
                 # `baseModel` is the signed field; `attribution.baseModel` was
                 # never written by any version of `pack`, so the "base model"

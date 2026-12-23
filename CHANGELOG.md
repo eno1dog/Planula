@@ -21,20 +21,41 @@ changes are called out explicitly.
   with hidden bytes, and malformed tensor records now fail while tensor
   payloads are never read wholly into memory.
 - **Chat-template inspection catches malicious directives, including in GGUF
-  metadata.** `chat-template` now fails — not merely advises — on clear
-  malicious template content: Jinja SSTI/Python gadgets, shell and PowerShell
-  droppers, agent-hijack directives, encoded command payloads, hidden
-  Unicode/control characters, and external image beacons. It inspects
-  `tokenizer_config.json`, standalone `chat_template` `.jinja`/`.json` files,
-  and GGUF keys `tokenizer.chat_template`, named variants, and
-  `tokenizer.chat_templates`. Missing templates still warn; unavailable content
-  is still `skip`; unreadable or oversized sources are reported honestly.
+  metadata and with common obfuscation.** `chat-template` now fails — not
+  merely advises — on clear malicious template content: Jinja SSTI/Python
+  gadgets, dunder access, unknown Jinja calls/filters/tags, shell and
+  PowerShell droppers, agent-hijack directives, encoded command payloads,
+  hidden Unicode/control characters, active HTML, and external URLs/image
+  beacons. Text is normalized through HTML entity decoding, Unicode NFKC,
+  backslash-escape decoding, and quote/concatenation squashing; non-string
+  template values and unsafe path references fail; every `*chat_template*`
+  JSON key, standalone template file (`.jinja`, `.jinja2`, `.j2`, `.tmpl`,
+  etc.), referenced path, and GGUF key (`tokenizer.chat_template`, named
+  variants, `tokenizer.chat_templates`) is inspected. Missing templates still
+  warn; unavailable content is still `skip`; unreadable or oversized sources
+  are reported honestly.
 - **New `runtime-hooks` check refuses `auto_map` and `trust_remote_code`.**
   A JSON config carrying a non-empty `auto_map` or truthy
   `trust_remote_code` fails with `runtime-hooks`, because those hooks make a
   loader fetch and execute repository code outside the signed weight files.
   Empty/false values pass; unavailable content is `skip`; unreadable or
-  oversized configs are `warn`. The suite is now 16 checks.
+  oversized configs are `warn`.
+- **Content sniffing and code-artifact blocking close renamed-container and
+  sidecar-code bypasses.** `exec-risk` now rejects shipped source, scripts and
+  native binaries (`.py`, `.sh`, `.ps1`, `.so`, `.dll`, `.exe`, `.whl`, …) in
+  addition to pickle-family formats. New `content-magic` sniffs every file's
+  bytes: hidden executable/script/archive/pickle magic fails, and a GGUF or
+  safetensors container renamed to a non-model extension is detected and
+  structurally checked instead of skipping its format check. The suite is now
+  17 checks.
+- **Strict JSON parsing and safetensors math close parser-differential and
+  malformed-header gaps.** All JSON readers (checks, manifests, catalogs,
+  identity cards, endorsements, pins, daemon/web API bodies) reject duplicate
+  keys and bracket nesting over 256 levels instead of keeping the last key or
+  crashing with `RecursionError`. `safetensors-format` now validates every
+  tensor's dtype table membership, shape dimensions, `shape × dtype_size`
+  against `data_offsets`, and requires contiguous non-overlapping regions that
+  tile the data area with no gaps or trailing bytes.
 - **Standalone verification reaches local directories and Hugging Face cache
   snapshots.** `planula verify` and `python -m planula.verify` accept a local
   download root or the payload directory itself with `--manifest`, and

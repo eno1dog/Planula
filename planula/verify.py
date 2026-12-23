@@ -25,9 +25,8 @@ It needs `pynacl` and `rfc8785`. Nothing else.
 Without libtorrent it cannot compare the `.torrent` to the manifest, which is
 the check that stops a catalog handing you the right manifest and somebody
 else's swarm. That check is skipped and *said* to be skipped — the summary line
-changes and so does the exit path — because a verifier that silently runs
-fifteen of sixteen checks is the failure mode the whole suite is written
-against.
+changes and so does the exit path — because a verifier that silently skips
+a check is the failure mode the whole suite is written against.
 """
 
 from __future__ import annotations

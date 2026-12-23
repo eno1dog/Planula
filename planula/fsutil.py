@@ -27,6 +27,63 @@ class PathEscapeError(ValueError):
     """A path supplied by a manifest or catalog points outside its root."""
 
 
+class DuplicateJsonKeyError(ValueError):
+    """A JSON object repeated a key; different parsers may pick different values."""
+
+
+def _unique_json_pairs(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise DuplicateJsonKeyError(f"duplicate JSON key {key!r}")
+        out[key] = value
+    return out
+
+
+MAX_JSON_DEPTH = 256
+
+
+def _reject_deep_json(text: str | bytes) -> None:
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8")
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError(f"JSON nesting exceeds {MAX_JSON_DEPTH} levels")
+        elif ch in "]}":
+            depth = max(0, depth - 1)
+
+
+def loads_json(text: str | bytes):
+    """Parse JSON strictly: duplicate keys and recursion bombs are errors.
+
+    Plain ``json.loads`` keeps the last duplicate key. A loader that keeps the
+    first would then see a different document from the verifier — the classic
+    parser differential. A tiny pre-scan bounds bracket nesting before the
+    recursive parser sees it, and ``RecursionError`` is converted to
+    ``ValueError`` so every caller's error path stays fail-closed.
+    """
+    try:
+        _reject_deep_json(text)
+        return json.loads(text, object_pairs_hook=_unique_json_pairs)
+    except RecursionError as e:
+        raise ValueError("JSON nesting is too deep") from e
+
+
 def _check_rel(rel: str) -> Path:
     if not rel:
         raise PathEscapeError("empty path")
